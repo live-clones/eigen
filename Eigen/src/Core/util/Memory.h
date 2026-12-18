@@ -125,6 +125,10 @@ EIGEN_DEVICE_FUNC inline void check_that_free_is_allowed() {}
 EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
 #ifdef EIGEN_EXCEPTIONS
   throw std::bad_alloc();
+#elif EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
+  // Device compilation passes cannot invoke a host new_handler; calling ::operator new(huge) would pull in device
+  // malloc, which is absent on SYCL/SPIR-V and returns null without halting on CUDA.
+  EIGEN_THROW_X(std::bad_alloc());
 #else
   std::size_t huge = static_cast<std::size_t>(-1);
 #if defined(EIGEN_HIPCC)

@@ -1000,11 +1000,15 @@
 #endif
 #endif
 
-// No exceptions on device.
-#if defined(__SYCL_DEVICE_ONLY__) || defined(EIGEN_GPU_COMPILE_PHASE)
+// No exceptions, host std::abort(), or host std::new_handler during device compilation.
+#if defined(EIGEN_GPU_COMPILE_PHASE) || defined(__SYCL_DEVICE_ONLY__) || defined(EIGEN_SYCL_DEVICE_ONLY) || \
+    defined(__SPIRV__) || defined(__SPIRV_DEVICE__) || defined(__SPIR__)
+#define EIGEN_INTERNAL_DEVICE_COMPILE_PHASE 1
 #ifdef EIGEN_EXCEPTIONS
 #undef EIGEN_EXCEPTIONS
 #endif
+#else
+#define EIGEN_INTERNAL_DEVICE_COMPILE_PHASE 0
 #endif
 
 #if defined(EIGEN_SYCL_DEVICE_ONLY) && !defined(EIGEN_GPUCC)
@@ -1629,8 +1633,8 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void volatile_barrier(double& x) {
   EIGEN_MAKE_SCALAR_BINARY_OP_ONTHELEFT(METHOD, FUNCTOR) \
   EIGEN_MAKE_SCALAR_BINARY_OP_ONTHERIGHT(METHOD, FUNCTOR)
 
-#if (defined(_CPPUNWIND) || defined(__EXCEPTIONS)) && !defined(EIGEN_CUDA_ARCH) && !defined(EIGEN_EXCEPTIONS) && \
-    !defined(EIGEN_USE_SYCL) && !defined(EIGEN_HIP_DEVICE_COMPILE)
+#if (defined(_CPPUNWIND) || defined(__EXCEPTIONS)) && !EIGEN_INTERNAL_DEVICE_COMPILE_PHASE && \
+    !defined(EIGEN_EXCEPTIONS) && !defined(EIGEN_USE_SYCL)
 #define EIGEN_EXCEPTIONS
 #endif
 
@@ -1640,12 +1644,22 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void volatile_barrier(double& x) {
 #define EIGEN_TRY try
 #define EIGEN_CATCH(X) catch (X)
 #else
-#if defined(EIGEN_CUDA_ARCH)
+// Check SPIR/SPIR-V, EIGEN_SYCL_DEVICE_ONLY, and stub CUDA SDKs (EIGEN_CUDA_SDK_VER == 0) before EIGEN_CUDA_ARCH and
+// EIGEN_HIP_DEVICE_COMPILE, since CUDA/HIP-to-SPIR-V frontends can define both without supporting PTX/AMDGCN inline
+// asm. Device passes without a native trap instruction also lack host std::abort() and portable trap intrinsics.
+#if defined(__SPIRV__) || defined(__SPIRV_DEVICE__) || defined(__SPIR__) || defined(EIGEN_SYCL_DEVICE_ONLY) || \
+    (defined(EIGEN_CUDA_ARCH) && defined(EIGEN_CUDACC) && EIGEN_CUDA_SDK_VER == 0)
+#define EIGEN_THROW_X(X) ((void)0)
+#define EIGEN_THROW ((void)0)
+#elif defined(EIGEN_CUDA_ARCH)
 #define EIGEN_THROW_X(X) asm("trap;")
 #define EIGEN_THROW asm("trap;")
 #elif defined(EIGEN_HIP_DEVICE_COMPILE)
 #define EIGEN_THROW_X(X) asm("s_trap 0")
 #define EIGEN_THROW asm("s_trap 0")
+#elif EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
+#define EIGEN_THROW_X(X) ((void)0)
+#define EIGEN_THROW ((void)0)
 #else
 #define EIGEN_THROW_X(X) std::abort()
 #define EIGEN_THROW std::abort()
