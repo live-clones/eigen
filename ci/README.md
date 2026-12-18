@@ -48,6 +48,13 @@ has no equivalent one-time clear—any other runner writing the same bucket
 recreates the archive—so a host directory only fits cleanly on runners with a
 local-only cache, where it also costs the shared pool nothing.
 
+A few Linux jobs turn the cache off (`EIGEN_CI_CCACHE: "off"`) because of the
+GitLab archive: the ASAN builds' instrumented objects take longer to move
+through it than to compile, and the ROCm build's cache failed whenever its image
+changed.  A runner with a host `CCACHE_DIR` has no archive, and can override
+the job's setting by adding `EIGEN_CI_RUNNER_CCACHE=on` to its `environment`
+(or `off`, to compile without the cache).
+
 Concurrent jobs may share one local directory on a POSIX or NTFS filesystem,
 but not over network shares.  The build scripts record per-job cache hits and
 misses via `CCACHE_STATSLOG` and `ccache --show-log-stats` so that concurrent

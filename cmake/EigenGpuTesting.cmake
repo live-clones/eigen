@@ -157,6 +157,10 @@ macro(ei_gpu_testing_enable)
     if("${CMAKE_HIP_ARCHITECTURES}" STREQUAL "")
       set(CMAKE_HIP_ARCHITECTURES "${EIGEN_HIP_ARCHITECTURES}")
     endif()
+    # As for CUDA: ccache in front of the C++ compiler fronts the HIP compiler too.
+    if(NOT CMAKE_HIP_COMPILER_LAUNCHER AND CMAKE_CXX_COMPILER_LAUNCHER)
+      set(CMAKE_HIP_COMPILER_LAUNCHER "${CMAKE_CXX_COMPILER_LAUNCHER}")
+    endif()
     enable_language(HIP)
     message(STATUS "HIP tests: ${CMAKE_HIP_COMPILER_ID} ${CMAKE_HIP_COMPILER_VERSION}, "
                    "architectures ${CMAKE_HIP_ARCHITECTURES}")
