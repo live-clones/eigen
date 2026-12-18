@@ -111,13 +111,45 @@ variables:
   # default depth of 50.
   GIT_DEPTH: 1
 
+# PILOT BRANCH, not for merging: this file is cut down to the jobs piloted on
+# the runner tagged `build-fleet`.
 include:
-  - "/ci/checkformat.gitlab-ci.yml"
   - "/ci/common.gitlab-ci.yml"
-  - "/ci/images.gitlab-ci.yml"
   - "/ci/select.gitlab-ci.yml"
   - "/ci/build.linux.gitlab-ci.yml"
-  - "/ci/build.windows.gitlab-ci.yml"
   - "/ci/test.linux.gitlab-ci.yml"
-  - "/ci/test.windows.gitlab-ci.yml"
-  - "/ci/deploy.gitlab-ci.yml"
+
+.pilot:
+  tags:
+    - build-fleet
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+# The builds that turn ccache off, which the runner turns back on with
+# EIGEN_CI_RUNNER_CCACHE (this branch's commit below the pilot's).
+pilot:rocm:gcc-11:
+  extends: [ build:linux:rocm-latest:gcc-11, .pilot ]
+
+pilot:asan-ubsan:official:
+  extends: [ build:linux:cross:x86-64:clang-19:default:asan-ubsan:official, .pilot ]
+
+pilot:asan-ubsan:contrib:
+  extends: [ build:linux:cross:x86-64:clang-19:default:asan-ubsan:contrib, .pilot ]
+
+# The other jobs these includes would start on a push.
+build:linux:docs:
+  rules:
+    - when: never
+
+test:linux:blas:
+  rules:
+    - when: never
+
+test:linux:buildsystem:
+  rules:
+    - when: never
+
+test:linux:lapack:
+  rules:
+    - when: never
