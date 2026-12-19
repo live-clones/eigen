@@ -1513,6 +1513,8 @@ template <int DataLayout, bool Async>
 void test_multithread_shuffle_fast_path() {
   PoolDevice pool(8);
   check_mt_shuffle<uint16_t, 2, DataLayout, Async>(pool, DSizes<Index, 2>(1024, 1025), array<int, 2>{1, 0});
+  check_mt_shuffle<double, 2, DataLayout, Async>(pool, DSizes<Index, 2>(521, 523), array<int, 2>{1, 0});
+  check_mt_shuffle<double, 2, DataLayout, Async>(pool, DSizes<Index, 2>(528, 528), array<int, 2>{1, 0});
   check_mt_shuffle<uint16_t, 3, DataLayout, Async>(pool, DSizes<Index, 3>(1, 1024, 1025), array<int, 3>{1, 0, 2});
   check_mt_shuffle<float, 2, DataLayout, Async>(pool, DSizes<Index, 2>(262144, 3), array<int, 2>{1, 0});
   check_mt_shuffle<float, 2, DataLayout, Async>(pool, DSizes<Index, 2>(3, 262144), array<int, 2>{1, 0});

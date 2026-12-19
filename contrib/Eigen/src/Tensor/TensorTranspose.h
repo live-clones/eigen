@@ -378,32 +378,68 @@ struct Transpose2DBlockedScalar<Scalar, Index, 1> {
 template <typename Scalar, typename Index>
 struct Transpose2DBlockedScalar<Scalar, Index, 2> {
   using Packet = typename packet_traits<Scalar>::type;
-  static constexpr int kTile = packet_traits<Scalar>::size;
+  static constexpr int kPacketSize = packet_traits<Scalar>::size;
+  // Widen narrow 64-bit-element SIMD tiles (e.g. Packet2d/Packet4d) to 8x8 so each
+  // 64-byte source cache line is consumed before sweeping across rows, staging
+  // kPacketSize transposed destination rows (kTile packets) at a time so each
+  // destination cache line is written contiguously.
+  // Keep 32-bit-element tiles at their native packet width so 5..7-element strips stay
+  // vectorized and tile alignment matches EIGEN_MAX_ALIGN_BYTES (e.g. 16 bytes on SSE2).
+  static constexpr int kTile = (sizeof(Scalar) >= 8 && kPacketSize < 8 && (8 % kPacketSize) == 0) ? 8 : kPacketSize;
+  static constexpr int kStrips = kTile / kPacketSize;
   static constexpr bool kOuterCols = true;
 
-  static EIGEN_STRONG_INLINE void run_tile(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
-                                           Scalar* EIGEN_RESTRICT dst, Index dst_row_stride) {
-    PacketBlock<Packet, kTile> block;
+  static EIGEN_STRONG_INLINE void run_packet_tile(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                                  Scalar* EIGEN_RESTRICT dst, Index dst_row_stride) {
+    PacketBlock<Packet, kPacketSize> block;
     EIGEN_UNROLL_LOOP
-    for (int r = 0; r < kTile; ++r) {
+    for (int r = 0; r < kPacketSize; ++r) {
       block.packet[r] = ploadu<Packet>(src + r * src_row_stride);
     }
     ptranspose(block);
     EIGEN_UNROLL_LOOP
-    for (int c = 0; c < kTile; ++c) {
+    for (int c = 0; c < kPacketSize; ++c) {
       pstoreu<Scalar>(dst + c * dst_row_stride, block.packet[c]);
+    }
+  }
+
+  static EIGEN_STRONG_INLINE void run_tile(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                           Scalar* EIGEN_RESTRICT dst, Index dst_row_stride) {
+    EIGEN_IF_CONSTEXPR (kStrips == 1) {
+      run_packet_tile(src, src_row_stride, dst, dst_row_stride);
+    } else {
+      for (int c = 0; c < kTile; c += kPacketSize) {
+        Packet cols[kPacketSize][kStrips];
+        for (int b = 0; b < kStrips; ++b) {
+          PacketBlock<Packet, kPacketSize> block;
+          for (int r = 0; r < kPacketSize; ++r) {
+            block.packet[r] = ploadu<Packet>(src + (b * kPacketSize + r) * src_row_stride + c);
+          }
+          ptranspose(block);
+          for (int j = 0; j < kPacketSize; ++j) {
+            cols[j][b] = block.packet[j];
+          }
+        }
+        for (int j = 0; j < kPacketSize; ++j) {
+          Scalar* drow = dst + (c + j) * dst_row_stride;
+          for (int b = 0; b < kStrips; ++b) {
+            pstoreu<Scalar>(drow + b * kPacketSize, cols[j][b]);
+          }
+        }
+      }
     }
   }
 };
 
 template <int R, int C, typename Scalar, typename Index>
-EIGEN_STRONG_INLINE void transpose_small_fixed(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
-                                               Scalar* EIGEN_RESTRICT dst, Index dst_row_stride) {
-  EIGEN_IF_CONSTEXPR (R == C && has_packet_transpose<Scalar>::value &&
-                      Transpose2DBlockedScalar<Scalar, Index>::kTile == R) {
-    Transpose2DBlockedScalar<Scalar, Index>::run_tile(src, src_row_stride, dst, dst_row_stride);
-    return;
-  }
+EIGEN_STRONG_INLINE void transpose_small_fixed_impl(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                                    Scalar* EIGEN_RESTRICT dst, Index dst_row_stride, std::true_type) {
+  Transpose2DBlockedScalar<Scalar, Index, 2>::run_packet_tile(src, src_row_stride, dst, dst_row_stride);
+}
+
+template <int R, int C, typename Scalar, typename Index>
+EIGEN_STRONG_INLINE void transpose_small_fixed_impl(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                                    Scalar* EIGEN_RESTRICT dst, Index dst_row_stride, std::false_type) {
   EIGEN_UNROLL_LOOP
   for (int c = 0; c < C; ++c) {
     Scalar* drow = dst + c * dst_row_stride;
@@ -414,13 +450,21 @@ EIGEN_STRONG_INLINE void transpose_small_fixed(const Scalar* EIGEN_RESTRICT src,
   }
 }
 
+template <int R, int C, typename Scalar, typename Index>
+EIGEN_STRONG_INLINE void transpose_small_fixed(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                               Scalar* EIGEN_RESTRICT dst, Index dst_row_stride) {
+  transpose_small_fixed_impl<R, C>(
+      src, src_row_stride, dst, dst_row_stride,
+      bool_constant<(R == C && has_packet_transpose<Scalar>::value && packet_traits<Scalar>::size == R)>());
+}
+
 template <typename Scalar, typename Index>
 void transpose_2d_blocked_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
                                  Index dst_row_stride, Index dst_cols, Index src_cols) {
   using Tile = Transpose2DBlockedScalar<Scalar, Index>;
   constexpr int kTile = Tile::kTile;
-  const Index r_full = (dst_cols / kTile) * kTile;
-  const Index c_full = (src_cols / kTile) * kTile;
+  Index r_full = (dst_cols / kTile) * kTile;
+  Index c_full = (src_cols / kTile) * kTile;
 
   auto run_partial_rect = [&](Index r0, Index r1, Index c0, Index c1) {
     for (Index r = r0; r < r1; ++r) {
@@ -431,25 +475,96 @@ void transpose_2d_blocked_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row
     }
   };
 
-  // Strip width used only in the < kTile remainder tails below (up to 32 elements,
-  // at least one 64-byte cache line) to bound the active destination lines per pass.
+  // Strip width for partial peels and tails (up to 32 elements, at least one
+  // 64-byte cache line): bounds active source rows in SIMD column peels/tails
+  // and active destination rows in the scalar/staged row tail.
   const Index kTailStrip = numext::mini<Index>(32, numext::maxi<Index>(kTile, static_cast<Index>(64 / sizeof(Scalar))));
 
   EIGEN_IF_CONSTEXPR (Tile::kOuterCols) {
-    // In-register SIMD tiles stream kTile contiguous destination rows per outer step.
-    for (Index c0 = 0; c0 < c_full; c0 += kTile) {
-      for (Index r0 = 0; r0 < r_full; r0 += kTile) {
-        Tile::run_tile(src + r0 * src_row_stride + c0, src_row_stride, dst + c0 * dst_row_stride + r0, dst_row_stride);
+    // Process short-row strips in kTile-wide row-outer chunks (contiguous source reads,
+    // at most kTile active destination rows) and tall-column strips in r_strip-tall
+    // column-outer chunks (contiguous destination writes, at most r_strip active source rows).
+    auto run_partial_c = [&](Index r_lo, Index r_hi, Index c_lo, Index c_hi) {
+      Index c0 = c_lo;
+      for (; c_hi - c0 >= kTile; c0 += kTile) {
+        run_partial_rect(r_lo, r_hi, c0, c0 + kTile);
       }
-      if (r_full < dst_cols) {
-        run_partial_rect(r_full, dst_cols, c0, c0 + kTile);
+      if (c0 < c_hi) run_partial_rect(r_lo, r_hi, c0, c_hi);
+    };
+    // Widen the column-strip height when source rows are narrow (still well within
+    // L1d without set-associativity conflicts) so sub-tile column peels and tails
+    // (e.g. 5..7-element double strips) write longer contiguous destination runs.
+    const size_t src_row_bytes = static_cast<size_t>(src_row_stride) * sizeof(Scalar);
+    const Index r_strip = (src_row_bytes <= 64)
+                              ? numext::maxi<Index>(kTailStrip, Index(128))
+                              : ((src_row_bytes <= 512) ? numext::maxi<Index>(kTailStrip, Index(64)) : kTailStrip);
+    auto run_partial_r = [&](Index r_lo, Index r_hi, Index c_lo, Index c_hi) {
+      for (Index r0 = r_lo; r0 < r_hi;) {
+        const Index r_end = (r_hi - r0 > r_strip) ? (r0 + r_strip) : r_hi;
+        for (Index c = c_lo; c < c_hi; ++c) {
+          Scalar* drow = dst + c * dst_row_stride;
+          for (Index r = r0; r < r_end; ++r) {
+            drow[r] = src[r * src_row_stride + c];
+          }
+        }
+        r0 = r_end;
+      }
+    };
+
+    // Peel a leading strip when an axis spans at least 512 bytes (8 cache lines)
+    // and its row stride preserves kAlignBytes alignment (e.g. 16- or 32-byte-aligned
+    // double allocations under SSE2/AVX2) so tiles do not straddle cache lines.
+    constexpr int kAlignBytes = (kTile * sizeof(Scalar) < 64) ? int(kTile * sizeof(Scalar)) : 64;
+    constexpr Index kAlignElems = Index(kAlignBytes / sizeof(Scalar));
+    constexpr size_t kPeelMinBytes = 512;
+    Index c_lead = 0;
+    if (static_cast<size_t>(src_cols) * sizeof(Scalar) >= kPeelMinBytes && dst_cols >= kTile &&
+        (src_row_bytes % kAlignBytes) == 0) {
+      const Index lead = first_aligned<kAlignBytes>(src, kAlignElems);
+      if (lead < kAlignElems) c_lead = lead;
+    }
+    Index r_lead = 0;
+    if (static_cast<size_t>(dst_cols) * sizeof(Scalar) >= kPeelMinBytes && src_cols >= kTile &&
+        (static_cast<size_t>(dst_row_stride) * sizeof(Scalar)) % kAlignBytes == 0) {
+      const Index lead = first_aligned<kAlignBytes>(dst, kAlignElems);
+      if (lead < kAlignElems) r_lead = lead;
+    }
+    if (c_lead > 0 || r_lead > 0) {
+      if (c_lead > 0) run_partial_r(Index(0), dst_cols, Index(0), c_lead);
+      if (r_lead > 0) run_partial_c(Index(0), r_lead, c_lead, src_cols);
+      src += r_lead * src_row_stride + c_lead;
+      dst += c_lead * dst_row_stride + r_lead;
+      dst_cols -= r_lead;
+      src_cols -= c_lead;
+      r_full = (dst_cols / kTile) * kTile;
+      c_full = (src_cols / kTile) * kTile;
+    }
+
+    // Stream kTile contiguous destination rows per column strip; once source rows are at
+    // least one 4 KiB page apart, group tiles into 64x64 macro-blocks so each active
+    // source page and any partial/straddling cache line is reused before advancing rows.
+    if (r_full > 0 && c_full > 0) {
+      constexpr Index kBlock = (kTile < 64) ? Index((64 / kTile) * kTile) : Index(kTile);
+      const bool block_2d = (r_full > kBlock) && (c_full > kTile) && (src_row_bytes >= 4096);
+      const Index step_r = block_2d ? kBlock : r_full;
+      const Index step_c = block_2d ? kBlock : c_full;
+      for (Index cb = 0; cb < c_full;) {
+        const Index c_end = (c_full - cb > step_c) ? (cb + step_c) : c_full;
+        for (Index rb = 0; rb < r_full;) {
+          const Index r_end = (r_full - rb > step_r) ? (rb + step_r) : r_full;
+          for (Index c0 = cb; c0 < c_end; c0 += kTile) {
+            for (Index r0 = rb; r0 < r_end; r0 += kTile) {
+              Tile::run_tile(src + r0 * src_row_stride + c0, src_row_stride, dst + c0 * dst_row_stride + r0,
+                             dst_row_stride);
+            }
+          }
+          rb = r_end;
+        }
+        cb = c_end;
       }
     }
-    if (c_full < src_cols) {
-      for (Index r0 = 0; r0 < dst_cols; r0 += kTailStrip) {
-        run_partial_rect(r0, numext::mini(r0 + kTailStrip, dst_cols), c_full, src_cols);
-      }
-    }
+    if (r_full < dst_cols) run_partial_c(r_full, dst_cols, Index(0), c_full);
+    if (c_full < src_cols) run_partial_r(Index(0), dst_cols, c_full, src_cols);
   } else {
     // Scalar/staged 8x8 tiles keep r outer to read kTile contiguous source rows sequentially.
     for (Index r0 = 0; r0 < r_full; r0 += kTile) {

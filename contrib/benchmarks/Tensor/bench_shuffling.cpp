@@ -13,12 +13,13 @@ using namespace Eigen;
 using Scalar = float;
 
 // --- Rank-2 transpose ---
-static void BM_Shuffle2D(benchmark::State& state) {
-  const int M = state.range(0);
-  const int N = state.range(1);
+template <typename T>
+static void BM_Shuffle2D_Typed(benchmark::State& state) {
+  const int M = static_cast<int>(state.range(0));
+  const int N = static_cast<int>(state.range(1));
 
-  Tensor<Scalar, 2> A(M, N);
-  Tensor<Scalar, 2> B(N, M);
+  Tensor<T, 2> A(M, N);
+  Tensor<T, 2> B(N, M);
   A.setRandom();
 
   Eigen::array<int, 2> perm = {1, 0};
@@ -28,8 +29,19 @@ static void BM_Shuffle2D(benchmark::State& state) {
     benchmark::DoNotOptimize(B.data());
     benchmark::ClobberMemory();
   }
-  state.SetBytesProcessed(state.iterations() * M * N * sizeof(Scalar) * 2);
+
+  for (int j = 0; j < N; ++j) {
+    for (int i = 0; i < M; ++i) {
+      if (B(j, i) != A(i, j)) {
+        state.SkipWithError("validation failed");
+        return;
+      }
+    }
+  }
+  state.SetBytesProcessed(static_cast<int64_t>(state.iterations()) * M * N * sizeof(T) * 2);
 }
+
+static void BM_Shuffle2D(benchmark::State& state) { BM_Shuffle2D_Typed<Scalar>(state); }
 
 // --- Identity shuffle (no permutation, measures overhead) ---
 static void BM_ShuffleIdentity(benchmark::State& state) {
@@ -226,13 +238,14 @@ static void BM_ShuffleSmallMatrixBatch(benchmark::State& state) {
 
 // --- ThreadPool variants ---
 
-static void BM_Shuffle2D_ThreadPool(benchmark::State& state) {
-  const int M = state.range(0);
-  const int N = state.range(1);
-  const int threads = state.range(2);
+template <typename T>
+static void BM_Shuffle2D_ThreadPool_Typed(benchmark::State& state) {
+  const int M = static_cast<int>(state.range(0));
+  const int N = static_cast<int>(state.range(1));
+  const int threads = static_cast<int>(state.range(2));
 
-  Tensor<Scalar, 2> A(M, N);
-  Tensor<Scalar, 2> B(N, M);
+  Tensor<T, 2> A(M, N);
+  Tensor<T, 2> B(N, M);
   A.setRandom();
 
   ThreadPool tp(threads);
@@ -245,9 +258,20 @@ static void BM_Shuffle2D_ThreadPool(benchmark::State& state) {
     benchmark::DoNotOptimize(B.data());
     benchmark::ClobberMemory();
   }
-  state.SetBytesProcessed(state.iterations() * M * N * sizeof(Scalar) * 2);
+
+  for (int j = 0; j < N; ++j) {
+    for (int i = 0; i < M; ++i) {
+      if (B(j, i) != A(i, j)) {
+        state.SkipWithError("validation failed");
+        return;
+      }
+    }
+  }
+  state.SetBytesProcessed(static_cast<int64_t>(state.iterations()) * M * N * sizeof(T) * 2);
   state.counters["threads"] = threads;
 }
+
+static void BM_Shuffle2D_ThreadPool(benchmark::State& state) { BM_Shuffle2D_ThreadPool_Typed<Scalar>(state); }
 
 static void BM_Shuffle4D_NCHW_to_NHWC_ThreadPool(benchmark::State& state) {
   const int N = state.range(0);
@@ -317,7 +341,7 @@ static void BM_Shuffle3D_RowMajor_ThreadPool(benchmark::State& state) {
 
 // clang-format off
 #define SHUFFLE_2D_SIZES \
-  ->Args({256, 256})->Args({512, 512})->Args({1024, 1024}) \
+  ->Args({256, 256})->Args({512, 512})->Args({1024, 1024})->Args({2048, 2048}) \
   ->Args({1000, 1000})->Args({1001, 1000})->Args({1000, 1001}) \
   ->Args({64, 4096})->Args({4096, 64})
 
@@ -335,7 +359,9 @@ static void BM_Shuffle3D_RowMajor_ThreadPool(benchmark::State& state) {
   ->Args({724, 724, 1})->Args({724, 724, 2})->Args({724, 724, 4}) \
   ->Args({724, 724, 8})->Args({724, 724, 12})->Args({724, 724, 16}) \
   ->Args({1024, 1024, 1})->Args({1024, 1024, 2})->Args({1024, 1024, 4}) \
-  ->Args({1024, 1024, 8})->Args({1024, 1024, 12})->Args({1024, 1024, 16})
+  ->Args({1024, 1024, 8})->Args({1024, 1024, 12})->Args({1024, 1024, 16}) \
+  ->Args({2048, 2048, 1})->Args({2048, 2048, 2})->Args({2048, 2048, 4}) \
+  ->Args({2048, 2048, 8})->Args({2048, 2048, 12})->Args({2048, 2048, 16})
 
 // {batch, channels, h, threads}: pure Cartesian product.
 #define SHUFFLE_4D_THREADPOOL_SIZES ->ArgsProduct({{1, 8}, {64}, {32, 64}, {1, 2, 4, 8, 12, 16}})
@@ -347,6 +373,7 @@ static void BM_Shuffle3D_RowMajor_ThreadPool(benchmark::State& state) {
 // clang-format on
 
 BENCHMARK(BM_Shuffle2D) SHUFFLE_2D_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, double) SHUFFLE_2D_SIZES->Args({6, 4096})->Args({4096, 6});
 BENCHMARK(BM_ShuffleIdentity) SHUFFLE_2D_SIZES;
 BENCHMARK(BM_Shuffle3D) SHUFFLE_3D_SIZES;
 BENCHMARK(BM_ShuffleExprInnerPreserved) SHUFFLE_3D_SIZES;
@@ -355,5 +382,6 @@ BENCHMARK(BM_ShuffleWrite) SHUFFLE_3D_SIZES;
 BENCHMARK(BM_Shuffle4D_NCHW_to_NHWC) SHUFFLE_4D_SIZES;
 BENCHMARK(BM_ShuffleSmallMatrixBatch)->ArgsProduct({{65536}, {2, 3, 4}});
 BENCHMARK(BM_Shuffle2D_ThreadPool) SHUFFLE_2D_THREADPOOL_SIZES->UseRealTime();
+BENCHMARK_TEMPLATE(BM_Shuffle2D_ThreadPool_Typed, double) SHUFFLE_2D_THREADPOOL_SIZES->UseRealTime();
 BENCHMARK(BM_Shuffle4D_NCHW_to_NHWC_ThreadPool) SHUFFLE_4D_THREADPOOL_SIZES->UseRealTime();
 BENCHMARK(BM_Shuffle3D_RowMajor_ThreadPool) SHUFFLE_3D_ROWMAJOR_THREADPOOL_SIZES->UseRealTime();
