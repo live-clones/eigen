@@ -122,6 +122,11 @@ EIGEN_DEVICE_FUNC inline void check_that_malloc_is_allowed() {}
 EIGEN_DEVICE_FUNC inline void check_that_free_is_allowed() {}
 #endif
 
+/** \internal Signals an allocation failure or dimension overflow.
+ * Throws std::bad_alloc under EIGEN_EXCEPTIONS, invokes the host allocation-failure path when exceptions are disabled
+ * on the host, traps on native CUDA/HIP device passes, and is a no-op that returns on device passes without exceptions
+ * or a native trap instruction (SYCL, SPIR/SPIR-V, and stub CUDA SDKs).
+ */
 EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
 #ifdef EIGEN_EXCEPTIONS
   throw std::bad_alloc();

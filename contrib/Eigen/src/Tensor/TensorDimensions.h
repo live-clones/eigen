@@ -371,23 +371,30 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index array_prod(const DSizes<In
   return dimensions.TotalSize();
 }
 
+/** \internal Multiplies \a extent and \a factor in \a Index, signaling a negative input or overflow via
+ * throw_std_bad_alloc(). Returns Index(0) on device passes where throw_std_bad_alloc() returns. */
 template <typename Index, typename Extent, typename Factor>
 EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index checked_extent_product(Extent extent, Factor factor) {
   using WideIndex = std::common_type_t<Index, Extent, Factor>;
   if (extent < 0 || factor < 0 ||
       (extent != 0 && WideIndex(factor) > WideIndex(NumTraits<Index>::highest()) / WideIndex(extent))) {
     throw_std_bad_alloc();
+    return Index(0);
   }
   return extent == 0 || factor == 0 ? Index(0) : static_cast<Index>(extent) * static_cast<Index>(factor);
 }
 
 /** \internal The number of coefficients of a tensor with the given \a dimensions: their product. Unlike array_prod,
- * throws std::bad_alloc if the product overflows \c Index, so that storage is never allocated for a wrapped size. */
+ * signals a negative dimension or overflow via throw_std_bad_alloc() and returns Index(0) on device passes where that
+ * call returns, so that a wrapped size is never returned or used to allocate storage. */
 template <typename Index, std::size_t NumDims>
 EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index checked_array_prod(const array<Index, NumDims>& dimensions) {
   bool empty = false;
   for (int i = 0; i < int(NumDims); ++i) {
-    if (dimensions[i] < 0) throw_std_bad_alloc();
+    if (dimensions[i] < 0) {
+      throw_std_bad_alloc();
+      return Index(0);
+    }
     empty |= dimensions[i] == 0;
   }
   if (empty) return Index(0);
