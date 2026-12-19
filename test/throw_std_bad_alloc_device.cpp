@@ -54,6 +54,7 @@
 #endif
 
 #include <Eigen/Core>
+#include "exception_test_helpers.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -121,11 +122,7 @@ int main() {
 #elif defined(EIGEN_TEST_PART_5) || defined(EIGEN_TEST_PART_7)
 #ifdef EIGEN_EXCEPTIONS
   if (std::strcmp(EIGEN_MAKESTRING(EIGEN_THROW), "throw") != 0) return 1;
-  try {
-    Eigen::internal::throw_std_bad_alloc();
-    return 2;
-  } catch (const std::bad_alloc&) {
-  }
+  if (!Eigen::throws_bad_alloc([] { Eigen::internal::throw_std_bad_alloc(); })) return 2;
 #else
   if (std::strcmp(EIGEN_MAKESTRING(EIGEN_THROW_X(std::bad_alloc())), "std::abort()") != 0) return 1;
   if (std::strcmp(EIGEN_MAKESTRING(EIGEN_THROW), "std::abort()") != 0) return 2;
