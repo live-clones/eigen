@@ -4,8 +4,10 @@
 // EIGEN_SUFFIXES;1;2;3;4;5;6;7
 
 // Verify that throw_std_bad_alloc() and EIGEN_THROW_X avoid ::operator new and std::abort() during simulated SYCL and
-// SPIR/SPIR-V device compilation, preserve host-phase std::abort() expansion under -fno-exceptions, and keep CUDA/HIP
-// host passes that predefine __SPIR__/__SPIRV__ offload macros on the host path.
+// SPIR/SPIR-V device compilation, that checked_matrix_size() returns zero on overflow instead of wrapping or
+// overflowing signed Index (covering both the __builtin_mul_overflow and fallback branches), that host-phase
+// std::abort() expansion is preserved under -fno-exceptions, and that CUDA/HIP host passes carrying
+// __SPIR__/__SPIRV__ offload macros stay on the host path.
 #if defined(EIGEN_TEST_PART_1)
 #ifndef __SYCL_DEVICE_ONLY__
 #define __SYCL_DEVICE_ONLY__  // NOLINT(bugprone-reserved-identifier): simulate the compiler's device pass.
@@ -69,6 +71,10 @@
 #error Expected device compilation phase to be active
 #endif
 static void fail_new_handler() { std::abort(); }
+static Eigen::Index opaque_index(Eigen::Index value) {
+  const volatile Eigen::Index copy = value;
+  return copy;
+}
 #elif defined(EIGEN_TEST_PART_4) || defined(EIGEN_TEST_PART_6)
 #if EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
 #error Expected host compilation phase
@@ -90,6 +96,21 @@ int main() {
   Eigen::internal::throw_std_bad_alloc();
   EIGEN_THROW_X(std::bad_alloc());
   EIGEN_THROW;
+  const Eigen::Index highest = Eigen::NumTraits<Eigen::Index>::highest();
+  const Eigen::Index max_index = opaque_index(highest);
+  const Eigen::Index zero = opaque_index(Eigen::Index(0));
+  const Eigen::Index one = opaque_index(Eigen::Index(1));
+  const Eigen::Index two = opaque_index(Eigen::Index(2));
+  const Eigen::Index four = opaque_index(Eigen::Index(4));
+  const Eigen::Index wrap_pos = opaque_index(highest / Eigen::Index(2) + Eigen::Index(3));
+  if (Eigen::internal::checked_matrix_size(two, four) != Eigen::Index(8)) return 3;
+  if (Eigen::internal::checked_matrix_size(zero, max_index) != Eigen::Index(0)) return 4;
+  if (Eigen::internal::checked_matrix_size(max_index, zero) != Eigen::Index(0)) return 5;
+  if (Eigen::internal::checked_matrix_size(one, max_index) != max_index) return 6;
+  if (Eigen::internal::checked_matrix_size(max_index, two) != Eigen::Index(0)) return 7;
+  if (Eigen::internal::checked_matrix_size(two, max_index) != Eigen::Index(0)) return 8;
+  if (Eigen::internal::checked_matrix_size(four, wrap_pos) != Eigen::Index(0)) return 9;
+  if (Eigen::internal::checked_matrix_size(wrap_pos, four) != Eigen::Index(0)) return 10;
   return 0;
 #elif defined(EIGEN_TEST_PART_4) || defined(EIGEN_TEST_PART_6)
 #ifndef EIGEN_EXCEPTIONS
