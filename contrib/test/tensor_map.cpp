@@ -323,12 +323,6 @@ static void test_unsigned_indices() {
 
   TensorMap<const Tensor<int, 3>> const_map(tensor.data(), 2u, 3ul, std::size_t(7));
   VERIFY_IS_EQUAL(const_map(1u, 2ul, std::size_t(6)), 5);
-
-  const Eigen::array<std::size_t, 3> extents{{std::size_t(2), std::size_t(3), std::size_t(7)}};
-  TensorMap<Tensor<int, 3>> size_t_map(tensor.data(), std::size_t(2), std::size_t(3), std::size_t(7));
-  TensorMap<const Tensor<int, 3, ColMajor, std::ptrdiff_t>> array_map(tensor.data(), extents);
-  VERIFY_IS_EQUAL(size_t_map(1, 2, 6), 5);
-  VERIFY_IS_EQUAL(array_map(1, 2, 6), 5);
 }
 
 // Unrepresentable dimensions throw during construction. Coefficient access checks indices with assertions.

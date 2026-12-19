@@ -765,6 +765,17 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND TARGET sycl_macro_collision_2)
   target_compile_options(sycl_macro_collision_2 PRIVATE -Wno-unknown-pragmas)
 endif()
 
+if(EIGEN_TEST_SYCL)
+  set(EIGEN_SYCL ON)
+  include(SyclConfigureTesting)
+
+  ei_add_test(sycl_basic)
+  ei_add_test(sycl_math)
+  ei_add_test(sycl_include_order)
+  set(EIGEN_SYCL OFF)
+endif()
+
+# Register after EIGEN_SYCL is cleared so this host-side simulation test is not compiled with -fsycl.
 ei_add_test(throw_std_bad_alloc_device)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND TARGET throw_std_bad_alloc_device_1)
   target_compile_options(throw_std_bad_alloc_device_1 PRIVATE -Wno-unknown-pragmas)
@@ -778,16 +789,6 @@ if(NOT MSVC AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
       endif()
     endforeach()
   endif()
-endif()
-
-if(EIGEN_TEST_SYCL)
-  set(EIGEN_SYCL ON)
-  include(SyclConfigureTesting)
-
-  ei_add_test(sycl_basic)
-  ei_add_test(sycl_math)
-  ei_add_test(sycl_include_order)
-  set(EIGEN_SYCL OFF)
 endif()
 
 cmake_dependent_option(EIGEN_TEST_BUILD_DOCUMENTATION "Test building the doxygen documentation" OFF "EIGEN_BUILD_DOC" OFF)

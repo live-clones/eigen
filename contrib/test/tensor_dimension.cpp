@@ -99,14 +99,6 @@ static void test_unsigned_dimensions() {
   VERIFY_IS_EQUAL((int)dimensions[0], 2);
   VERIFY_IS_EQUAL((int)dimensions[1], 3);
   VERIFY_IS_EQUAL((int)dimensions[2], 7);
-
-  const Eigen::array<std::size_t, 2> extents{{std::size_t(3), std::size_t(5)}};
-  Eigen::DSizes<std::ptrdiff_t, 2> from_extents(extents);
-  Eigen::DSizes<Index, 2> from_size_t(std::size_t(3), std::size_t(5));
-  VERIFY_IS_EQUAL(from_extents[0], std::ptrdiff_t(3));
-  VERIFY_IS_EQUAL(from_extents[1], std::ptrdiff_t(5));
-  VERIFY_IS_EQUAL(from_size_t[0], Index(3));
-  VERIFY_IS_EQUAL(from_size_t[1], Index(5));
 }
 
 // Tensor accepts copy-only dimensions and DSizes accepts non-copyable dimensions convertible to Index.

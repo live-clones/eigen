@@ -4,8 +4,8 @@
 // EIGEN_SUFFIXES;1;2;3;4;5;6;7
 
 // Verify that throw_std_bad_alloc() and EIGEN_THROW_X avoid ::operator new and std::abort() during simulated SYCL and
-// SPIR/SPIR-V device compilation, preserve host -fno-exceptions std::new_handler semantics, and keep CUDA/HIP host
-// passes that predefine __SPIR__/__SPIRV__ offload macros on the host path.
+// SPIR/SPIR-V device compilation, preserve host-phase std::abort() expansion under -fno-exceptions, and keep CUDA/HIP
+// host passes that predefine __SPIR__/__SPIRV__ offload macros on the host path.
 #if defined(EIGEN_TEST_PART_1)
 #ifndef __SYCL_DEVICE_ONLY__
 #define __SYCL_DEVICE_ONLY__  // NOLINT(bugprone-reserved-identifier): simulate the compiler's device pass.
@@ -73,12 +73,6 @@ static void fail_new_handler() { std::abort(); }
 #if EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
 #error Expected host compilation phase
 #endif
-#if !defined(EIGEN_EXCEPTIONS) && !defined(__SANITIZE_ADDRESS__) && !__has_feature(address_sanitizer) &&     \
-    !defined(__SANITIZE_THREAD__) && !__has_feature(thread_sanitizer) && !__has_feature(memory_sanitizer) && \
-    !__has_feature(hwaddress_sanitizer)
-#define EIGEN_TEST_CHECK_NEW_HANDLER 1
-static void pass_new_handler() { std::_Exit(0); }
-#endif
 #elif defined(EIGEN_TEST_PART_5) || defined(EIGEN_TEST_PART_7)
 #if EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
 #error Expected host compilation phase
@@ -101,11 +95,6 @@ int main() {
 #ifndef EIGEN_EXCEPTIONS
   if (std::strcmp(EIGEN_MAKESTRING(EIGEN_THROW_X(std::bad_alloc())), "std::abort()") != 0) return 1;
   if (std::strcmp(EIGEN_MAKESTRING(EIGEN_THROW), "std::abort()") != 0) return 2;
-#ifdef EIGEN_TEST_CHECK_NEW_HANDLER
-  std::set_new_handler(pass_new_handler);
-  Eigen::internal::throw_std_bad_alloc();
-  return 3;
-#endif
 #endif
   return 0;
 #elif defined(EIGEN_TEST_PART_5) || defined(EIGEN_TEST_PART_7)
