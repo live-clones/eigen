@@ -727,13 +727,7 @@ EIGEN_STRONG_INLINE void transpose_small_fixed(const Scalar* EIGEN_RESTRICT src,
 template <typename Tile, typename Scalar, typename Index>
 void transpose_2d_blocked_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
                                  Index dst_row_stride, Index dst_cols, Index src_cols) {
-  using Narrow = typename Tile::Narrow;
   constexpr int kTile = Tile::kTile;
-  const Index min_dim = numext::mini(dst_cols, src_cols);
-  if (min_dim < kTile && min_dim >= Narrow::kTile) {
-    transpose_2d_blocked_scalar<Narrow>(src, src_row_stride, dst, dst_row_stride, dst_cols, src_cols);
-    return;
-  }
   Index r_full = (dst_cols / kTile) * kTile;
   Index c_full = (src_cols / kTile) * kTile;
 
@@ -931,9 +925,13 @@ struct Transpose2DKernel {
       }
     }
     // ptrdiff_t strides keep the tiles independent of the tensor's index type.
-    transpose_2d_blocked_scalar<Transpose2DBlockedScalar<Scalar, std::ptrdiff_t>>(
-        src, static_cast<std::ptrdiff_t>(src_row_stride), dst, static_cast<std::ptrdiff_t>(dst_row_stride),
-        static_cast<std::ptrdiff_t>(dst_cols), static_cast<std::ptrdiff_t>(src_cols));
+    using Tile = Transpose2DBlockedScalar<Scalar, std::ptrdiff_t>;
+    const std::ptrdiff_t src_rs = src_row_stride, dst_rs = dst_row_stride, rows = dst_cols, cols = src_cols;
+    if (numext::mini(rows, cols) >= Tile::kTile) {
+      transpose_2d_blocked_scalar<Tile>(src, src_rs, dst, dst_rs, rows, cols);
+    } else {
+      transpose_2d_blocked_scalar<typename Tile::Narrow>(src, src_rs, dst, dst_rs, rows, cols);
+    }
   }
 };
 
@@ -1005,18 +1003,11 @@ int transpose_tile_size(size_t elem_bytes) {
   using Index = std::ptrdiff_t;
   if (elem_bytes == sizeof(Scalar)) return Transpose2DBlockedScalar<Scalar, Index>::kTile;
   EIGEN_IF_CONSTEXPR (!std::is_trivially_copyable<Scalar>::value) return 1;
-  switch (elem_bytes) {
-    case 2:
-      return Transpose2DBlockedScalar<TransposeWord<2>, Index>::kTile;
-    case 4:
-      return Transpose2DBlockedScalar<TransposeWord<4>, Index>::kTile;
-    case 8:
-      return Transpose2DBlockedScalar<TransposeWord<8>, Index>::kTile;
-    case 16:
-      return Transpose2DBlockedScalar<TransposeWord<16>, Index>::kTile;
-    default:
-      return 1;
-  }
+  if (elem_bytes == 2) return Transpose2DBlockedScalar<TransposeWord<2>, Index>::kTile;
+  if (elem_bytes == 4) return Transpose2DBlockedScalar<TransposeWord<4>, Index>::kTile;
+  if (elem_bytes == 8) return Transpose2DBlockedScalar<TransposeWord<8>, Index>::kTile;
+  if (elem_bytes == 16) return Transpose2DBlockedScalar<TransposeWord<16>, Index>::kTile;
+  return 1;
 }
 
 template <typename OuterAxis, size_t kMaxDims, typename Index>
