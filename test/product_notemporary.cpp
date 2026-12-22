@@ -265,12 +265,26 @@ void gemv_complex_by_real_notemporary(std::true_type, Index large, Index small) 
   DynVecMap dst(dst_buf.data(), large, InnerStride<Dynamic>(1));
   Vec expected = A.lazyProduct(xr_buf.template cast<Scalar>());
 
-  // ComplexByReal with real alpha uses dst directly without heap allocation.
+  // blas_traits extracts a real factor of xr and a complex factor of A. While their product is real, the kernel applies
+  // it and writes to dst directly.
   internal::set_is_malloc_allowed(false);
   VERIFY_EVALUATION_COUNT((dst.noalias() = A * xr), 0);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(dst_buf, expected);
+  internal::set_is_malloc_allowed(false);
+  VERIFY_EVALUATION_COUNT((dst.noalias() = A * (RealScalar(2) * xr)), 0);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(dst_buf, RealScalar(2) * expected);
+  internal::set_is_malloc_allowed(false);
+  VERIFY_EVALUATION_COUNT((dst.noalias() += Scalar(RealScalar(3)) * A * xr), 0);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(dst_buf, RealScalar(5) * expected);
+
+  // A real factor of A is not extracted: this product is coefficient-based and needs no temporary either.
+  internal::set_is_malloc_allowed(false);
   VERIFY_EVALUATION_COUNT((dst.noalias() += RealScalar(2) * A * xr), 0);
   internal::set_is_malloc_allowed(true);
-  VERIFY_IS_APPROX(dst_buf, RealScalar(3) * expected);
+  VERIFY_IS_APPROX(dst_buf, RealScalar(7) * expected);
 
   // ComplexByReal with complex alpha needs a temporary vector.
   const Scalar calpha(RealScalar(1.5), RealScalar(-0.75));
@@ -278,6 +292,11 @@ void gemv_complex_by_real_notemporary(std::true_type, Index large, Index small) 
   VERIFY_IS_APPROX(dst_buf, calpha * expected);
   VERIFY_EVALUATION_COUNT((dst.noalias() += calpha * A * xr), 1);
   VERIFY_IS_APPROX(dst_buf, (Scalar(2) * calpha) * expected);
+
+  // An empty product into a row-major block with a compile-time inner stride of one and an outer stride of five.
+  Matrix<Scalar, 1, 5, RowMajor> row = Matrix<Scalar, 1, 5, RowMajor>::Ones();
+  VERIFY_EVALUATION_COUNT((row.template block<Dynamic, 1>(0, 1, 0, 1).noalias() += A.topRows(0) * xr), 0);
+  VERIFY_IS_CWISE_EQUAL(row, (Matrix<Scalar, 1, 5, RowMajor>::Ones()));
 
   // Strided RealView lacks direct access: verify temporary accounting, sentinels, and strided RHS.
   {
@@ -395,6 +414,15 @@ void gemv_dynamic_unit_stride_notemporary() {
     VERIFY_IS_APPROX(dst_strided, Scalar(3) * expected);
     for (Index i = 0; i < large; ++i) VERIFY_IS_EQUAL(dst_strided_buf(2 * i + 1), sentinel);
 
+    // An empty product or a zero factor leaves a buffered destination untouched, negative zeros included.
+    dst_strided.setConstant(-Scalar(RealScalar(0)));
+    VERIFY_EVALUATION_COUNT((dst_strided.noalias() += A.leftCols(0) * rhs.head(0)), 0);
+    VERIFY_EVALUATION_COUNT((dst_strided.noalias() += Scalar(0) * A * rhs), 0);
+    for (Index i = 0; i < large; ++i) {
+      VERIFY(numext::is_exactly_zero(dst_strided(i)));
+      VERIFY((numext::signbit)(numext::real(dst_strided(i))));
+    }
+
     // Non-direct destinations without .data(): reverse() and IndexedView (1 temporary, not 2).
     Vec dst_rev_buf = Vec::Zero(large);
     std::vector<Index> idx(static_cast<std::size_t>(large));
@@ -403,8 +431,12 @@ void gemv_dynamic_unit_stride_notemporary() {
 
     VERIFY_EVALUATION_COUNT((dst_rev_buf.reverse().noalias() = A * rhs), 1);
     VERIFY_IS_APPROX(dst_rev_buf.reverse(), expected);
+    VERIFY_EVALUATION_COUNT((dst_rev_buf.reverse().noalias() += A * rhs), 1);
+    VERIFY_IS_APPROX(dst_rev_buf.reverse(), Scalar(2) * expected);
     VERIFY_EVALUATION_COUNT((dst_idx_buf(idx).noalias() = A * rhs), 1);
     VERIFY_IS_APPROX(dst_idx_buf.reverse(), expected);
+    VERIFY_EVALUATION_COUNT((dst_idx_buf(idx).noalias() += A * rhs), 1);
+    VERIFY_IS_APPROX(dst_idx_buf.reverse(), Scalar(2) * expected);
 
     RowMat A_rm_tall = RowMat::Random(large, small);
     Vec expected_rm_tall = A_rm_tall.lazyProduct(rhs_buf.head(small));
@@ -412,8 +444,12 @@ void gemv_dynamic_unit_stride_notemporary() {
     dst_idx_buf.setZero();
     VERIFY_EVALUATION_COUNT((dst_rev_buf.reverse().noalias() = A_rm_tall * rhs), 1);
     VERIFY_IS_APPROX(dst_rev_buf.reverse(), expected_rm_tall);
+    VERIFY_EVALUATION_COUNT((dst_rev_buf.reverse().noalias() += A_rm_tall * rhs), 1);
+    VERIFY_IS_APPROX(dst_rev_buf.reverse(), Scalar(2) * expected_rm_tall);
     VERIFY_EVALUATION_COUNT((dst_idx_buf(idx).noalias() = A_rm_tall * rhs), 1);
     VERIFY_IS_APPROX(dst_idx_buf.reverse(), expected_rm_tall);
+    VERIFY_EVALUATION_COUNT((dst_idx_buf(idx).noalias() += A_rm_tall * rhs), 1);
+    VERIFY_IS_APPROX(dst_idx_buf.reverse(), Scalar(2) * expected_rm_tall);
 
     // 2D RowMajor cols == 1 destination (Bug 1166): unit outer stride is direct, stride 2 or block buffers.
     ColMat A_col1 = ColMat::Random(large, 1);
@@ -475,6 +511,8 @@ void gemv_dynamic_unit_stride_notemporary() {
     DynConstVecMap rhs_strided(rhs_strided_buf.data(), large, InnerStride<Dynamic>(2));
     VERIFY_EVALUATION_COUNT((dst.noalias() = A * rhs_strided), 1);
     VERIFY_IS_APPROX(dst_buf, A.lazyProduct(rhs_strided));
+    VERIFY_EVALUATION_COUNT((dst.noalias() = A * rhs_strided_buf(seqN(1, large, 2))), 1);
+    VERIFY_IS_APPROX(dst_buf, A.lazyProduct(rhs_strided_buf(seqN(1, large, 2))));
   }
 
   // OnTheLeft (row_vec * Matrix) with runtime innerStride() == 1.
@@ -509,13 +547,92 @@ void gemv_dynamic_unit_stride_notemporary() {
   gemv_complex_by_real_notemporary<Scalar>(internal::bool_constant<NumTraits<Scalar>::IsComplex>(), large, small);
 }
 
+// A destination can map several coefficients to one address, through a repeated index or a zero inner stride. An
+// accumulation keeps every contribution to that address, as it does without noalias(); an assignment keeps the last
+// one. All values are small integers, so the results are exact.
+template <typename Scalar, int StorageOrder>
+void gemv_repeated_destination_coefficients(const Scalar& alpha) {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using RealVec = Matrix<RealScalar, Dynamic, 1>;
+
+  const std::vector<Index> idx{0, 2, 0, 1, 2, 2, 0, 1, 0};
+  const Index rows = static_cast<Index>(idx.size());
+  const Index cols_list[] = {1, 5};
+  for (Index cols : cols_list) {
+    const Mat A = Mat::NullaryExpr(
+        rows, cols, [](Index i, Index j) { return Scalar(static_cast<RealScalar>(1 + (3 * i + 5 * j) % 7)); });
+    const RealVec xr =
+        RealVec::NullaryExpr(cols, [](Index j) { return static_cast<RealScalar>(j % 2 == 0 ? j + 2 : -j); });
+    const Vec x = xr.template cast<Scalar>();
+    const Vec y0 = Vec::Constant(3, Scalar(100));
+    Vec sum = Vec::Zero(3), last = Vec::Zero(3);
+    for (Index i = 0; i < rows; ++i) {
+      Scalar p(0);
+      for (Index j = 0; j < cols; ++j) p += A(i, j) * x(j);
+      sum(idx[std::size_t(i)]) += p;
+      last(idx[std::size_t(i)]) = p;
+    }
+    const Vec y_add = y0 + sum;
+    const Vec y_sub = y0 - alpha * sum;
+
+    Vec y = y0;
+    y(idx).noalias() += A * x;
+    VERIFY_IS_CWISE_EQUAL(y, y_add);
+    y = y0;
+    y(idx).noalias() -= alpha * A * x;
+    VERIFY_IS_CWISE_EQUAL(y, y_sub);
+    y = y0;
+    y(idx).noalias() -= alpha * A * xr;
+    VERIFY_IS_CWISE_EQUAL(y, y_sub);
+    y = y0;
+    y(idx).transpose().noalias() += x.transpose() * A.transpose();
+    VERIFY_IS_CWISE_EQUAL(y, y_add);
+    y = y0;
+    y(idx).noalias() = A * x;
+    VERIFY_IS_CWISE_EQUAL(y, last);
+
+    // An Array destination does not accept a matrix expression through its operators.
+    Array<Scalar, Dynamic, 1> a = y0.array();
+    auto a_idx = a(idx);
+    internal::call_assignment_no_alias(a_idx, A * x, internal::add_assign_op<Scalar, Scalar>());
+    VERIFY_IS_CWISE_EQUAL(a.matrix(), y_add);
+    a = y0.array();
+    internal::call_assignment_no_alias(a_idx, A * x);
+    VERIFY_IS_CWISE_EQUAL(a.matrix(), last);
+
+    Scalar v = y0(0);
+    Map<Vec, 0, InnerStride<>> v_repeated(&v, rows, InnerStride<>(0));
+    v_repeated.noalias() += A * x;
+    VERIFY_IS_EQUAL(v, y0(0) + sum.sum());
+    v = y0(0);
+    v_repeated.noalias() -= alpha * A * xr;
+    VERIFY_IS_EQUAL(v, y0(0) - alpha * sum.sum());
+    // The column-major kernel needs a unit stride, so it always buffers this destination.
+    if (StorageOrder == ColMajor) {
+      v = y0(0);
+      v_repeated.noalias() = A * x;
+      VERIFY_IS_EQUAL(v, last(idx.back()));
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(product_notemporary) {
   CALL_SUBTEST_5((triangular_product_with_initialized_scalar<6>()));
   CALL_SUBTEST_5((triangular_product_with_initialized_scalar<Dynamic>()));
-  CALL_SUBTEST_5(gemv_dynamic_unit_stride_notemporary<float>());
-  CALL_SUBTEST_5(gemv_dynamic_unit_stride_notemporary<double>());
-  CALL_SUBTEST_5(gemv_dynamic_unit_stride_notemporary<std::complex<float>>());
-  CALL_SUBTEST_5(gemv_dynamic_unit_stride_notemporary<std::complex<double>>());
+  CALL_SUBTEST_6(gemv_dynamic_unit_stride_notemporary<float>());
+  CALL_SUBTEST_6(gemv_dynamic_unit_stride_notemporary<double>());
+  CALL_SUBTEST_7(gemv_dynamic_unit_stride_notemporary<std::complex<float>>());
+  CALL_SUBTEST_8(gemv_dynamic_unit_stride_notemporary<std::complex<double>>());
+  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<int, ColMajor>(3)));
+  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<float, RowMajor>(3.0f)));
+  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<double, ColMajor>(3.0)));
+  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<double, RowMajor>(3.0)));
+  CALL_SUBTEST_9(
+      (gemv_repeated_destination_coefficients<std::complex<float>, ColMajor>(std::complex<float>(2.0f, 3.0f))));
+  CALL_SUBTEST_9(
+      (gemv_repeated_destination_coefficients<std::complex<double>, RowMajor>(std::complex<double>(2.0, 3.0))));
 
   int s;
   for (int i = 0; i < g_repeat; i++) {

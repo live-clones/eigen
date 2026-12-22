@@ -1322,7 +1322,7 @@ void gemv_complex_overwrite_edge_cases() {
     verify_same(d1, d1_add);
   }
 
-  // ComplexByReal signed-zero with complex alpha (copy_back overwrite path).
+  // ComplexByReal signed-zero with complex alpha (scaled buffered product).
   {
     const float nan_f = NumTraits<float>::quiet_NaN();
     const std::complex<float> nan_cf(nan_f, nan_f);
