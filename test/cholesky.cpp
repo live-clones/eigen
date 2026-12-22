@@ -97,11 +97,11 @@ void check_llt_inverse(const MatrixType& symm) {
   strided = llt.inverse();
   VERIFY_IS_CWISE_EQUAL(strided, strided.adjoint());
   VERIFY((symm * strided - MatrixType::Identity(n, n)).norm() <= residual_bound);
-  std::vector<bool> mapped(buffer_size, false);
+  std::vector<bool> mapped(static_cast<std::size_t>(buffer_size), false);
   for (Index j = 0; j < n; ++j)
     for (Index i = 0; i < n; ++i) mapped[static_cast<std::size_t>(&strided.coeffRef(i, j) - buffer.data())] = true;
   for (Index k = 0; k < buffer_size; ++k)
-    if (!mapped[k]) VERIFY_IS_EQUAL(buffer[k], before[k]);
+    if (!mapped[static_cast<std::size_t>(k)]) VERIFY_IS_EQUAL(buffer[k], before[k]);
 
   // An in-place decomposition may overwrite its own factor, whichever arm the size selects: the solve
   // fallback would read the factor after setIdentity() had destroyed it, so the alias takes POTRI.
@@ -1254,7 +1254,7 @@ void cholesky_rowmajor_boundary() {
 template <typename Scalar>
 void cholesky_dynamic_preallocated_no_malloc() {
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
-  Index size = 8;
+  constexpr Index size = 8;
   MatrixType A = MatrixType::Random(size, size);
   MatrixType spd = A * A.adjoint() + MatrixType::Identity(size, size) * Scalar(size);
   LLT<MatrixType> llt(size);
@@ -1269,7 +1269,27 @@ void cholesky_dynamic_preallocated_no_malloc() {
   VERIFY(llt.rcond() > 0);
 }
 
+// Regression for #3427: default construction need not produce zero.
+template <typename Real>
+void cholesky_unspecialized_limits() {
+  struct Scalar {
+    Real value;
+    Scalar(Real x = 4) : value(x) {}
+    operator Real&() { return value; }
+    operator const Real&() const { return value; }
+  };
+  using MatrixType = Matrix<Scalar, 1, 1>;
+  MatrixType a, b;
+  a(0) = 2;
+  b(0) = 1;
+  const MatrixType x = a.ldlt().solve(b);
+  VERIFY_IS_EQUAL(x(0).value, 0.5);
+  const MatrixType y = a.bunchKaufman().solve(b);
+  VERIFY_IS_EQUAL(y(0).value, 0.5);
+}
+
 EIGEN_DECLARE_TEST(cholesky) {
+  CALL_SUBTEST_1(cholesky_unspecialized_limits<double>());
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(cholesky(Matrix<double, 1, 1>()));

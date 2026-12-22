@@ -176,11 +176,13 @@ class IndexedViewImpl : public internal::generic_xpr_base<IndexedView<XprType, R
   const ColIndices& colIndices() const { return m_colIndices; }
 
   constexpr Scalar& coeffRef(Index rowId, Index colId) {
-    return nestedExpression().coeffRef(m_rowIndices[rowId], m_colIndices[colId]);
+    return nestedExpression().coeffRef(m_rowIndices[internal::index_position(m_rowIndices, rowId)],
+                                       m_colIndices[internal::index_position(m_colIndices, colId)]);
   }
 
   constexpr const Scalar& coeffRef(Index rowId, Index colId) const {
-    return nestedExpression().coeffRef(m_rowIndices[rowId], m_colIndices[colId]);
+    return nestedExpression().coeffRef(m_rowIndices[internal::index_position(m_rowIndices, rowId)],
+                                       m_colIndices[internal::index_position(m_colIndices, colId)]);
   }
 
   // The two-index overloads above hide the base's linear coeffRef(), so vector views need their own.
@@ -211,7 +213,14 @@ class IndexedViewImpl<XprType, RowIndices, ColIndices, StorageKind, true>
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(IndexedViewImpl)
 
   template <typename T0, typename T1>
-  IndexedViewImpl(XprType& xpr, const T0& rowIndices, const T1& colIndices) : Base(xpr, rowIndices, colIndices) {}
+  IndexedViewImpl(XprType& xpr, const T0& rowIndices, const T1& colIndices) : Base(xpr, rowIndices, colIndices) {
+    // A stride is increment * nested stride, the offset between two consecutive indices. Only where the view has two
+    // indices along that dimension is it a difference of offsets of the nested expression, and so an Index.
+    EIGEN_IF_CONSTEXPR (index_narrower_than_ptrdiff) {
+      check_strided_extent(0, 0, std::ptrdiff_t(rowIncrement()) * std::ptrdiff_t(this->nestedExpression().rowStride()),
+                           std::ptrdiff_t(colIncrement()) * std::ptrdiff_t(this->nestedExpression().colStride()));
+    }
+  }
 
   Index rowIncrement() const {
     EIGEN_IF_CONSTEXPR (traits<Derived>::RowIncr != DynamicIndex && traits<Derived>::RowIncr != Undefined) {
@@ -292,40 +301,42 @@ struct unary_evaluator<IndexedView<ArgType, RowIndices, ColIndices>, IndexBased>
   using CoeffReturnType = typename XprType::CoeffReturnType;
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE CoeffReturnType coeff(Index row, Index col) const {
-    eigen_assert(m_xpr.rowIndices()[row] >= 0 && m_xpr.rowIndices()[row] < m_xpr.nestedExpression().rows() &&
-                 m_xpr.colIndices()[col] >= 0 && m_xpr.colIndices()[col] < m_xpr.nestedExpression().cols());
-    return m_argImpl.coeff(m_xpr.rowIndices()[row], m_xpr.colIndices()[col]);
+    decltype(auto) r = internal::index_position(m_xpr.rowIndices(), row);
+    decltype(auto) c = internal::index_position(m_xpr.colIndices(), col);
+    eigen_assert(m_xpr.rowIndices()[r] >= 0 && m_xpr.rowIndices()[r] < m_xpr.nestedExpression().rows() &&
+                 m_xpr.colIndices()[c] >= 0 && m_xpr.colIndices()[c] < m_xpr.nestedExpression().cols());
+    return m_argImpl.coeff(m_xpr.rowIndices()[r], m_xpr.colIndices()[c]);
   }
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar& coeffRef(Index row, Index col) {
-    eigen_assert(m_xpr.rowIndices()[row] >= 0 && m_xpr.rowIndices()[row] < m_xpr.nestedExpression().rows() &&
-                 m_xpr.colIndices()[col] >= 0 && m_xpr.colIndices()[col] < m_xpr.nestedExpression().cols());
-    return m_argImpl.coeffRef(m_xpr.rowIndices()[row], m_xpr.colIndices()[col]);
+    decltype(auto) r = internal::index_position(m_xpr.rowIndices(), row);
+    decltype(auto) c = internal::index_position(m_xpr.colIndices(), col);
+    eigen_assert(m_xpr.rowIndices()[r] >= 0 && m_xpr.rowIndices()[r] < m_xpr.nestedExpression().rows() &&
+                 m_xpr.colIndices()[c] >= 0 && m_xpr.colIndices()[c] < m_xpr.nestedExpression().cols());
+    return m_argImpl.coeffRef(m_xpr.rowIndices()[r], m_xpr.colIndices()[c]);
   }
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar& coeffRef(Index index) {
     EIGEN_STATIC_ASSERT_LVALUE(XprType)
     Index row = XprType::RowsAtCompileTime == 1 ? 0 : index;
     Index col = XprType::RowsAtCompileTime == 1 ? index : 0;
-    eigen_assert(m_xpr.rowIndices()[row] >= 0 && m_xpr.rowIndices()[row] < m_xpr.nestedExpression().rows() &&
-                 m_xpr.colIndices()[col] >= 0 && m_xpr.colIndices()[col] < m_xpr.nestedExpression().cols());
-    return m_argImpl.coeffRef(m_xpr.rowIndices()[row], m_xpr.colIndices()[col]);
+    return coeffRef(row, col);
   }
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const Scalar& coeffRef(Index index) const {
     Index row = XprType::RowsAtCompileTime == 1 ? 0 : index;
     Index col = XprType::RowsAtCompileTime == 1 ? index : 0;
-    eigen_assert(m_xpr.rowIndices()[row] >= 0 && m_xpr.rowIndices()[row] < m_xpr.nestedExpression().rows() &&
-                 m_xpr.colIndices()[col] >= 0 && m_xpr.colIndices()[col] < m_xpr.nestedExpression().cols());
-    return m_argImpl.coeffRef(m_xpr.rowIndices()[row], m_xpr.colIndices()[col]);
+    decltype(auto) r = internal::index_position(m_xpr.rowIndices(), row);
+    decltype(auto) c = internal::index_position(m_xpr.colIndices(), col);
+    eigen_assert(m_xpr.rowIndices()[r] >= 0 && m_xpr.rowIndices()[r] < m_xpr.nestedExpression().rows() &&
+                 m_xpr.colIndices()[c] >= 0 && m_xpr.colIndices()[c] < m_xpr.nestedExpression().cols());
+    return m_argImpl.coeffRef(m_xpr.rowIndices()[r], m_xpr.colIndices()[c]);
   }
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const CoeffReturnType coeff(Index index) const {
     Index row = XprType::RowsAtCompileTime == 1 ? 0 : index;
     Index col = XprType::RowsAtCompileTime == 1 ? index : 0;
-    eigen_assert(m_xpr.rowIndices()[row] >= 0 && m_xpr.rowIndices()[row] < m_xpr.nestedExpression().rows() &&
-                 m_xpr.colIndices()[col] >= 0 && m_xpr.colIndices()[col] < m_xpr.nestedExpression().cols());
-    return m_argImpl.coeff(m_xpr.rowIndices()[row], m_xpr.colIndices()[col]);
+    return coeff(row, col);
   }
 
  protected:

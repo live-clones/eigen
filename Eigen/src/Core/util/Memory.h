@@ -122,11 +122,23 @@ EIGEN_DEVICE_FUNC inline void check_that_malloc_is_allowed() {}
 EIGEN_DEVICE_FUNC inline void check_that_free_is_allowed() {}
 #endif
 
+/** \internal Signals an allocation failure or dimension overflow.
+ * Throws std::bad_alloc under EIGEN_EXCEPTIONS, invokes the host allocation-failure path when exceptions are disabled
+ * on the host, traps on native CUDA/HIP device passes, and is a no-op that returns on device passes without exceptions
+ * or a native trap instruction (SYCL, SPIR/SPIR-V, and stub CUDA SDKs).
+ */
 EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
 #ifdef EIGEN_EXCEPTIONS
   throw std::bad_alloc();
+#elif EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
+  // Device compilation passes cannot invoke a host new_handler; calling ::operator new(huge) would pull in device
+  // malloc, which is absent on SYCL/SPIR-V and returns null without halting on CUDA.
+  EIGEN_THROW_X(std::bad_alloc());
 #else
   std::size_t huge = static_cast<std::size_t>(-1);
+  // The failing allocation is what ends the program. From -O1 up, GCC 10 to 14 delete a call to ::operator new whose
+  // result is unused and Clang deletes an unused new-expression, and this function then returns; the volatile stores
+  // keep the calls.
 #if defined(EIGEN_HIPCC)
   //
   // calls to "::operator new" are to be treated as opaque function calls (i.e no inlining),
@@ -137,12 +149,49 @@ EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
   // the same on "operator new"
   // Reverting code back to the old version in this #if block for the hipcc compiler
   //
-  new int[huge];
+  int* volatile unused = new int[huge];
+  EIGEN_UNUSED_VARIABLE(unused);
 #else
-  void* unused = ::operator new(huge);
+  void* volatile unused = ::operator new(huge);
   EIGEN_UNUSED_VARIABLE(unused);
 #endif
 #endif
+}
+
+/** \internal Whether an offset i * stride formed in Index can wrap although i and stride are valid Indices. Callers
+ * test this at compile time so that the checks below cost nothing when Index is as wide as std::ptrdiff_t. In device
+ * code throw_std_bad_alloc() returns, so a check there would cost code and reject nothing. */
+#ifdef EIGEN_GPU_COMPILE_PHASE
+constexpr bool index_narrower_than_ptrdiff = false;
+#else
+constexpr bool index_narrower_than_ptrdiff = sizeof(Index) < sizeof(std::ptrdiff_t);
+#endif
+
+/** \internal Throws std::bad_alloc unless a strided view with \a innerCount by \a outerCount coefficients can be
+ * addressed with Index arithmetic, which is when
+ *   - both strides satisfy |stride| <= kMax, the largest Index (a derived outer stride is one of them),
+ *   - every coefficient offset i * innerStride + j * outerStride lies in [-kMax, kMax - slack]: the offsets range over
+ *     [lowest, highest], where highest adds the spans (count - 1) * stride of the positive strides and lowest those
+ *     of the negative ones, and
+ *   - the number of coefficients innerCount * outerCount is at most kMax.
+ * Every in-range index i then gives an offset i * stride in Index, and size() is an Index. The conditions are tested
+ * in that order, so that each product is at most kMax^2 < 2^62 and the arithmetic in std::ptrdiff_t, which is exact
+ * for the 32-bit-or-narrower Index this is called with, never overflows.
+ * An empty view has no offsets or size to bound, but its strides are, as outerStride() is evaluated for it.
+ * \a slack is the extra offset of a component inside a coefficient, e.g. the imaginary part of a complex number. */
+EIGEN_DEVICE_FUNC constexpr void check_strided_extent(std::ptrdiff_t innerCount, std::ptrdiff_t outerCount,
+                                                      std::ptrdiff_t innerStride, std::ptrdiff_t outerStride,
+                                                      std::ptrdiff_t slack = 0) {
+  constexpr std::ptrdiff_t kMax = (std::numeric_limits<Index>::max)();
+  if (innerStride > kMax || innerStride < -kMax || outerStride > kMax || outerStride < -kMax) throw_std_bad_alloc();
+  if (innerCount <= 0 || outerCount <= 0) return;
+  if (innerCount > kMax || outerCount > kMax) throw_std_bad_alloc();
+  const std::ptrdiff_t innerSpan = (innerCount - 1) * innerStride;
+  const std::ptrdiff_t outerSpan = (outerCount - 1) * outerStride;
+  const std::ptrdiff_t highest = (innerSpan > 0 ? innerSpan : 0) + (outerSpan > 0 ? outerSpan : 0);
+  const std::ptrdiff_t lowest = (innerSpan < 0 ? innerSpan : 0) + (outerSpan < 0 ? outerSpan : 0);
+  if (highest > kMax - slack || lowest < -kMax) throw_std_bad_alloc();
+  if (innerCount * outerCount > kMax) throw_std_bad_alloc();
 }
 
 /*****************************************************************************
@@ -393,6 +442,110 @@ EIGEN_DEVICE_FUNC inline T* move_construct_elements_of_array(T* ptr, T* src, std
 }
 
 /*****************************************************************************
+*** Allocation of arrays of T, honoring alignof(T)                         ***
+*****************************************************************************/
+
+/** \internal The alignment, in bytes, that conditional_aligned_malloc<Align> guarantees: Eigen's configured alignment,
+ * and at least what malloc returns.
+ */
+template <bool Align>
+struct allocation_alignment {
+  static constexpr std::size_t value = alignof(std::max_align_t) > EIGEN_DEFAULT_ALIGN_BYTES
+                                           ? alignof(std::max_align_t)
+                                           : EIGEN_DEFAULT_ALIGN_BYTES;
+};
+template <>
+struct allocation_alignment<false> {
+  static constexpr std::size_t value = alignof(std::max_align_t);
+};
+
+/** \internal Allocates, reallocates and frees the storage of arrays of T. A T that needs no more alignment than
+ * conditional_aligned_malloc<Align> guarantees, which includes every built-in scalar, uses it unchanged. An
+ * over-aligned T, such as an alignas(32) struct with DontAlign or EIGEN_DONT_VECTORIZE, or a page-aligned one, is
+ * allocated aligned to alignof(T) by prefixed_aligned_malloc. Allocation, reallocation and release of an array must
+ * all go through the same specialization.
+ */
+template <typename T, bool Align, bool OverAligned = (alignof(T) > allocation_alignment<Align>::value)>
+struct typed_allocator {
+  static EIGEN_DEVICE_FUNC inline void* allocate(std::size_t size) { return conditional_aligned_malloc<Align>(size); }
+  static EIGEN_DEVICE_FUNC inline void deallocate(void* ptr) { conditional_aligned_free<Align>(ptr); }
+  static EIGEN_DEVICE_FUNC inline void* reallocate(void* ptr, std::size_t new_size, std::size_t old_size) {
+    return conditional_aligned_realloc<Align>(ptr, new_size, old_size);
+  }
+};
+
+/** \internal Like handmade_aligned_malloc, but for any power-of-two `alignment`, including those above 256: the pointer
+ * that malloc returned is stored in the sizeof(void*) bytes before the aligned block. Pair with
+ * prefixed_aligned_realloc and prefixed_aligned_free. Returns nullptr on failure.
+ */
+EIGEN_DEVICE_FUNC inline void* prefixed_aligned_malloc(std::size_t size, std::size_t alignment) {
+  check_that_malloc_is_allowed();
+  const std::size_t overhead = alignment - 1 + sizeof(void*);
+  if (size > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) - overhead) return nullptr;
+  void* original = std::malloc(size + overhead);
+  if (!original) return nullptr;
+  const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(original) + sizeof(void*);
+  char* aligned = static_cast<char*>(original) + sizeof(void*) + ((alignment - start % alignment) % alignment);
+  std::memcpy(aligned - sizeof(void*), reinterpret_cast<const void*>(&original), sizeof(void*));
+  return aligned;
+}
+
+/** \internal Frees memory allocated with prefixed_aligned_malloc or prefixed_aligned_realloc. */
+EIGEN_DEVICE_FUNC inline void prefixed_aligned_free(void* ptr) {
+  if (ptr == nullptr) return;
+  void* original;
+  std::memcpy(reinterpret_cast<void*>(&original), static_cast<char*>(ptr) - sizeof(void*), sizeof(void*));
+  check_that_free_is_allowed();
+  std::free(original);
+}
+
+/** \internal Reallocates memory from prefixed_aligned_malloc, keeping the first min(old_size, new_size) bytes.
+ * On failure it returns nullptr and leaves the old block untouched.
+ */
+EIGEN_DEVICE_FUNC inline void* prefixed_aligned_realloc(void* ptr, std::size_t new_size, std::size_t old_size,
+                                                        std::size_t alignment) {
+  if (ptr == nullptr) return prefixed_aligned_malloc(new_size, alignment);
+  void* old_original;
+  std::memcpy(reinterpret_cast<void*>(&old_original), static_cast<char*>(ptr) - sizeof(void*), sizeof(void*));
+  const std::size_t old_offset = static_cast<std::size_t>(static_cast<char*>(ptr) - static_cast<char*>(old_original));
+  check_that_malloc_is_allowed();
+  const std::size_t overhead = alignment - 1 + sizeof(void*);
+  if (new_size > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) - overhead) return nullptr;
+  void* original = std::realloc(old_original, new_size + overhead);
+  if (!original) return nullptr;
+  // A block that stayed in place keeps its alignment offset.
+  if (original == old_original) return ptr;
+  const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(original) + sizeof(void*);
+  char* aligned = static_cast<char*>(original) + sizeof(void*) + ((alignment - start % alignment) % alignment);
+  const char* payload = static_cast<char*>(original) + old_offset;
+  if (payload != aligned) std::memmove(aligned, payload, (std::min)(new_size, old_size));
+  std::memcpy(aligned - sizeof(void*), reinterpret_cast<const void*>(&original), sizeof(void*));
+  return aligned;
+}
+
+template <typename T, bool Align>
+struct typed_allocator<T, Align, true> {
+  static EIGEN_DEVICE_FUNC inline void* allocate(std::size_t size) {
+    if (size == 0) return nullptr;
+    void* result = prefixed_aligned_malloc(size, alignof(T));
+    if (!result) throw_std_bad_alloc();
+    return result;
+  }
+  static EIGEN_DEVICE_FUNC inline void deallocate(void* ptr) { prefixed_aligned_free(ptr); }
+  static EIGEN_DEVICE_FUNC inline void* reallocate(void* ptr, std::size_t new_size, std::size_t old_size) {
+    if (ptr == nullptr) return allocate(new_size);
+    if (old_size == new_size) return ptr;
+    if (new_size == 0) {
+      deallocate(ptr);
+      return nullptr;
+    }
+    void* result = prefixed_aligned_realloc(ptr, new_size, old_size, alignof(T));
+    if (!result) throw_std_bad_alloc();
+    return result;
+  }
+};
+
+/*****************************************************************************
 *** Implementation of aligned new/delete-like functions                    ***
 *****************************************************************************/
 
@@ -402,6 +555,20 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void check_size_for_overflow(std::size_t s
   if (size > max_elements) throw_std_bad_alloc();
 }
 
+template <typename Size>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::size_t allocation_count(Size count) {
+  const auto size = static_cast<std::size_t>(count);
+  if (sizeof(Size) > sizeof(std::size_t) && static_cast<Size>(size) != count) throw_std_bad_alloc();
+  return size;
+}
+
+template <typename T, typename Size>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::size_t allocation_bytes(Size count) {
+  const std::size_t size = allocation_count(count);
+  check_size_for_overflow<T>(size);
+  return size * sizeof(T);
+}
+
 /** \internal Allocates \a size objects of type T. The returned pointer is guaranteed to have 16 bytes alignment.
  * On allocation error, the returned pointer is undefined, but a std::bad_alloc is thrown.
  * The default constructor of T is called.
@@ -409,10 +576,10 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void check_size_for_overflow(std::size_t s
 template <typename T>
 EIGEN_DEVICE_FUNC inline T* aligned_new(std::size_t size) {
   check_size_for_overflow<T>(size);
-  T* result = static_cast<T*>(aligned_malloc(sizeof(T) * size));
+  T* result = static_cast<T*>(typed_allocator<T, true>::allocate(sizeof(T) * size));
   EIGEN_TRY { default_construct_elements_of_array(result, size); }
   EIGEN_CATCH(...) {
-    aligned_free(result);
+    typed_allocator<T, true>::deallocate(result);
     EIGEN_THROW;
   }
   return result;
@@ -424,13 +591,13 @@ EIGEN_DEVICE_FUNC inline T* aligned_new(std::size_t size) {
 template <typename T>
 EIGEN_DEVICE_FUNC inline void aligned_delete(T* ptr, std::size_t size) {
   destruct_elements_of_array<T>(ptr, size);
-  aligned_free(ptr);
+  typed_allocator<T, true>::deallocate(ptr);
 }
 
 template <typename T, bool Align>
 EIGEN_DEVICE_FUNC inline void conditional_aligned_delete(T* ptr, std::size_t size) {
   destruct_elements_of_array<T>(ptr, size);
-  conditional_aligned_free<Align>(ptr);
+  typed_allocator<T, Align>::deallocate(ptr);
 }
 
 template <typename T, bool Align>
@@ -442,7 +609,7 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new(T* pts, std::size_t 
   // (or memcpy) the memory block - each element needs to be reconstructed.
   // Otherwise, objects that contain internal pointers like mpfr or
   // AnnoyingScalar can be pointing to the wrong thing.
-  T* result = static_cast<T*>(conditional_aligned_malloc<Align>(sizeof(T) * new_size));
+  T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * new_size));
   const std::size_t copy_size = (std::min)(old_size, new_size);
   bool tail_constructed = false;
   EIGEN_TRY {
@@ -459,30 +626,33 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new(T* pts, std::size_t 
   EIGEN_CATCH(...) {
     // The construction helpers clean up their own partial ranges, but not the completed tail.
     if (tail_constructed) destruct_elements_of_array(result + copy_size, new_size - copy_size);
-    conditional_aligned_free<Align>(result);
+    typed_allocator<T, Align>::deallocate(result);
     EIGEN_THROW;
   }
 
   return result;
 }
 
-template <typename T, bool Align>
-EIGEN_DEVICE_FUNC inline T* conditional_aligned_new_auto(std::size_t size) {
+template <typename T, bool Align, typename Size>
+EIGEN_DEVICE_FUNC inline T* conditional_aligned_new_auto(Size count) {
+  const std::size_t size = allocation_count(count);
   if (size == 0) return nullptr;  // short-cut. Also fixes Bug 884
   check_size_for_overflow<T>(size);
-  T* result = static_cast<T*>(conditional_aligned_malloc<Align>(sizeof(T) * size));
+  T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * size));
   EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) {
     EIGEN_TRY { default_construct_elements_of_array(result, size); }
     EIGEN_CATCH(...) {
-      conditional_aligned_free<Align>(result);
+      typed_allocator<T, Align>::deallocate(result);
       EIGEN_THROW;
     }
   }
   return result;
 }
 
-template <typename T, bool Align>
-EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, std::size_t new_size, std::size_t old_size) {
+template <typename T, bool Align, typename NewSize, typename OldSize>
+EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, NewSize new_count, OldSize old_count) {
+  const std::size_t new_size = allocation_count(new_count);
+  const std::size_t old_size = allocation_count(old_count);
   EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) {
     return conditional_aligned_realloc_new<T, Align>(pts, new_size, old_size);
   } else {
@@ -490,29 +660,30 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, std::si
     check_size_for_overflow<T>(old_size);
     EIGEN_IF_CONSTEXPR (std::is_trivially_copyable<T>::value) {
       return static_cast<T*>(
-          conditional_aligned_realloc<Align>(static_cast<void*>(pts), sizeof(T) * new_size, sizeof(T) * old_size));
+          typed_allocator<T, Align>::reallocate(static_cast<void*>(pts), sizeof(T) * new_size, sizeof(T) * old_size));
     } else {
       // realloc relocates bytes, which only a trivially copyable T allows: move the elements instead. As in
       // conditional_aligned_new_auto and conditional_aligned_delete_auto, T gets no default constructor or destructor
       // call. Eigen's own callers do not reach this: dense conservativeResize() copies such a T into a new object, and
       // CompressedStorage relocates only its stored entries, since old_size counts its uninitialized capacity too.
       if (new_size == old_size) return pts;
-      T* result = static_cast<T*>(conditional_aligned_malloc<Align>(sizeof(T) * new_size));
+      T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * new_size));
       EIGEN_TRY { move_construct_elements_of_array(result, pts, (std::min)(old_size, new_size)); }
       EIGEN_CATCH(...) {
-        conditional_aligned_free<Align>(result);
+        typed_allocator<T, Align>::deallocate(result);
         EIGEN_THROW;
       }
-      conditional_aligned_free<Align>(pts);
+      typed_allocator<T, Align>::deallocate(pts);
       return result;
     }
   }
 }
 
-template <typename T, bool Align>
-EIGEN_DEVICE_FUNC inline void conditional_aligned_delete_auto(T* ptr, std::size_t size) {
-  EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) destruct_elements_of_array<T>(ptr, size);
-  conditional_aligned_free<Align>(ptr);
+template <typename T, bool Align, typename Size>
+EIGEN_DEVICE_FUNC inline void conditional_aligned_delete_auto(T* ptr, Size count) {
+  EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization)
+    destruct_elements_of_array<T>(ptr, static_cast<std::size_t>(count));
+  typed_allocator<T, Align>::deallocate(ptr);
 }
 
 /****************************************************************************/
@@ -806,18 +977,20 @@ struct local_nested_eval_wrapper<Xpr, NbEvaluations, true> {
   ObjectType object;
 
   EIGEN_DEVICE_FUNC local_nested_eval_wrapper(const Xpr& xpr, Scalar* ptr)
-      : object(ptr == 0 ? Eigen::internal::scratch_malloc<Scalar>(sizeof(Scalar) * xpr.size()) : ptr, xpr.rows(),
-               xpr.cols()),
+      : object(ptr == 0 ? Eigen::internal::scratch_malloc<Scalar>(allocation_bytes<Scalar>(xpr.size())) : ptr,
+               xpr.rows(), xpr.cols()),
         m_deallocate(ptr == 0) {
     EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      if (object.data()) Eigen::internal::default_construct_elements_of_array(object.data(), object.size());
+      if (object.data())
+        Eigen::internal::default_construct_elements_of_array(object.data(), static_cast<std::size_t>(object.size()));
     }
     object = xpr;
   }
 
   EIGEN_DEVICE_FUNC ~local_nested_eval_wrapper() {
     EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      if (object.data()) Eigen::internal::destruct_elements_of_array(object.data(), object.size());
+      if (object.data())
+        Eigen::internal::destruct_elements_of_array(object.data(), static_cast<std::size_t>(object.size()));
     }
     if (m_deallocate) Eigen::internal::scratch_free<Scalar>(object.data());
   }
@@ -889,38 +1062,46 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void* eigen_aligned_alloca_helper(void* pt
 
 // TYPE and NAME form declarations, not expressions.
 // NOLINTBEGIN(bugprone-macro-parentheses)
-#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)                        \
-  Eigen::internal::check_size_for_overflow<TYPE>(SIZE);                                                           \
-  TYPE* NAME = !(NEEDED) ? static_cast<TYPE*>(0)                                                                  \
-               : (BUFFER) != 0                                                                                    \
-                   ? (BUFFER)                                                                                     \
-                   : reinterpret_cast<TYPE*>((sizeof(TYPE) * (SIZE) <= EIGEN_STACK_ALLOCATION_LIMIT)              \
-                                                 ? EIGEN_TYPED_ALIGNED_ALLOCA(TYPE, sizeof(TYPE) * (SIZE))        \
-                                                 : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * (SIZE))); \
-  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)(                  \
-      (NEEDED) && (BUFFER) == 0 ? NAME : 0, SIZE, (NEEDED) && sizeof(TYPE) * (SIZE) > EIGEN_STACK_ALLOCATION_LIMIT)
+#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)                     \
+  const std::size_t EIGEN_CAT(NAME, _count) = Eigen::internal::allocation_count(SIZE);                         \
+  Eigen::internal::check_size_for_overflow<TYPE>(EIGEN_CAT(NAME, _count));                                     \
+  TYPE* NAME = !(NEEDED) ? static_cast<TYPE*>(0)                                                               \
+               : (BUFFER) != 0                                                                                 \
+                   ? (BUFFER)                                                                                  \
+                   : reinterpret_cast<TYPE*>(                                                                  \
+                         (sizeof(TYPE) * EIGEN_CAT(NAME, _count) <= EIGEN_STACK_ALLOCATION_LIMIT)              \
+                             ? EIGEN_TYPED_ALIGNED_ALLOCA(TYPE, sizeof(TYPE) * EIGEN_CAT(NAME, _count))        \
+                             : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * EIGEN_CAT(NAME, _count))); \
+  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)(               \
+      (NEEDED) && (BUFFER) == 0 ? NAME : 0, EIGEN_CAT(NAME, _count),                                           \
+      (NEEDED) && sizeof(TYPE) * EIGEN_CAT(NAME, _count) > EIGEN_STACK_ALLOCATION_LIMIT)
 // NOLINTEND(bugprone-macro-parentheses)
 
-#define ei_declare_local_nested_eval(XPR_T, XPR, N, NAME)                                                              \
-  Eigen::internal::local_nested_eval_wrapper<XPR_T, N> EIGEN_CAT(NAME, _wrapper)(                                      \
-      XPR, reinterpret_cast<typename XPR_T::Scalar*>(                                                                  \
-               ((Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::NeedExternalBuffer) &&                          \
-                ((sizeof(typename XPR_T::Scalar) * (XPR).size()) <= EIGEN_STACK_ALLOCATION_LIMIT))                     \
-                   ? EIGEN_TYPED_ALIGNED_ALLOCA(typename XPR_T::Scalar, sizeof(typename XPR_T::Scalar) * (XPR).size()) \
-                   : 0));                                                                                              \
+#define ei_declare_local_nested_eval(XPR_T, XPR, N, NAME)                                        \
+  const std::size_t EIGEN_CAT(NAME, _bytes) =                                                    \
+      Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::NeedExternalBuffer                   \
+          ? Eigen::internal::allocation_bytes<typename XPR_T::Scalar>((XPR).size())              \
+          : 0;                                                                                   \
+  Eigen::internal::local_nested_eval_wrapper<XPR_T, N> EIGEN_CAT(NAME, _wrapper)(                \
+      XPR, reinterpret_cast<typename XPR_T::Scalar*>(                                            \
+               (Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::NeedExternalBuffer &&      \
+                EIGEN_CAT(NAME, _bytes) <= EIGEN_STACK_ALLOCATION_LIMIT)                         \
+                   ? EIGEN_TYPED_ALIGNED_ALLOCA(typename XPR_T::Scalar, EIGEN_CAT(NAME, _bytes)) \
+                   : 0));                                                                        \
   typename Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::ObjectType NAME(EIGEN_CAT(NAME, _wrapper).object)
 
 #else
 
 // TYPE and NAME form declarations, not expressions.
 // NOLINTBEGIN(bugprone-macro-parentheses)
-#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)       \
-  Eigen::internal::check_size_for_overflow<TYPE>(SIZE);                                          \
-  TYPE* NAME = !(NEEDED)       ? static_cast<TYPE*>(0)                                           \
-               : (BUFFER) != 0 ? (BUFFER)                                                        \
-                               : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * (SIZE));   \
-  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)( \
-      (NEEDED) && (BUFFER) == 0 ? NAME : 0, SIZE, (NEEDED))
+#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)                      \
+  const std::size_t EIGEN_CAT(NAME, _count) = Eigen::internal::allocation_count(SIZE);                          \
+  Eigen::internal::check_size_for_overflow<TYPE>(EIGEN_CAT(NAME, _count));                                      \
+  TYPE* NAME = !(NEEDED)       ? static_cast<TYPE*>(0)                                                          \
+               : (BUFFER) != 0 ? (BUFFER)                                                                       \
+                               : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * EIGEN_CAT(NAME, _count)); \
+  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)(                \
+      (NEEDED) && (BUFFER) == 0 ? NAME : 0, EIGEN_CAT(NAME, _count), (NEEDED))
 // NOLINTEND(bugprone-macro-parentheses)
 
 #define ei_declare_local_nested_eval(XPR_T, XPR, N, NAME) \
@@ -1077,10 +1258,10 @@ class aligned_allocator {
 
   pointer allocate(size_type num, const void* /*hint*/ = nullptr) {
     internal::check_size_for_overflow<T>(num);
-    return static_cast<pointer>(internal::aligned_malloc(num * sizeof(T)));
+    return static_cast<pointer>(internal::typed_allocator<T, true>::allocate(num * sizeof(T)));
   }
 
-  void deallocate(pointer p, size_type /*num*/) { internal::aligned_free(p); }
+  void deallocate(pointer p, size_type /*num*/) { internal::typed_allocator<T, true>::deallocate(p); }
 };
 
 //---------- Cache sizes ----------
@@ -1138,7 +1319,7 @@ inline void queryCacheSizes_intel_direct(std::ptrdiff_t& l1, std::ptrdiff_t& l2,
     if (cache_type == 1 || cache_type == 3)  // data or unified cache
     {
       int cache_level = (abcd[0] & 0xE0) >> 5;        // A[7:5]
-      int ways = (abcd[1] & 0xFFC00000) >> 22;        // B[31:22]
+      int ways = static_cast<int>(static_cast<unsigned int>(abcd[1]) >> 22);  // B[31:22]
       int partitions = (abcd[1] & 0x003FF000) >> 12;  // B[21:12]
       int line_size = (abcd[1] & 0x00000FFF) >> 0;    // B[11:0]
       int sets = (abcd[2]);                           // C[31:0]

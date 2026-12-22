@@ -422,6 +422,8 @@ template <typename Scalar_, int Options_>
 struct traits<Map<Quaternion<Scalar_>, Options_> >
     : traits<Quaternion<Scalar_, (int(Options_) & Aligned) == Aligned ? AutoAlign : DontAlign> > {
   using Coefficients = Map<Matrix<Scalar_, 4, 1>, Options_>;
+  // The alignment the Map promises, not that of the plain quaternion the other traits come from.
+  static constexpr int Alignment = traits<Coefficients>::Alignment;
 };
 }  // namespace internal
 
@@ -431,6 +433,7 @@ struct traits<Map<const Quaternion<Scalar_>, Options_> >
     : traits<Quaternion<Scalar_, (int(Options_) & Aligned) == Aligned ? AutoAlign : DontAlign> > {
   using Coefficients = Map<const Matrix<Scalar_, 4, 1>, Options_>;
   using TraitsBase = traits<Quaternion<Scalar_, (int(Options_) & Aligned) == Aligned ? AutoAlign : DontAlign>>;
+  static constexpr int Alignment = traits<Coefficients>::Alignment;
   enum { Flags = TraitsBase::Flags & ~LvalueBit };
 };
 }  // namespace internal
@@ -817,8 +820,9 @@ EIGEN_DEVICE_FUNC inline typename QuaternionBase<Derived>::Vector3 QuaternionBas
  */
 template <typename Scalar, int Options>
 EIGEN_DEVICE_FUNC Quaternion<Scalar, Options> Quaternion<Scalar, Options>::UnitRandom() {
-  const Scalar u1 = internal::random<Scalar>(0, 1), u2 = internal::random<Scalar>(0, 2 * EIGEN_PI),
-               u3 = internal::random<Scalar>(0, 2 * EIGEN_PI);
+  const Scalar twoPi = Scalar(2 * EIGEN_PI);
+  const Scalar u1 = internal::random<Scalar>(0, 1), u2 = internal::random<Scalar>(0, twoPi),
+               u3 = internal::random<Scalar>(0, twoPi);
   const Scalar a = numext::sqrt<Scalar>(Scalar(1) - u1), b = numext::sqrt(u1);
   return Quaternion(a * numext::sin(u2), a * numext::cos(u2), b * numext::sin(u3), b * numext::cos(u3));
 }

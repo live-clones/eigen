@@ -47,14 +47,14 @@ void selfadjoint(const MatrixType& m) {
   Scalar s = internal::random<Scalar>();
 
   m4 = s * m1.template selfadjointView<Upper>();
-  VERIFY_IS_APPROX(m4, MatrixType((s * m1).template selfadjointView<Upper>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Upper>()));
   m4 = m1.template selfadjointView<Upper>() * s;
-  VERIFY_IS_APPROX(m4, MatrixType((m1 * s).template selfadjointView<Upper>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Upper>()));
 
   m4 = s * m1.template selfadjointView<Lower>();
-  VERIFY_IS_APPROX(m4, MatrixType((s * m1).template selfadjointView<Lower>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Lower>()));
   m4 = m1.template selfadjointView<Lower>() * s;
-  VERIFY_IS_APPROX(m4, MatrixType((m1 * s).template selfadjointView<Lower>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Lower>()));
 
   // l1Norm: reads only the stored triangle but must agree with the L1 norm of
   // the materialized full matrix. Upper and Lower views of the same (stored-
@@ -73,6 +73,122 @@ void selfadjoint(const MatrixType& m) {
   MatrixType lowerOnly = MatrixType::Zero(rows, cols);
   lowerOnly.template triangularView<Lower>() = m3;
   VERIFY_IS_APPROX(lowerOnly.template selfadjointView<Lower>().l1Norm(), ref_l1);
+}
+
+template <int Mode>
+void selfadjoint_imaginary_diagonal() {
+  using Scalar = std::complex<double>;
+  Matrix2cd m;
+  m << Scalar(-3, 4), Scalar(1, -2), Scalar(1, 2), Scalar(2, NumTraits<double>::quiet_NaN());
+  Matrix2cd expected = m;
+  expected.diagonal() << Scalar(-3), Scalar(2);
+  const auto view = m.selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(view.diagonal()(0), m(0, 0));
+  VERIFY_IS_EQUAL(Matrix2cd(view), expected);
+  const Matrix2cd offset = Matrix2cd::Constant(Scalar(1, 2));
+  Matrix2cd result = offset;
+  result += view;
+  VERIFY_IS_EQUAL(result, offset + expected);
+  result -= view;
+  VERIFY_IS_EQUAL(result, offset);
+  result = view + offset;
+  VERIFY_IS_EQUAL(result, expected + offset);
+  const Scalar s(0, 2);
+  const auto scaled = s * view;
+  VERIFY_IS_EQUAL(Matrix2cd(scaled), s * expected);
+  VERIFY_IS_EQUAL((view * s).toDenseMatrix(), s * expected);
+  VERIFY_IS_EQUAL(scaled + offset, s * expected + offset);
+  const auto owned = (s * m.nestByValue().selfadjointView<Mode>()) + offset;
+  VERIFY_IS_EQUAL(owned, s * expected + offset);
+  const Vector2d d(1, 2);
+  VERIFY_IS_EQUAL(scaled + d.asDiagonal(), s * expected + d.asDiagonal().toDenseMatrix());
+  const Vector2cd x(1, 2);
+  VERIFY_IS_APPROX(scaled * x, (s * expected) * x);
+  result = offset;
+  result += scaled;
+  VERIFY_IS_EQUAL(result, offset + s * expected);
+  VERIFY_IS_APPROX(scaled.l1Norm(), (s * expected).cwiseAbs().colwise().sum().maxCoeff());
+  VERIFY_IS_APPROX(view.l1Norm(), expected.cwiseAbs().colwise().sum().maxCoeff());
+
+  const Matrix2cd large = Matrix2cd::Constant(NumTraits<double>::highest());
+  const auto smallScale = Scalar(0, 0.25) * large.selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(smallScale.l1Norm(), NumTraits<double>::highest() / 2);
+}
+
+template <typename Derived>
+bool is_dense_expression(const MatrixBase<Derived>&) {
+  return true;
+}
+template <typename Derived>
+bool is_dense_expression(const TriangularBase<Derived>&) {
+  return false;
+}
+
+// A view with a folded complex factor s is s * H(m). The entries are small integers, so the references are exact.
+template <int Mode>
+void selfadjoint_folded_factor() {
+  using Scalar = std::complex<double>;
+  const double inf = NumTraits<double>::infinity();
+  const double highest = NumTraits<double>::highest();
+  Matrix2cd m, m2;
+  m << Scalar(-3, 4), Scalar(1, -2), Scalar(1, 2), Scalar(2, 5);
+  m2 << Scalar(2, 1), Scalar(5, -1), Scalar(5, 1), Scalar(4, -6);
+  Matrix2cd expected = m, expected2 = m2;
+  expected.diagonal() << Scalar(-3), Scalar(2);
+  expected2.diagonal() << Scalar(2), Scalar(4);
+  const Scalar s(0, 2);
+  const auto view = m.selfadjointView<Mode>();
+  const auto view2 = m2.selfadjointView<Mode>();
+  const auto scaled = s * view;
+
+  // s * H(m) + H(m2) is not the view of s * m + m2, so the sum of the two views is dense.
+  VERIFY(is_dense_expression(scaled + view2));
+  VERIFY(!is_dense_expression(view + view2));
+  VERIFY_IS_EQUAL(Matrix2cd(scaled + view2), s * expected + expected2);
+  VERIFY_IS_EQUAL(Matrix2cd(view2 - scaled), expected2 - s * expected);
+  VERIFY_IS_EQUAL(Matrix2cd(scaled - view * s), Matrix2cd::Zero());
+  VERIFY_IS_EQUAL((view + view2).toDenseMatrix(), expected + expected2);
+  const Vector2cd x(1, 2);
+  VERIFY_IS_EQUAL(Vector2cd((scaled + view2) * x), (s * expected + expected2) * x);
+  // H(m^*) = H(m), read through a transposed and conjugated operand, and a real view next to a complex one.
+  VERIFY_IS_EQUAL(Matrix2cd((s * m.adjoint()).selfadjointView<Mode>() + view2), s * expected + expected2);
+  Matrix2d real;
+  real << 1, 2, 2, 3;
+  VERIFY_IS_EQUAL(Matrix2cd(real.selfadjointView<Mode>() + scaled), real + s * expected);
+
+  // The evaluator of an IndexedView refers to its expression, which the evaluator of the dense view must keep alive.
+  const std::vector<int> swapped = {1, 0};
+  const Matrix2cd expectedSwapped = expected(swapped, swapped);
+  const Matrix2cd offset = Matrix2cd::Constant(Scalar(1, 2));
+  const Vector2d d(1, 2);
+  VERIFY_IS_EQUAL(Matrix2cd((s * m(swapped, swapped)).selfadjointView<Mode>() + offset), s * expectedSwapped + offset);
+  VERIFY_IS_EQUAL(Matrix2cd((-m(swapped, swapped)).selfadjointView<Mode>() + d.asDiagonal()),
+                  d.asDiagonal().toDenseMatrix() - expectedSwapped);
+
+  // A real factor scales the real and imaginary parts separately: -A is an exact negation, and an infinite part
+  // does not meet the zero imaginary part of the factor.
+  Matrix2cd special;
+  special << Scalar(inf, 7), Scalar(inf, 1), Scalar(inf, -1), Scalar(0, 7);
+  const Matrix2cd negated = (-special).selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(negated(0, 0), Scalar(-inf, 0));
+  VERIFY((std::signbit)(negated(0, 0).imag()));
+  VERIFY_IS_EQUAL(negated(0, 1), Scalar(-inf, -1));
+  VERIFY_IS_EQUAL(negated(1, 0), Scalar(-inf, 1));
+  VERIFY_IS_EQUAL(negated(1, 1), Scalar(0, 0));
+  VERIFY((std::signbit)(negated(1, 1).real()));
+  const Matrix2cd doubled = Scalar(2, 0) * special.selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(doubled(0, 1), Scalar(inf, 2));
+  VERIFY_IS_EQUAL(doubled(1, 0), Scalar(inf, -2));
+  // The norm scales the matrix by the real |s|, which keeps an infinite entry infinite.
+  VERIFY((numext::isinf)((s * special.selfadjointView<Mode>()).l1Norm()));
+
+  // |s| overflows and s * H(m) does not. The norm is 2 * (|s / 2| / 4), and the scalings by powers of two are
+  // exact, which leaves the rounding of the two absolute values.
+  const Matrix2cd quarter = Matrix2cd::Identity() / 4;
+  const Scalar big(0.75 * highest, 0.75 * highest);
+  const double bigNorm = (big * quarter.selfadjointView<Mode>()).l1Norm();
+  const double bigReference = numext::abs(Scalar(0.1875 * highest, 0.1875 * highest));
+  VERIFY(numext::abs(bigNorm - bigReference) <= 2 * NumTraits<double>::epsilon() * bigReference);
 }
 
 // l1Norm switches from a per-column to a streaming form at a small size and its column pass has
@@ -108,6 +224,7 @@ void selfadjoint_l1norm_range() {
     MatrixType full = ms.template selfadjointView<Lower>();
     RealScalar ref = full.cwiseAbs().colwise().sum().maxCoeff();
     VERIFY_IS_APPROX(ms.template selfadjointView<Lower>().l1Norm(), ref);
+    full(0, 0).imag(NumTraits<RealScalar>::quiet_NaN());
     VERIFY_IS_APPROX(full.template selfadjointView<Upper>().l1Norm(), ref);
   }
 }
@@ -178,8 +295,13 @@ void bug_159() {
 template <unsigned int UpLo, typename MatrixType>
 EIGEN_DONT_INLINE void verify_selfadjoint_copy(const MatrixType& m, const MatrixType& dense) {
   for (Index j = 0; j < m.cols(); ++j)
-    for (Index i = 0; i < m.rows(); ++i)
-      VERIFY_IS_EQUAL(dense(i, j), (UpLo == Upper ? i <= j : i >= j) ? m(i, j) : numext::conj(m(j, i)));
+    for (Index i = 0; i < m.rows(); ++i) {
+      if (i == j) {
+        VERIFY_IS_EQUAL(dense(i, j), typename MatrixType::Scalar(numext::real(m(i, j))));
+      } else {
+        VERIFY_IS_EQUAL(dense(i, j), (UpLo == Upper ? i < j : i > j) ? m(i, j) : numext::conj(m(j, i)));
+      }
+    }
 }
 
 // GCC PR target/124138 miscompiled this copy for 4x4 double with AVX-512 (see SelfAdjointView.h). It needs the copy
@@ -320,7 +442,7 @@ void selfadjoint_l1norm_packet_param_check() {
   Matrix<Complex, Dynamic, 1> sums = Matrix<Complex, Dynamic, 1>::Zero(5);
   internal::selfadjoint_l1norm_impl<Complex, Complex> scalar_impl;
   scalar_impl.accumulate(sums, m, 0, 1, 2, 5);
-  VERIFY(scalar_impl.inRange(5));
+  VERIFY(scalar_impl.inRange(5, 0));
   VERIFY_IS_APPROX(numext::real(sums(0)), m.col(0).segment(2, 3).cwiseAbs().sum());
   VERIFY_IS_APPROX(numext::real(sums(1)), m.col(1).segment(2, 3).cwiseAbs().sum());
   for (Index i = 2; i < 5; ++i) {
@@ -349,6 +471,10 @@ EIGEN_DECLARE_TEST(selfadjoint) {
   CALL_SUBTEST_2(selfadjoint_copy_fixed<Matrix4d>());
   CALL_SUBTEST_2((selfadjoint_copy_fixed<Matrix<double, 4, 4, RowMajor> >()));
   CALL_SUBTEST_3(selfadjoint_copy_fixed<Matrix4cd>());
+  CALL_SUBTEST_3(selfadjoint_imaginary_diagonal<Lower>());
+  CALL_SUBTEST_3(selfadjoint_imaginary_diagonal<Upper>());
+  CALL_SUBTEST_3(selfadjoint_folded_factor<Lower>());
+  CALL_SUBTEST_3(selfadjoint_folded_factor<Upper>());
   CALL_SUBTEST_1(selfadjoint_nested_expression<>());
   CALL_SUBTEST_4(selfadjoint_l1norm_sizes<double>());
   CALL_SUBTEST_4(selfadjoint_l1norm_sizes<std::complex<double> >());

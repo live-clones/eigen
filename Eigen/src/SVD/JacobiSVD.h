@@ -463,7 +463,7 @@ struct svd_precondition_2x2_block_to_be_real<MatrixType, Options, true> {
     Scalar w_pp, w_qp;
     RealScalar n = jacobi_pivot_norm(work_matrix.coeff(p, p), work_matrix.coeff(q, p), w_pp, w_qp);
 
-    const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
+    const RealScalar considerAsZero = internal::min_or_zero<RealScalar>();
     const RealScalar precision = NumTraits<Scalar>::epsilon();
 
     if (numext::is_exactly_zero(n)) {
@@ -944,7 +944,7 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
   const RealScalar precision = RealScalar(2) * NumTraits<Scalar>::epsilon();
 
   // limit for denormal numbers to be considered zero in order to avoid infinite loops (see bug 286)
-  const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar considerAsZero = internal::min_or_zero<RealScalar>();
 
   // Scaling factor to reduce over/under-flows. A SIMD unit that flushes subnormal inputs reads an all-subnormal matrix
   // as zero; recover its maximum from the representation so that the scaling still brings it into the normal range.
@@ -999,8 +999,8 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
 #ifdef EIGEN_JACOBI_SVD_BLOCKING_THRESHOLD
       const Index blockingThreshold = EIGEN_JACOBI_SVD_BLOCKING_THRESHOLD;
 #else
-      const Index blockingThreshold =
-          static_cast<Index>(numext::sqrt(static_cast<double>(l2CacheSize() / sizeof(float))));
+      const std::ptrdiff_t floatsInL2 = l2CacheSize() / std::ptrdiff_t(sizeof(float));
+      const Index blockingThreshold = static_cast<Index>(numext::sqrt(static_cast<double>(floatsInL2)));
 #endif
 
       if (n >= blockingThreshold) {

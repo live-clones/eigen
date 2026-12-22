@@ -93,8 +93,8 @@ struct general_matrix_matrix_triangular_product<Index, LhsScalar, LhsStorageOrde
       mc = (UnsignedIndex(mc) / Traits::nr) * Traits::nr;
     }
 
-    std::size_t sizeA = kc * mc;
-    std::size_t sizeB = kc * size;
+    std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+    std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(size);
 
     gemm_packing_space<LhsScalar, RhsScalar> packing(sizeA, sizeB, blocking.blockA(), blocking.blockB());
     ei_declare_aligned_stack_constructed_variable(LhsScalar, blockA, sizeA, packing.blockA());
@@ -162,15 +162,20 @@ struct tribb_kernel {
                   Index size, Index depth, const ResScalar& alpha) const {
     using ResMapper = blas_data_mapper<ResScalar, Index, ColMajor, Unaligned, ResInnerStride>;
     using BufferMapper = blas_data_mapper<ResScalar, Index, ColMajor, Unaligned>;
+    using BufferGebp = gebp_kernel<LhsScalar, RhsScalar, Index, BufferMapper, mr, nr, ConjLhs, ConjRhs>;
+    constexpr bool kBufferGebpOverwrites = gebp_kernel_overwrites<BufferGebp>::value;
     ResMapper res(res_, resStride, resIncr);
     gebp_kernel<LhsScalar, RhsScalar, Index, ResMapper, mr, nr, ConjLhs, ConjRhs> gebp_kernel1;
-    gebp_kernel<LhsScalar, RhsScalar, Index, BufferMapper, mr, nr, ConjLhs, ConjRhs> gebp_kernel2;
+    BufferGebp gebp_kernel2;
 
     static constexpr int BufferCapacity =
         (EIGEN_STACK_ALLOCATION_LIMIT == 0 || BlockSize * BlockSize * sizeof(ResScalar) <= EIGEN_STACK_ALLOCATION_LIMIT)
             ? int(BlockSize)
             : Dynamic;
-    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer(BlockSize, BlockSize);
+    // Not buffer(BlockSize, BlockSize): GCC 13 compiles that constructor into a fill of the whole fixed-size buffer,
+    // which it cannot remove as dead next to the EIGEN_GEMM_NO_CLONE gebp_kernel calls below.
+    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer;
+    buffer.resize(BlockSize, BlockSize);
 
     // let's process the block per panel of actual_mc x BlockSize,
     // again, each is split into three parts, etc.
@@ -185,10 +190,14 @@ struct tribb_kernel {
       // selfadjoint micro block
       {
         Index i = j;
-        buffer.setZero();
-        // 1 - apply the kernel on the temporary buffer
-        gebp_kernel2(BufferMapper(buffer.data(), BlockSize), blockA + depth * i, actual_b, actualBlockSize, depth,
-                     actualBlockSize, alpha, -1, -1, 0, 0);
+        // 1 - buffer = alpha * A' * B' over the actualBlockSize^2 block, the only part that step 2 reads: overwritten
+        // where the kernel can and that pays (gebp_overwrite_t), accumulated onto zeros otherwise.
+        const bool overwrite =
+            kBufferGebpOverwrites && gebp_overwrite_pays<BufferGebp>(actualBlockSize, actualBlockSize, depth);
+        if (!overwrite) buffer.topLeftCorner(actualBlockSize, actualBlockSize).setZero();
+        gebp_run(bool_constant<kBufferGebpOverwrites>(), gebp_kernel2, overwrite,
+                 BufferMapper(buffer.data(), BlockSize), blockA + depth * i, actual_b, actualBlockSize, depth,
+                 actualBlockSize, alpha);
 
         // 2 - triangular accumulation
         for (Index j1 = 0; j1 < actualBlockSize; ++j1) {

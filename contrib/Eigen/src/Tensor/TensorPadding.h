@@ -109,14 +109,21 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
 
     // Compute dimensions
     m_dimensions = m_impl.dimensions();
-    for (int i = 0; i < NumDims; ++i) {
-      m_dimensions[i] += m_padding[i].first + m_padding[i].second;
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      m_dimensions[i] =
+          internal::checked_padded_extent<Index>(m_dimensions[i], m_padding[i].first, m_padding[i].second);
+    }
+    // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
+    if (internal::checked_array_prod(m_dimensions) == 0) {
+      for (int i = 0; i <= NumDims; ++i) m_outputStrides[i] = 0;
+      for (int i = 0; i < NumDims; ++i) m_inputStrides[i] = 0;
+      return;
     }
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_inputStrides[0] = 1;
       m_outputStrides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
+      for (std::size_t i = 1; i < NumDims; ++i) {
         m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
       }
@@ -124,9 +131,10 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     } else {
       m_inputStrides[NumDims - 1] = 1;
       m_outputStrides[NumDims] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_inputStrides[i] = m_inputStrides[i + 1] * input_dims[i + 1];
-        m_outputStrides[i + 1] = m_outputStrides[i + 2] * m_dimensions[i + 1];
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
+        m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
+        m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i];
       }
       m_outputStrides[0] = m_outputStrides[1] * m_dimensions[0];
     }
@@ -153,7 +161,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     Index inputIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_outputStrides[i];
         if (isPaddingAtIndexForDim(idx, i)) {
           return m_paddingValue;
@@ -167,7 +176,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
       inputIndex += (index - m_padding[0].first);
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_outputStrides[i + 1];
         if (isPaddingAtIndexForDim(idx, i)) {
           return m_paddingValue;
@@ -223,27 +232,21 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
 
     // Compute offsets in the output tensor corresponding to the desc.offset().
     DSizes<Index, NumDims> output_offsets;
-    for (int i = NumDims - 1; i > 0; --i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
-      const int stride_dim = IsColMajor ? dim : dim + 1;
+    for (std::size_t i = NumDims; i > 1;) {
+      --i;
+      const std::size_t dim = IsColMajor ? i : NumDims - i - 1;
+      const std::size_t stride_dim = IsColMajor ? dim : dim + 1;
       output_offsets[dim] = offset / m_outputStrides[stride_dim];
       offset -= output_offsets[dim] * m_outputStrides[stride_dim];
     }
     output_offsets[inner_dim_idx] = offset;
 
-    // Offsets in the input corresponding to output offsets.
-    DSizes<Index, NumDims> input_offsets = output_offsets;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
-      input_offsets[dim] = input_offsets[dim] - m_padding[dim].first;
-    }
-
-    // Compute offset in the input buffer (at this point it might be illegal and
-    // point outside of the input buffer, because we don't check for negative
-    // offsets, it will be autocorrected in the block iteration loop below).
+    // Input offsets can be negative in the padding region. The block loop below corrects them.
+    DSizes<Index, NumDims> input_offsets;
     Index input_offset = 0;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const std::size_t dim = IsColMajor ? i : NumDims - i - 1;
+      input_offsets[dim] = output_offsets[dim] - m_padding[dim].first;
       input_offset += input_offsets[dim] * m_inputStrides[dim];
     }
 
@@ -262,10 +265,10 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     // Initialize output block iterator state. Dimension in this array are
     // always in inner_most -> outer_most order (col major layout).
     array<BlockIteratorState, NumDims - 1> it;
-    for (int i = 0; i < NumDims - 1; ++i) {
-      const int dim = IsColMajor ? i + 1 : NumDims - i - 2;
+    for (std::size_t i = 0; i + 1 < NumDims; ++i) {
+      const std::size_t dim = IsColMajor ? i + 1 : NumDims - i - 2;
       it[i].count = 0;
-      it[i].size = desc.dimension(dim);
+      it[i].size = desc.dimensions()[dim];
 
       it[i].input_stride = m_inputStrides[dim];
       it[i].input_span = it[i].input_stride * (it[i].size - 1);
@@ -311,9 +314,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
 
     // Keep track of current coordinates and padding in the output.
     DSizes<Index, NumDims> output_coord = output_offsets;
-    DSizes<Index, NumDims> output_padded;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+    array<bool, NumDims> output_padded;
+    for (std::size_t dim = 0; dim < NumDims; ++dim) {
       output_padded[dim] = isPaddingAtIndexForDim(output_coord[dim], dim);
     }
 
@@ -329,8 +331,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     // dimension with the first padded dimension. This allows to reduce the
     // number of calls to LinCopy and better utilize vector instructions.
     const bool squeeze_writes = NumDims > 1 &&
-                                // inner dimension is not padded
-                                (input_inner_dim_size == m_dimensions[inner_dim_idx]) &&
+                                // inner dimension is neither padded nor cropped
+                                (m_padding[inner_dim_idx].first == 0 && m_padding[inner_dim_idx].second == 0) &&
                                 // and equal to the block inner dimension
                                 (input_inner_dim_size == output_inner_dim_size);
 
@@ -340,7 +342,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     const Index squeeze_max_coord =
         squeeze_writes ? numext::mini(
                              // max non-padded element in the input
-                             static_cast<Index>(m_dimensions[squeeze_dim] - m_padding[squeeze_dim].second),
+                             rightPaddingStart(squeeze_dim),
                              // max element in the output buffer
                              static_cast<Index>(output_offsets[squeeze_dim] + desc.dimension(squeeze_dim)))
                        : static_cast<Index>(0);
@@ -349,8 +351,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     for (Index size = 0; size < output_size;) {
       // Detect if we are in the padded region (exclude innermost dimension).
       bool is_padded = false;
-      for (int j = 1; j < NumDims; ++j) {
-        const int dim = IsColMajor ? j : NumDims - j - 1;
+      for (std::size_t j = 1; j < NumDims; ++j) {
+        const std::size_t dim = IsColMajor ? j : NumDims - j - 1;
         is_padded = output_padded[dim];
         if (is_padded) break;
       }
@@ -414,8 +416,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
         }
       }
 
-      for (int j = 0; j < NumDims - 1; ++j) {
-        const int dim = IsColMajor ? j + 1 : NumDims - j - 2;
+      for (std::size_t j = 0; j + 1 < NumDims; ++j) {
+        const std::size_t dim = IsColMajor ? j + 1 : NumDims - j - 2;
 
         if (++it[j].count < it[j].size) {
           input_offset += it[j].input_stride;
@@ -449,11 +451,19 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     Index output_span = 0;
   };
 
-  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool isPaddingAtIndexForDim(Index index, int dim_index) const {
-    return (!internal::index_pair_first_statically_eq<PaddingDimensions>(dim_index, 0) &&
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool isPaddingAtIndexForDim(Index index, std::size_t dim_index) const {
+    const auto axis = static_cast<Eigen::Index>(dim_index);
+    return (!internal::index_pair_first_statically_eq<PaddingDimensions>(axis, 0) &&
             index < m_padding[dim_index].first) ||
-           (!internal::index_pair_second_statically_eq<PaddingDimensions>(dim_index, 0) &&
-            index >= m_dimensions[dim_index] - m_padding[dim_index].second);
+           (!internal::index_pair_second_statically_eq<PaddingDimensions>(axis, 0) &&
+            index >= rightPaddingStart(dim_index));
+  }
+
+  // The first output index along dim_index past the input: extent - max(second, 0). For a crop (second < 0),
+  // extent - second lies beyond the dimension.
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Index rightPaddingStart(std::size_t dim_index) const {
+    return m_padding[dim_index].second > 0 ? static_cast<Index>(m_dimensions[dim_index] - m_padding[dim_index].second)
+                                           : m_dimensions[dim_index];
   }
 
   static EIGEN_DEVICE_FUNC constexpr bool isLeftPaddingCompileTimeZero(int dim_index) {
@@ -487,11 +497,12 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     Index inputIndex = 0;
     EIGEN_UNROLL_LOOP
     for (int i = NumDims - 1; i > 0; --i) {
+      const auto i_idx = static_cast<std::size_t>(i);
       const Index firstIdx = index;
       const Index lastIdx = index + PacketSize - 1;
-      const Index lastPaddedLeft = m_padding[i].first * m_outputStrides[i];
-      const Index firstPaddedRight = (m_dimensions[i] - m_padding[i].second) * m_outputStrides[i];
-      const Index lastPaddedRight = m_outputStrides[i + 1];
+      const Index lastPaddedLeft = m_padding[i_idx].first * m_outputStrides[i_idx];
+      const Index firstPaddedRight = rightPaddingStart(i_idx) * m_outputStrides[i_idx];
+      const Index lastPaddedRight = m_outputStrides[i_idx + 1];
 
       if (!isLeftPaddingCompileTimeZero(i) && lastIdx < lastPaddedLeft) {
         // all the coefficients are in the padding zone.
@@ -502,9 +513,9 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
       } else if ((isLeftPaddingCompileTimeZero(i) && isRightPaddingCompileTimeZero(i)) ||
                  (firstIdx >= lastPaddedLeft && lastIdx < firstPaddedRight)) {
         // all the coefficients are between the 2 padding zones.
-        const Index idx = index / m_outputStrides[i];
-        inputIndex += (idx - m_padding[i].first) * m_inputStrides[i];
-        index -= idx * m_outputStrides[i];
+        const Index idx = index / m_outputStrides[i_idx];
+        inputIndex += (idx - m_padding[i_idx].first) * m_inputStrides[i_idx];
+        index -= idx * m_outputStrides[i_idx];
       } else {
         // Every other case
         return packetWithPossibleZero(initialIndex);
@@ -514,7 +525,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     const Index lastIdx = index + PacketSize - 1;
     const Index firstIdx = index;
     const Index lastPaddedLeft = m_padding[0].first;
-    const Index firstPaddedRight = m_dimensions[0] - m_padding[0].second;
+    const Index firstPaddedRight = rightPaddingStart(0);
     const Index lastPaddedRight = m_outputStrides[1];
 
     EIGEN_IF_CONSTEXPR (!isLeftPaddingCompileTimeZero(0)) {
@@ -549,11 +560,12 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     Index inputIndex = 0;
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < NumDims - 1; ++i) {
+      const auto i_idx = static_cast<std::size_t>(i);
       const Index firstIdx = index;
       const Index lastIdx = index + PacketSize - 1;
-      const Index lastPaddedLeft = m_padding[i].first * m_outputStrides[i + 1];
-      const Index firstPaddedRight = (m_dimensions[i] - m_padding[i].second) * m_outputStrides[i + 1];
-      const Index lastPaddedRight = m_outputStrides[i];
+      const Index lastPaddedLeft = m_padding[i_idx].first * m_outputStrides[i_idx + 1];
+      const Index firstPaddedRight = rightPaddingStart(i_idx) * m_outputStrides[i_idx + 1];
+      const Index lastPaddedRight = m_outputStrides[i_idx];
 
       if (!isLeftPaddingCompileTimeZero(i) && lastIdx < lastPaddedLeft) {
         // all the coefficients are in the padding zone.
@@ -564,9 +576,9 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
       } else if ((isLeftPaddingCompileTimeZero(i) && isRightPaddingCompileTimeZero(i)) ||
                  (firstIdx >= lastPaddedLeft && lastIdx < firstPaddedRight)) {
         // all the coefficients are between the 2 padding zones.
-        const Index idx = index / m_outputStrides[i + 1];
-        inputIndex += (idx - m_padding[i].first) * m_inputStrides[i];
-        index -= idx * m_outputStrides[i + 1];
+        const Index idx = index / m_outputStrides[i_idx + 1];
+        inputIndex += (idx - m_padding[i_idx].first) * m_inputStrides[i_idx];
+        index -= idx * m_outputStrides[i_idx + 1];
       } else {
         // Every other case
         return packetWithPossibleZero(initialIndex);
@@ -576,7 +588,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     const Index lastIdx = index + PacketSize - 1;
     const Index firstIdx = index;
     const Index lastPaddedLeft = m_padding[NumDims - 1].first;
-    const Index firstPaddedRight = m_dimensions[NumDims - 1] - m_padding[NumDims - 1].second;
+    const Index firstPaddedRight = rightPaddingStart(NumDims - 1);
     const Index lastPaddedRight = m_outputStrides[NumDims - 1];
 
     EIGEN_IF_CONSTEXPR (!isLeftPaddingCompileTimeZero(NumDims - 1)) {

@@ -96,7 +96,10 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
    * or a call to compute() or analyzePattern().
    *
    * \returns \c Success if computation was successful,
-   *          \c NumericalIssue if the matrix appears to be negative.
+   *          \c NumericalIssue if the matrix appears to be negative, or if the previous computation threw,
+   *          \c InvalidInput if factorize() followed an analyzePattern() that threw.
+   *
+   * Unless factorize() reported \c Success, solve() asserts, and where assertions are off the solution is zero.
    */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "IncompleteCholesky is not initialized.");
@@ -111,6 +114,12 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
    */
   template <typename MatrixType>
   void analyzePattern(const MatrixType& mat) {
+    // The previous analysis and factorization end here, also if an allocation below throws.
+    m_isInitialized = true;
+    m_analysisIsOk = false;
+    m_factorizationIsOk = false;
+    m_info = NumericalIssue;
+
     OrderingType ord;
     PermutationType pinv;
     ord(mat.template selfadjointView<UpLo>(), pinv);
@@ -120,7 +129,6 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
       m_perm.resize(0);
     m_L.resize(mat.rows(), mat.cols());
     m_analysisIsOk = true;
-    m_isInitialized = true;
     m_info = Success;
   }
 
@@ -150,6 +158,11 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
   template <typename Rhs, typename Dest>
   void _solve_impl(const Rhs& b, Dest& x) const {
     eigen_assert(m_factorizationIsOk && "factorize() should be called first");
+    // Where assertions are off: the factor and scaling of a computation that threw can disagree in size.
+    if (!m_factorizationIsOk) {
+      x.setZero();
+      return;
+    }
     if (m_perm.rows() == b.rows())
       x = m_perm * b;
     else
@@ -206,6 +219,15 @@ template <typename MatrixType_>
 void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType_& mat) {
   eigen_assert(m_analysisIsOk && "analyzePattern() should be called first");
 
+  // The previous factorization ends here, also if an allocation below throws.
+  m_factorizationIsOk = false;
+  m_info = NumericalIssue;
+  // Where assertions are off: an analysis that threw leaves nothing consistent to factorize with.
+  if (!m_analysisIsOk) {
+    m_info = InvalidInput;
+    return;
+  }
+
   // Dropping strategy : Keep only the p largest elements per column, where p is the number of elements in the column of
   // the original matrix. Other strategies will be added
 
@@ -240,7 +262,7 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
   Map<VectorIx> rowIdx(m_L.innerIndexPtr(), nnz);    // Row indices
   Map<VectorIx> colPtr(m_L.outerIndexPtr(), n + 1);  // Pointer to the beginning of each column
   VectorIx firstElt(n);      // for each j, points to the next entry in vals that will be used in the factorization
-  VectorList listCol(n);     // listCol(j) is a linked list of columns to update column j
+  VectorList listCol(static_cast<std::size_t>(n));  // listCol(j) is a linked list of columns to update column j
   VectorSx col_vals(n);      // Store the nonzero values in each column
   VectorIx col_irow(n);      // Row indices of nonzero elements in each column
   VectorIx col_pattern(n);
@@ -280,8 +302,6 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
   m_shift = RealScalar(0);
   if (mindiag <= RealScalar(0.)) m_shift = m_initialShift - mindiag;
 
-  m_info = NumericalIssue;
-
   // Try to perform the incomplete factorization using the current shift
   int iter = 0;
   do {
@@ -302,27 +322,24 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
         col_pattern(l) = col_nnz;
         col_nnz++;
       }
-      {
-        typename std::list<StorageIndex>::iterator k;
-        // Browse all previous columns that will update column j
-        for (k = listCol[j].begin(); k != listCol[j].end(); k++) {
-          Index jk = firstElt(*k);  // First element to use in the column
-          eigen_internal_assert(rowIdx[jk] == j);
-          Scalar v_j_jk = numext::conj(vals[jk]);
+      // Browse all previous columns that will update column j
+      for (const StorageIndex k : listCol[static_cast<std::size_t>(j)]) {
+        Index jk = firstElt(k);  // First element to use in the column
+        eigen_internal_assert(rowIdx[jk] == j);
+        Scalar v_j_jk = numext::conj(vals[jk]);
 
-          jk += 1;
-          for (Index i = jk; i < colPtr[*k + 1]; i++) {
-            StorageIndex l = rowIdx[i];
-            if (col_pattern[l] < 0) {
-              col_vals(col_nnz) = vals[i] * v_j_jk;
-              col_irow[col_nnz] = l;
-              col_pattern(l) = col_nnz;
-              col_nnz++;
-            } else
-              col_vals(col_pattern[l]) -= vals[i] * v_j_jk;
-          }
-          updateList(colPtr, rowIdx, vals, *k, jk, firstElt, listCol);
+        jk += 1;
+        for (Index i = jk; i < colPtr[k + 1]; i++) {
+          StorageIndex l = rowIdx[i];
+          if (col_pattern[l] < 0) {
+            col_vals(col_nnz) = vals[i] * v_j_jk;
+            col_irow[col_nnz] = l;
+            col_pattern(l) = col_nnz;
+            col_nnz++;
+          } else
+            col_vals(col_pattern[l]) -= vals[i] * v_j_jk;
         }
+        updateList(colPtr, rowIdx, vals, k, jk, firstElt, listCol);
       }
 
       // Scale the current column
@@ -336,7 +353,7 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
         rowIdx = Map<const VectorIx>(L_save.innerIndexPtr(), nnz);
         colPtr = Map<const VectorIx>(L_save.outerIndexPtr(), n + 1);
         col_pattern.fill(-1);
-        for (Index i = 0; i < n; ++i) listCol[i].clear();
+        for (auto& column : listCol) column.clear();
 
         break;
       }
@@ -393,7 +410,7 @@ inline void IncompleteCholesky<Scalar, UpLo_, OrderingType>::updateList(Ref<cons
       std::swap(vals(jk), vals(minpos));
     }
     firstElt(col) = internal::convert_index<StorageIndex, Index>(jk);
-    listCol[rowIdx(jk)].push_back(internal::convert_index<StorageIndex, Index>(col));
+    listCol[static_cast<std::size_t>(rowIdx(jk))].push_back(internal::convert_index<StorageIndex, Index>(col));
   }
 }
 

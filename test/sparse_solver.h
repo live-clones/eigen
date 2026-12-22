@@ -396,15 +396,29 @@ void check_sparse_log_abs_determinant(Solver& solver, const typename Solver::Mat
     return;
   }
 
-  Scalar refDet = dA.determinant();
-  RealScalar refAbsDet = numext::abs(refDet);
-  const RealScalar tolerance = sparse_determinant_tolerance(dA);
-  VERIFY(numext::abs(refAbsDet - solver.absDeterminant()) <= tolerance * refAbsDet);
-  VERIFY_IS_APPROX(numext::sign(refDet), solver.signDeterminant());
-  // log|det| crosses zero, so the meaningful bound here is absolute once |log|det|| drops below one.
-  RealScalar refLogAbsDet = numext::log(refAbsDet);
-  VERIFY_IS_MUCH_SMALLER_THAN(solver.logAbsDeterminant() - refLogAbsDet,
-                              numext::maxi(RealScalar(1), numext::abs(refLogAbsDet)));
+  // Factor float inputs in double so the dense reference contributes little to the factorization error.
+  using RefReal = std::common_type_t<RealScalar, double>;
+  using RefScalar = std::conditional_t<NumTraits<Scalar>::IsComplex, std::complex<RefReal>, RefReal>;
+  const RefScalar refDet = dA.template cast<RefScalar>().determinant();
+  const RefReal refAbsDet = numext::abs(refDet);
+  const RefReal tolerance = RefReal(sparse_determinant_tolerance(dA));
+  const Scalar absDet = solver.absDeterminant();
+  const Scalar logAbsDet = solver.logAbsDeterminant();
+  VERIFY(numext::abs(refAbsDet - RefScalar(absDet)) <= tolerance * refAbsDet);
+  VERIFY_IS_APPROX(Scalar(numext::sign(refDet)), solver.signDeterminant());
+  // A relative perturbation of |det| gives a first-order absolute error in log|det|.
+  const RefReal refLogAbsDet = numext::log(refAbsDet);
+  const RefReal logTolerance = numext::maxi(tolerance, RefReal(test_precision<Scalar>()) * numext::abs(refLogAbsDet));
+  VERIFY(numext::abs(RefScalar(logAbsDet) - refLogAbsDet) <= logTolerance);
+
+  // Both results use the same factors. Only product and logarithm rounding count when |det| is normal.
+  const RealScalar magnitude = numext::real(absDet);
+  if (magnitude >= (std::numeric_limits<RealScalar>::min)() && (numext::isfinite)(magnitude)) {
+    const RefReal expected = numext::log(RefReal(magnitude));
+    const RefReal rounding = RefReal(8) * RefReal(NumTraits<RealScalar>::epsilon()) *
+                             numext::maxi(RefReal(dA.rows()), numext::abs(expected));
+    VERIFY(numext::abs(RefScalar(logAbsDet) - expected) <= rounding);
+  }
 }
 
 template <typename Solver, typename DenseMat>
@@ -802,7 +816,7 @@ void check_sparse_square_determinant(Solver& solver) {
     int size = internal::random<int>(1, 30);
     dA.setRandom(size, size);
 
-    dA = (dA.array().abs() < 0.3).select(0, dA);
+    dA = (dA.array().abs() < typename NumTraits<Scalar>::Real(0.3)).select(0, dA);
     dA.diagonal() = (dA.diagonal().array() == 0).select(1, dA.diagonal());
     A = dA.sparseView();
     A.makeCompressed();
@@ -862,7 +876,7 @@ void check_sparse_leastsquare_solving(Solver& solver) {
     DenseVector b = DenseVector::Random(A.rows());
     DenseMatrix dB(A.rows(), rhsCols);
     SpMat B(A.rows(), rhsCols);
-    double density = (std::max)(8. / (A.rows() * rhsCols), 0.1);
+    double density = (std::max)(8. / static_cast<double>(A.rows() * rhsCols), 0.1);
     initSparse<Scalar>(density, dB, B, ForceNonZeroDiag);
     B.makeCompressed();
     check_sparse_solving(solver, A, b, dA, b);
@@ -977,8 +991,8 @@ void check_sparse_zero_tolerance(Solver& solver) {
     for (Index i = 0; i < n; ++i) {
       Scalar d(1);
       if (kind == 1) d = Scalar(1 + i % 3);
-      if (kind == 2) d = Scalar(1 + i);
-      if (kind == 3) d = Scalar(4 + i);
+      if (kind == 2) d = Scalar(RealScalar(1 + i));
+      if (kind == 3) d = Scalar(RealScalar(4 + i));
       triplets.emplace_back(i, i, d);
       if (kind == 3 && i + 1 < n) {
         triplets.emplace_back(i, i + 1, Scalar(1));
@@ -1140,13 +1154,13 @@ void check_sparse_tiny_rhs(const Solver&) {
   const RealScalar tiny = std::ldexp(RealScalar(1), std::numeric_limits<RealScalar>::min_exponent / 2 + 3);
   for (int c = 0; c < 2; ++c) {
     const Index n = c == 0 ? 400 : 200;
-    const int diagonal = c == 0 ? 4 : 2;
+    const RealScalar diagonal = c == 0 ? RealScalar(4) : RealScalar(2);
     const Mat A = sparse_tridiagonal<Mat>(n, -1, diagonal, -1);
     const DenseVector xt = DenseVector::Random(n);
     const DenseVector b0 = A * xt;
     // The eigenvalues of tridiag(-1, d, -1) are d - 2 cos(k pi / (n + 1)), k = 1, ..., n.
     const RealScalar extreme = RealScalar(2) * numext::cos(RealScalar(EIGEN_PI) / RealScalar(n + 1));
-    const RealScalar cond = (RealScalar(diagonal) + extreme) / (RealScalar(diagonal) - extreme);
+    const RealScalar cond = (diagonal + extreme) / (diagonal - extreme);
 
     const unsigned int seed = internal::random<unsigned int>();
     std::srand(seed);

@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <complex>
 
@@ -163,11 +164,12 @@ static void test_concatenation_as_lvalue() {
 template <int DataLayout>
 static void test_concatenation_write_blocks() {
   for (int axis = 0; axis < 3; ++axis) {
+    const auto axis_idx = static_cast<std::size_t>(axis);
     Eigen::DSizes<Eigen::Index, 3> left_dims(7, 5, 11);
     Eigen::DSizes<Eigen::Index, 3> right_dims(left_dims);
-    right_dims[axis] = 4;
+    right_dims[axis_idx] = 4;
     Eigen::DSizes<Eigen::Index, 3> dims(left_dims);
-    dims[axis] = left_dims[axis] + right_dims[axis];
+    dims[axis_idx] = left_dims[axis_idx] + right_dims[axis_idx];
 
     Tensor<float, 3, DataLayout> left(left_dims);
     Tensor<float, 3, DataLayout> right(right_dims);
@@ -190,11 +192,11 @@ static void test_concatenation_write_blocks() {
       for (Eigen::Index j = 0; j < dims[1]; ++j) {
         for (Eigen::Index k = 0; k < dims[2]; ++k) {
           Eigen::array<Eigen::Index, 3> coords = {{i, j, k}};
-          if (coords[axis] < left_dims[axis]) {
+          if (coords[axis_idx] < left_dims[axis_idx]) {
             VERIFY_IS_EQUAL(left(coords), src(i, j, k));
             VERIFY_IS_EQUAL(left2(coords), 2.0f * src(i, j, k));
           } else {
-            coords[axis] -= left_dims[axis];
+            coords[axis_idx] -= left_dims[axis_idx];
             VERIFY_IS_EQUAL(right(coords), src(i, j, k));
             VERIFY_IS_EQUAL(right2(coords), 2.0f * src(i, j, k));
           }
@@ -257,7 +259,29 @@ static void test_concatenation_through_cast() {
   }
 }
 
+template <int DataLayout>
+static void test_concatenation_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntMap = TensorMap<Tensor<float, 2, DataLayout, int>>;
+  float dummy = 0.0f;  // Only the evaluator's constructor runs; nothing is read.
+  const auto rejected = [](const auto& lhs, const auto& rhs, int axis) {
+    return evaluator_rejects_extents(lhs.concatenate(rhs, axis));
+  };
+  // Concatenating along the axis adds the extents.
+  const int half = 1 << 30;
+  VERIFY(!rejected(IntMap(&dummy, half - 1, 1), IntMap(&dummy, half, 1), 0));
+  VERIFY(rejected(IntMap(&dummy, half, 1), IntMap(&dummy, half, 1), 0));
+  VERIFY(rejected(IntMap(&dummy, 1, half), IntMap(&dummy, 1, half), 1));
+  // Both operands, and the sum along the axis, fit, but the output has more coefficients than an int can count.
+  VERIFY(!rejected(IntMap(&dummy, 30000, 30000), IntMap(&dummy, 1, 30000), 0));
+  VERIFY(rejected(IntMap(&dummy, 30000, 60000), IntMap(&dummy, 30000, 60000), 0));
+  VERIFY(rejected(IntMap(&dummy, 60000, 30000), IntMap(&dummy, 60000, 30000), 1));
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_concatenation) {
+  CALL_SUBTEST(test_concatenation_extent_overflow<ColMajor>());
+  CALL_SUBTEST(test_concatenation_extent_overflow<RowMajor>());
   CALL_SUBTEST(test_dimension_failures<ColMajor>());
   CALL_SUBTEST(test_dimension_failures<RowMajor>());
   CALL_SUBTEST(test_static_dimension_failure<ColMajor>());

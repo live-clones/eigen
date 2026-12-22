@@ -21,29 +21,6 @@ class DynamicSGroup {
   inline explicit DynamicSGroup() : m_numIndices(1), m_elements(), m_generators(), m_globalFlags(0) {
     m_elements.push_back(ge(Generator(0, 0, 0)));
   }
-  inline DynamicSGroup(const DynamicSGroup& o)
-      : m_numIndices(o.m_numIndices),
-        m_elements(o.m_elements),
-        m_generators(o.m_generators),
-        m_globalFlags(o.m_globalFlags) {}
-  inline DynamicSGroup(DynamicSGroup&& o)
-      : m_numIndices(o.m_numIndices), m_elements(), m_generators(o.m_generators), m_globalFlags(o.m_globalFlags) {
-    std::swap(m_elements, o.m_elements);
-  }
-  inline DynamicSGroup& operator=(const DynamicSGroup& o) {
-    m_numIndices = o.m_numIndices;
-    m_elements = o.m_elements;
-    m_generators = o.m_generators;
-    m_globalFlags = o.m_globalFlags;
-    return *this;
-  }
-  inline DynamicSGroup& operator=(DynamicSGroup&& o) {
-    m_numIndices = o.m_numIndices;
-    std::swap(m_elements, o.m_elements);
-    m_generators = o.m_generators;
-    m_globalFlags = o.m_globalFlags;
-    return *this;
-  }
 
   void add(int one, int two, int flags = 0);
 
@@ -118,14 +95,15 @@ class DynamicSGroup {
   template <typename Index, std::size_t N, int... n>
   inline std::array<Index, N> h_permute(std::size_t which, const std::array<Index, N>& idx,
                                         std::integer_sequence<int, n...>) const {
-    return std::array<Index, N>{{idx[n >= m_numIndices ? n : m_elements[which].representation[n]]...}};
+    return std::array<Index, N>{
+        {idx[static_cast<std::size_t>(n >= m_numIndices ? n : m_elements[which].representation[n])]...}};
   }
 
   template <typename Index>
   inline std::vector<Index> h_permute(std::size_t which, const std::vector<Index>& idx) const {
     std::vector<Index> result;
     result.reserve(idx.size());
-    for (auto k : m_elements[which].representation) result.push_back(idx[k]);
+    for (auto k : m_elements[which].representation) result.push_back(idx[static_cast<std::size_t>(k)]);
     for (std::size_t i = m_numIndices; i < idx.size(); i++) result.push_back(idx[i]);
     return result;
   }
@@ -167,16 +145,6 @@ template <typename... Gen>
 class DynamicSGroupFromTemplateArgs : public DynamicSGroup {
  public:
   inline DynamicSGroupFromTemplateArgs() : DynamicSGroup() { add_all(internal::type_list<Gen...>()); }
-  inline DynamicSGroupFromTemplateArgs(DynamicSGroupFromTemplateArgs const& other) = default;
-  inline DynamicSGroupFromTemplateArgs(DynamicSGroupFromTemplateArgs&& other) : DynamicSGroup(other) {}
-  inline DynamicSGroupFromTemplateArgs<Gen...>& operator=(const DynamicSGroupFromTemplateArgs<Gen...>& o) {
-    DynamicSGroup::operator=(o);
-    return *this;
-  }
-  inline DynamicSGroupFromTemplateArgs<Gen...>& operator=(DynamicSGroupFromTemplateArgs<Gen...>&& o) {
-    DynamicSGroup::operator=(o);
-    return *this;
-  }
 
  private:
   template <typename Gen1, typename... GenNext>
@@ -195,7 +163,7 @@ inline DynamicSGroup::GroupElement DynamicSGroup::mul(const GroupElement& g1, co
   GroupElement result;
   result.representation.reserve(m_numIndices);
   for (std::size_t i = 0; i < m_numIndices; i++) {
-    int v = g2.representation[g1.representation[i]];
+    int v = g2.representation[static_cast<std::size_t>(g1.representation[i])];
     eigen_assert(v >= 0);
     result.representation.push_back(v);
   }
@@ -208,8 +176,11 @@ inline void DynamicSGroup::add(int one, int two, int flags) {
   eigen_assert(two >= 0);
   eigen_assert(one != two);
 
+  // A move can leave the group without an identity, which would give the coset loop a zero step.
+  if (m_elements.empty()) *this = DynamicSGroup();
+
   if ((std::size_t)one >= m_numIndices || (std::size_t)two >= m_numIndices) {
-    std::size_t newNumIndices = ((one > two) ? one : two) + 1;
+    std::size_t newNumIndices = static_cast<std::size_t>((one > two) ? one : two) + 1;
     for (auto& gelem : m_elements) {
       gelem.representation.reserve(newNumIndices);
       for (std::size_t i = m_numIndices; i < newNumIndices; i++) gelem.representation.push_back(static_cast<int>(i));

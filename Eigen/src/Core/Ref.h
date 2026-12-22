@@ -94,9 +94,13 @@ class RefBase : public MapBase<Derived> {
   // Resolves inner stride if default 0.
   static EIGEN_DEVICE_FUNC constexpr Index resolveInnerStride(Index inner) { return inner == 0 ? 1 : inner; }
 
-  // Resolves outer stride if default 0.
-  static EIGEN_DEVICE_FUNC constexpr Index resolveOuterStride(Index inner, Index outer, Index rows, Index cols,
-                                                              bool isVectorAtCompileTime, bool isRowMajor) {
+  // Wide enough for the product of an Index stride and an Index count, where Index is narrower than std::ptrdiff_t.
+  using WideIndex = std::common_type_t<Index, std::ptrdiff_t>;
+
+  // Resolves outer stride if default 0. The derived stride need not be an Index.
+  static EIGEN_DEVICE_FUNC constexpr WideIndex resolveOuterStride(WideIndex inner, WideIndex outer, WideIndex rows,
+                                                                  WideIndex cols, bool isVectorAtCompileTime,
+                                                                  bool isRowMajor) {
     return outer == 0 ? isVectorAtCompileTime ? inner * rows * cols : isRowMajor ? inner * cols : inner * rows : outer;
   }
 
@@ -171,10 +175,11 @@ class RefBase : public MapBase<Derived> {
 
     // If this is a column-major column vector or row-major row vector, the outer-stride
     // is arbitrary, so set it to either the compile-time outer stride or vector size.
-    const Index outer_stride =
-        outer_arbitrary ? (outer_fixed ? Index(StrideType::OuterStrideAtCompileTime) : rows * cols * inner_stride)
-        : swap_stride   ? expr_inner_actual
-                        : expr_outer_actual;
+    // The vector size times the inner stride need not be an Index: check_strided_extent() below rejects it then.
+    const WideIndex outer_stride = outer_arbitrary ? (outer_fixed ? WideIndex(StrideType::OuterStrideAtCompileTime)
+                                                                  : WideIndex(rows) * cols * inner_stride)
+                                   : swap_stride   ? expr_inner_actual
+                                                   : expr_outer_actual;
 
     // Check if given inner/outer strides are compatible with compile-time strides.
     const bool inner_valid = (StrideType::InnerStrideAtCompileTime == Dynamic) ||
@@ -191,8 +196,13 @@ class RefBase : public MapBase<Derived> {
       return false;
     }
 
+    // Kernels form offsets i * stride in Index. An outer_arbitrary outer stride addresses a single inner vector.
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      internal::check_strided_extent(row_major ? cols : rows, row_major ? rows : cols, inner_stride, outer_stride);
+    }
+
     internal::construct_at<Base>(this, expr.data(), rows, cols);
-    internal::construct_at(&m_stride, (StrideType::OuterStrideAtCompileTime == 0) ? 0 : outer_stride,
+    internal::construct_at(&m_stride, (StrideType::OuterStrideAtCompileTime == 0) ? 0 : Index(outer_stride),
                            (StrideType::InnerStrideAtCompileTime == 0) ? 0 : inner_stride);
     return true;
   }
@@ -448,8 +458,60 @@ class Ref<const TPlainObjectType, Options, StrideType>
     }
   }
 
+ public:
+#if !EIGEN_HAS_CXX17_OVERALIGN && !defined(EIGEN_HIP_DEVICE_COMPILE)
+  // Before C++17, new ignores the alignas of m_object, so a heap-allocated Ref needs the aligned operators. They use
+  // plain malloc and free, which the default global operators of a C++17 translation unit call, unless alignof(Ref)
+  // exceeds alignof(std::max_align_t), so that only such an over-aligned Ref differs between C++14 and C++17 code.
+  EIGEN_DEVICE_FUNC static void* operator new(std::size_t size) {
+    return internal::typed_allocator<Ref, false>::allocate(size);
+  }
+  EIGEN_DEVICE_FUNC static void* operator new[](std::size_t size) {
+    return internal::typed_allocator<Ref, false>::allocate(size);
+  }
+  EIGEN_DEVICE_FUNC static void* operator new(std::size_t, void* ptr) noexcept { return ptr; }
+  EIGEN_DEVICE_FUNC static void* operator new[](std::size_t, void* ptr) noexcept { return ptr; }
+  EIGEN_DEVICE_FUNC static void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    EIGEN_TRY { return internal::typed_allocator<Ref, false>::allocate(size); }
+    EIGEN_CATCH(...) { return nullptr; }
+  }
+  EIGEN_DEVICE_FUNC static void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+    EIGEN_TRY { return internal::typed_allocator<Ref, false>::allocate(size); }
+    EIGEN_CATCH(...) { return nullptr; }
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void* ptr) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete[](void* ptr) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void* ptr, std::size_t) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete[](void* ptr, std::size_t) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void* ptr, const std::nothrow_t&) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void*, void*) noexcept {}
+  EIGEN_DEVICE_FUNC static void operator delete[](void*, void*) noexcept {}
+#endif
+
  protected:
-  TPlainObjectType m_object;
+  // The evaluator of Ref assumes Options & AlignedMask bytes of alignment, so an inline copy must honor it. Only an
+  // inline copy needs the alignas: a heap copy sits wherever the allocator put its data, so the Ref's own address says
+  // nothing about it, and the alignas would only grow the Ref. A heap copy gets the allocator's alignment, which is
+  // EIGEN_DEFAULT_ALIGN_BYTES, or alignof(Scalar) when that is larger; a larger AlignedN is not honored.
+  static constexpr int kRequestedAlignment = int(Options) & int(AlignedMask);
+  static constexpr int kObjectAlignment = int(TPlainObjectType::MaxSizeAtCompileTime) != Dynamic &&
+                                                  kRequestedAlignment > int(alignof(TPlainObjectType))
+                                              ? kRequestedAlignment
+                                              : int(alignof(TPlainObjectType));
+  EIGEN_ALIGN_TO_BOUNDARY(kObjectAlignment) TPlainObjectType m_object;
 };
 
 }  // end namespace Eigen

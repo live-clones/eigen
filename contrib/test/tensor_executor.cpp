@@ -388,7 +388,7 @@ struct test_execute_chipping_lvalue_runner {
     array<Index, NumDims - 1> src_dims;
     for (int i = 0; i < NumDims - 1; ++i) {
       int dim = i < (ChipDim) ? i : i + 1;
-      src_dims[i] = dims[dim];
+      src_dims[static_cast<std::size_t>(i)] = dims[static_cast<std::size_t>(dim)];
     }
 
     Tensor<T, NumDims - 1, Layout, Index> src(src_dims);
@@ -442,27 +442,48 @@ void test_execute_shuffle_rvalue(Device d) {
   src.setRandom();
 
   DSizes<Index, NumDims> shuffle;
-  for (int i = 0; i < NumDims; ++i) shuffle[i] = i;
+  for (int i = 0; i < NumDims; ++i) shuffle[static_cast<std::size_t>(i)] = i;
 
   // Test all possible shuffle permutations.
   do {
     DSizes<Index, NumDims> shuffled_dims;
-    for (int i = 0; i < NumDims; ++i) {
-      shuffled_dims[i] = dims[shuffle[i]];
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      shuffled_dims[i] = dims[static_cast<std::size_t>(shuffle[i])];
     }
 
     const auto expr = src.shuffle(shuffle);
 
-    // We assume that shuffling on a default device is tested and correct, so
-    // we can rely on it to verify correctness of tensor executor and tiling.
+    // Compute the reference via direct index arithmetic so a bug in the raw
+    // transpose fast path cannot cancel out against itself.
     Tensor<T, NumDims, Options, Index> golden(shuffled_dims);
-    DefaultAssign(golden, expr);
+    const auto in_strides = internal::strides<Layout>(dims);
+    const auto out_strides = internal::strides<Layout>(shuffled_dims);
+    const Index total = golden.dimensions().TotalSize();
+    for (Index o = 0; o < total; ++o) {
+      Index rem = o;
+      Index s = 0;
+      for (int k = 0; k < NumDims; ++k) {
+        const int dim = (Layout == RowMajor) ? k : (NumDims - 1 - k);
+        const Index coord = rem / out_strides[dim];
+        rem -= coord * out_strides[dim];
+        s += coord * in_strides[shuffle[dim]];
+      }
+      golden.coeffRef(o) = src.coeff(s);
+    }
 
-    // Now do the shuffling using configured tensor executor.
+    // Verify direct assignment (which takes the raw-buffer fast path on CPU).
     Tensor<T, NumDims, Options, Index> dst(shuffled_dims);
     DeviceAssign<Vectorizable, Tiling>(d, dst, expr);
+    for (Index i = 0; i < total; ++i) {
+      VERIFY_IS_EQUAL(dst.coeff(i), golden.coeff(i));
+    }
 
-    for (Index i = 0; i < dst.dimensions().TotalSize(); ++i) {
+    // Adding zero passes a null destination pointer to TensorShufflingOp while
+    // keeping src's RawAccess so scalar, vectorized, and tiled executor paths run.
+    dst.setZero();
+    const auto executor_expr = expr + golden.constant(T(0));
+    DeviceAssign<Vectorizable, Tiling>(d, dst, executor_expr);
+    for (Index i = 0; i < total; ++i) {
       VERIFY_IS_EQUAL(dst.coeff(i), golden.coeff(i));
     }
 
@@ -478,12 +499,12 @@ void test_execute_shuffle_lvalue(Device d) {
   src.setRandom();
 
   DSizes<Index, NumDims> shuffle;
-  for (int i = 0; i < NumDims; ++i) shuffle[i] = i;
+  for (int i = 0; i < NumDims; ++i) shuffle[static_cast<std::size_t>(i)] = i;
 
   // Test all possible shuffle permutations.
   do {
     DSizes<Index, NumDims> shuffled_dims;
-    for (int i = 0; i < NumDims; ++i) shuffled_dims[shuffle[i]] = dims[i];
+    for (std::size_t i = 0; i < NumDims; ++i) shuffled_dims[static_cast<std::size_t>(shuffle[i])] = dims[i];
 
     // We assume that shuffling on a default device is tested and correct, so
     // we can rely on it to verify correctness of tensor executor and tiling.
@@ -520,8 +541,8 @@ void test_execute_reshape(Device d) {
   std::shuffle(shuffle.begin(), shuffle.end(), std::mt19937());
 
   DSizes<Index, ReshapedDims> reshaped_dims;
-  reshaped_dims[shuffle[0]] = dims[0] * dims[1];
-  for (int i = 1; i < ReshapedDims; ++i) reshaped_dims[shuffle[i]] = dims[i + 1];
+  reshaped_dims[static_cast<std::size_t>(shuffle[0])] = dims[0] * dims[1];
+  for (std::size_t i = 1; i < ReshapedDims; ++i) reshaped_dims[static_cast<std::size_t>(shuffle[i])] = dims[i + 1];
 
   Tensor<T, ReshapedDims, Options, Index> golden = src.reshape(reshaped_dims);
 
@@ -554,7 +575,7 @@ void test_execute_slice_rvalue(Device d) {
   auto slice_size = DSizes<Index, NumDims>(RandomDims<NumDims>());
 
   // Make sure that slice start + size do not overflow tensor dims.
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     slice_start[i] = numext::mini(dims[i] - 1, slice_start[i]);
     slice_size[i] = numext::mini(slice_size[i], dims[i] - slice_start[i]);
   }
@@ -588,14 +609,14 @@ void test_execute_slice_rvalue_bool_boundaries(Device d) {
   const Index boundary_sizes[] = {15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65};
   for (Index sz : boundary_sizes) {
     array<Index, NumDims> src_dims;
-    for (int i = 0; i < NumDims; ++i) src_dims[i] = sz;
+    for (std::size_t i = 0; i < NumDims; ++i) src_dims[i] = sz;
 
     Tensor<bool, NumDims, Options, Index> src(src_dims);
     src.setRandom();
 
     DSizes<Index, NumDims> slice_start;
     DSizes<Index, NumDims> slice_size;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       slice_start[i] = sz >= 2 ? 1 : 0;
       slice_size[i] = sz - slice_start[i];
     }
@@ -629,7 +650,7 @@ void test_execute_slice_lvalue(Device d) {
   auto slice_size = DSizes<Index, NumDims>(RandomDims<NumDims>(1, 10));
 
   // Make sure that slice start + size do not overflow tensor dims.
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     slice_start[i] = numext::mini(dims[i] - 1, slice_start[i]);
     slice_size[i] = numext::mini(slice_size[i], dims[i] - slice_start[i]);
   }
@@ -689,7 +710,7 @@ struct DummyGenerator {
   EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE T operator()(const array<Index, NumDims>& dims) const {
     T result = static_cast<T>(0);
     for (int i = 0; i < NumDims; ++i) {
-      result += static_cast<T>((i + 1) * dims[i]);
+      result += static_cast<T>((i + 1) * dims[static_cast<std::size_t>(i)]);
     }
     return result;
   }
@@ -727,13 +748,13 @@ template <typename T, int NumDims, typename Device, bool Vectorizable, TiledEval
 void test_execute_reverse_rvalue(Device d) {
   static constexpr int Options = 0 | Layout;
 
-  auto dims = RandomDims<NumDims>(1, numext::pow(1000000.0, 1.0 / NumDims));
+  auto dims = RandomDims<NumDims>(1, static_cast<int>(numext::pow(1000000.0, 1.0 / NumDims)));
   Tensor<T, NumDims, Options, Index> src(dims);
   src.setRandom();
 
   // Reverse half of the dimensions.
   Eigen::array<bool, NumDims> reverse;
-  for (int i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
+  for (std::size_t i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
 
   const auto expr = src.reverse(reverse);
 
