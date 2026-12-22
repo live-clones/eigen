@@ -102,6 +102,41 @@ static void BM_Shuffle4D_NCHW_to_NHWC(benchmark::State& state) {
   state.SetBytesProcessed(state.iterations() * N * C * H * H * sizeof(Scalar) * 2);
 }
 
+// --- Row-major rank-4 {0, 2, 1, 3}: swaps two middle axes over words of C scalars ---
+template <typename T>
+static void BM_Shuffle4D_SwapHW_Typed(benchmark::State& state) {
+  const int N = static_cast<int>(state.range(0));
+  const int H = static_cast<int>(state.range(1));
+  const int W = static_cast<int>(state.range(2));
+  const int C = static_cast<int>(state.range(3));
+
+  Tensor<T, 4, RowMajor> A(N, H, W, C);
+  Tensor<T, 4, RowMajor> B(N, W, H, C);
+  A.setRandom();
+
+  const Eigen::array<int, 4> perm = {0, 2, 1, 3};
+
+  for (auto _ : state) {
+    B = A.shuffle(perm);
+    benchmark::DoNotOptimize(B.data());
+    benchmark::ClobberMemory();
+  }
+
+  for (int n = 0; n < N; ++n) {
+    for (int h = 0; h < H; ++h) {
+      for (int w = 0; w < W; ++w) {
+        for (int c = 0; c < C; ++c) {
+          if (B(n, w, h, c) != A(n, h, w, c)) {
+            state.SkipWithError("validation failed");
+            return;
+          }
+        }
+      }
+    }
+  }
+  state.SetBytesProcessed(static_cast<int64_t>(state.iterations()) * N * H * W * C * sizeof(T) * 2);
+}
+
 // --- Expression-sourced shuffles (packet path) ---
 // An expression argument has no raw buffer, so the shuffle cannot use its
 // block path and serves packets instead. Permutations that preserve the
@@ -382,6 +417,14 @@ static void BM_ShuffleBatch2D_ThreadPool(benchmark::State& state) {
   ->Args({1000, 1000})->Args({1001, 1000})->Args({1000, 1001}) \
   ->Args({64, 4096})->Args({4096, 64})
 
+// Power-of-two and odd sizes, and strips of 12 rows or columns that hold no full 16-wide tile.
+#define SHUFFLE_2D_WIDTH_SIZES \
+  ->Args({64, 64})->Args({100, 100})->Args({256, 256})->Args({1000, 1000})->Args({1001, 1003}) \
+  ->Args({1024, 1024})->Args({2048, 2048})->Args({256, 4096})->Args({4096, 256})->Args({12, 4096})->Args({4096, 12})
+
+// {batch, height, width, channels}
+#define SHUFFLE_4D_WORD_SIZES ->ArgsProduct({{2}, {256}, {257}, {2, 4}})
+
 #define SHUFFLE_3D_SIZES \
   ->Args({64, 64, 64})->Args({128, 128, 64})->Args({32, 256, 256})
 
@@ -413,6 +456,14 @@ static void BM_ShuffleBatch2D_ThreadPool(benchmark::State& state) {
 
 BENCHMARK(BM_Shuffle2D) SHUFFLE_2D_SIZES;
 BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, double) SHUFFLE_2D_SIZES->Args({6, 4096})->Args({4096, 6});
+BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, uint8_t) SHUFFLE_2D_WIDTH_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, uint16_t) SHUFFLE_2D_WIDTH_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, uint32_t) SHUFFLE_2D_WIDTH_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, int64_t) SHUFFLE_2D_WIDTH_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle2D_Typed, std::complex<double>) SHUFFLE_2D_WIDTH_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle4D_SwapHW_Typed, uint8_t) SHUFFLE_4D_WORD_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle4D_SwapHW_Typed, uint16_t) SHUFFLE_4D_WORD_SIZES;
+BENCHMARK_TEMPLATE(BM_Shuffle4D_SwapHW_Typed, float) SHUFFLE_4D_WORD_SIZES;
 BENCHMARK(BM_ShuffleIdentity) SHUFFLE_2D_SIZES;
 BENCHMARK(BM_Shuffle3D) SHUFFLE_3D_SIZES;
 BENCHMARK(BM_ShuffleExprInnerPreserved) SHUFFLE_3D_SIZES;
