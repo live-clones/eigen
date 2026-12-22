@@ -401,15 +401,15 @@ class gemv_destination_policy {
     }
   }
 
-  // Assigns or adds to dest a product that the kernel scaled by compatible_alpha(). The kernels store 0 + x, so only
-  // the product scaled here can hold a -0.
+  // dest = 0 + p if overwrite, else dest += p. Here p = product if the kernel applied alpha, else alpha * product.
+  // 0 + p clears a -0, which a complex kernel with FMA can leave in product.
   template <typename Dest>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void store_product(Dest& dest,
                                                            const gemv_mapped_destination<ResScalar>& product,
                                                            bool overwrite) const {
     if (alpha_is_compatible()) {
       if (overwrite) {
-        dest.matrix() = product;
+        gemv_assign_vector_overwrite(dest.matrix(), product);
       } else {
         dest.matrix() += product;
       }

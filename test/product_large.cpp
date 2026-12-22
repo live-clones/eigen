@@ -656,6 +656,20 @@ void gemv_signed_zero_parity() {
         deq.noalias() = neg_one * lhs * rhs;
         dadd.noalias() += neg_one * lhs * rhs;
         gemv_verify_bitwise_equal(deq, dadd);
+
+        // Destinations that can need a scratch buffer: no direct access, and an inner stride of two.
+        deq.setConstant(nan_s);
+        dadd.setZero();
+        deq.reverse().noalias() = neg_one * lhs * rhs;
+        dadd.reverse().noalias() += neg_one * lhs * rhs;
+        gemv_verify_bitwise_equal(deq, dadd);
+        Matrix<Scalar, Dynamic, 1> seq = Matrix<Scalar, Dynamic, 1>::Constant(2 * rows, nan_s);
+        Matrix<Scalar, Dynamic, 1> sadd = Matrix<Scalar, Dynamic, 1>::Zero(2 * rows);
+        Map<Matrix<Scalar, Dynamic, 1>, 0, InnerStride<2>> strided_eq(seq.data(), rows);
+        Map<Matrix<Scalar, Dynamic, 1>, 0, InnerStride<2>> strided_add(sadd.data(), rows);
+        strided_eq.noalias() = neg_one * lhs * rhs;
+        strided_add.noalias() += neg_one * lhs * rhs;
+        gemv_verify_bitwise_equal(strided_eq, strided_add);
       };
       check_parity(Acm, x);
       check_parity(Arm, x);
