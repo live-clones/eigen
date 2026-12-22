@@ -729,12 +729,20 @@ void gemv_accumulate_is_fused() {
 #endif
 }
 
+// The sums of a product can cancel, so compare against |A| * |x|, which bounds the rounding error.
+template <typename Actual, typename Expected, typename Bound>
+void verify_gemv_result(const Actual& actual, const Expected& expected, const Bound& bound) {
+  VERIFY(actual.allFinite());
+  VERIFY_IS_MUCH_SMALLER_THAN((actual - expected).cwiseAbs(), bound);
+}
+
 template <typename Scalar, int StorageOrder>
 void gemv_overwrite_edge_cases_impl() {
   using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   using RowVec = Matrix<Scalar, 1, Dynamic>;
   using RealScalar = typename NumTraits<Scalar>::Real;
+  using RealVec = Matrix<RealScalar, Dynamic, 1>;
   const Scalar nan(NumTraits<RealScalar>::quiet_NaN());
 
   const Index row_sizes[] = {1, 3, 4, 7, 17, 65, 67, 167};
@@ -758,23 +766,22 @@ void gemv_overwrite_edge_cases_impl() {
       Vec expected = Vec::Zero(rows);
       for (Index i = 0; i < rows; ++i)
         for (Index j = 0; j < cols; ++j) expected(i) += A(i, j) * x(j);
+      const RealVec bound = A.cwiseAbs() * x.cwiseAbs();
 
       // Overwrite from NaN without alpha and with non-trivial alpha.
       Vec dst = Vec::Constant(rows, nan);
       dst.noalias() = A * x;
-      VERIFY(dst.allFinite());
       if (cols == 0)
         VERIFY_IS_EQUAL(dst, expected);
       else
-        VERIFY_IS_APPROX(dst, expected);
+        verify_gemv_result(dst, expected, bound);
 
       dst.setConstant(nan);
       dst.noalias() = alpha * A * x;
-      VERIFY(dst.allFinite());
       if (cols == 0)
         VERIFY_IS_EQUAL(dst, Vec::Zero(rows));
       else
-        VERIFY_IS_APPROX(dst, alpha * expected);
+        verify_gemv_result(dst, alpha * expected, bound);
 
       // Overwrite with alpha == 0 from NaN and poisoned NaN/Inf operands.
       dst.setConstant(nan);
@@ -788,7 +795,7 @@ void gemv_overwrite_edge_cases_impl() {
       if (cols == 0)
         VERIFY_IS_EQUAL(dst, expected);
       else
-        VERIFY_IS_APPROX(dst, Scalar(3) * expected);
+        verify_gemv_result(dst, Scalar(3) * expected, bound);
 
       // OnTheLeft (row * A) overwrite from NaN and accumulate.
       RowVec rv = RowVec::Random(rows);
@@ -797,17 +804,17 @@ void gemv_overwrite_edge_cases_impl() {
       RowVec rv_expected = RowVec::Zero(cols);
       for (Index i = 0; i < rows; ++i)
         for (Index j = 0; j < cols; ++j) rv_expected(j) += rv(i) * A(i, j);
+      const RealVec rv_bound = A.cwiseAbs().transpose() * rv.cwiseAbs().transpose();
       RowVec rv_dst = RowVec::Constant(cols, nan);
       rv_dst.noalias() = rv * A;
-      VERIFY(rv_dst.allFinite());
-      if (cols > 0) VERIFY_IS_APPROX(rv_dst, rv_expected);
+      if (cols > 0) verify_gemv_result(rv_dst, rv_expected, rv_bound);
       rv_dst.setConstant(nan);
       rv_dst.noalias() = Scalar(0) * rv_poison * A_poison;
       VERIFY(rv_dst.allFinite());
       VERIFY_IS_EQUAL(rv_dst, RowVec::Zero(cols));
       rv_dst.noalias() = rv * A;
       rv_dst.noalias() += alpha * rv * A;
-      if (cols > 0) VERIFY_IS_APPROX(rv_dst, (Scalar(1) + alpha) * rv_expected);
+      if (cols > 0) verify_gemv_result(rv_dst, (Scalar(1) + alpha) * rv_expected, rv_bound);
     }
   }
 
@@ -816,7 +823,7 @@ void gemv_overwrite_edge_cases_impl() {
     const Vec expected = A.lazyProduct(x);
     Vec dst = Vec::Constant(A.rows(), nan);
     dst.noalias() = A * x;
-    VERIFY_IS_APPROX(dst, expected);
+    verify_gemv_result(dst, expected, A.cwiseAbs() * x.cwiseAbs());
   };
   // Every combination of full and partial packets of rows, and a depth that reaches the row-major SME kernel.
   const Index max_rows = 9 * internal::packet_traits<Scalar>::size;
@@ -866,26 +873,24 @@ void gemv_overwrite_edge_cases_impl() {
       Vec v = m_col;
       Scalar expected(0);
       for (Index j = 0; j < k; ++j) expected += m_row(0, j) * m_col(j, 0);
+      const RealScalar error_bound = test_precision<Scalar>() * m_row.norm() * m_col.norm();
 
       // Mat(1, k) * Vec(k) -> GemvProduct
       Matrix<Scalar, 1, 1> res;
       res(0, 0) = nan;
       res.noalias() = m_row * v;
-      VERIFY(res.allFinite());
-      VERIFY_IS_APPROX(res(0, 0), expected);
+      VERIFY(numext::abs(res(0, 0) - expected) <= error_bound);
 
       // RowVec(k) * Mat(k, 1) -> GemvProduct
       res(0, 0) = nan;
       res.noalias() = rv * m_col;
-      VERIFY(res.allFinite());
-      VERIFY_IS_APPROX(res(0, 0), expected);
+      VERIFY(numext::abs(res(0, 0) - expected) <= error_bound);
 
       // Mat(1, k) * Mat(k, 1) -> GemmProduct -> evalWithoutGemm
       Mat res_mat(1, 1);
       res_mat(0, 0) = nan;
       res_mat.noalias() = m_row * m_col;
-      VERIFY(res_mat.allFinite());
-      VERIFY_IS_APPROX(res_mat(0, 0), expected);
+      VERIFY(numext::abs(res_mat(0, 0) - expected) <= error_bound);
 
       Mat m_row_poison = Mat::Constant(1, k, nan);
       Mat m_col_poison = Mat::Constant(k, 1, inf_val);
