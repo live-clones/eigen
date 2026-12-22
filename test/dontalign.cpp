@@ -53,8 +53,9 @@ void dontalign(const MatrixType& m) {
   Matrix<Scalar, Dynamic, 1> inner_v = Matrix<Scalar, Dynamic, 1>::Random(rows + 1);
   Matrix<Scalar, Dynamic, 1> inner_rep = inner_v.replicate(4, 1);
   for (Index i = 0; i < 4 * (rows + 1); ++i) VERIFY_IS_EQUAL(inner_rep(i), inner_v(i % (rows + 1)));
-  Matrix<Scalar, Dynamic, 1> static_rep = v.colwise().replicate(4);
-  for (Index i = 0; i < 4 * rows; ++i) VERIFY_IS_EQUAL(static_rep(i), v(i % rows));
+  const VectorType static_v = VectorType::Random(rows);
+  Matrix<Scalar, Dynamic, 1> static_rep = static_v.colwise().replicate(4);
+  for (Index i = 0; i < 4 * rows; ++i) VERIFY_IS_EQUAL(static_rep(i), static_v(i % rows));
 }
 
 EIGEN_DECLARE_TEST(dontalign) {
