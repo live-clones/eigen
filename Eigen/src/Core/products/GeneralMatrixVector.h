@@ -283,10 +283,10 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, Conj
 
  private:
   EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE static void run_impl(Index rows, Index cols,
-                                                                             const LhsMapper& lhs,
-                                                                             const RhsMapper& rhs, ResScalar* res,
-                                                                             Index resIncr, RhsScalar alpha,
-                                                                             bool overwrite);
+                                                                               const LhsMapper& lhs,
+                                                                               const RhsMapper& rhs, ResScalar* res,
+                                                                               Index resIncr, RhsScalar alpha,
+                                                                               bool overwrite);
 };
 
 // Apple AArch64 cores have four FMA pipes of latency four: the col-major kernel's eight accumulator chains sustain half
@@ -644,10 +644,10 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, Conj
 
  private:
   EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE static void run_impl(Index rows, Index cols,
-                                                                             const LhsMapper& lhs,
-                                                                             const RhsMapper& rhs, ResScalar* res,
-                                                                             Index resIncr, ResScalar alpha,
-                                                                             bool overwrite);
+                                                                               const LhsMapper& lhs,
+                                                                               const RhsMapper& rhs, ResScalar* res,
+                                                                               Index resIncr, ResScalar alpha,
+                                                                               bool overwrite);
 };
 
 template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,

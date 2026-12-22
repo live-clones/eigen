@@ -341,25 +341,19 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_copy_destination(Dest& dest, typ
   }
 }
 
+// Assigning x is known to equal 0 + x only for integers: any other scalar, a custom one included, may hold a -0.
 template <typename Scalar>
-struct gebp_overwritable_scalar;
-
-// Assigning x is known to equal 0 + x only for integers; non-integer scalars (including half/bfloat16) may carry -0.
-template <typename Scalar>
-struct gemv_needs_signed_zero_fix
-    : bool_constant<(gebp_overwritable_scalar<Scalar>::value &&
-                     !NumTraits<typename NumTraits<Scalar>::Real>::IsInteger) ||
-                    std::is_same<Scalar, half>::value || std::is_same<Scalar, bfloat16>::value> {};
+struct gemv_needs_signed_zero_fix : bool_constant<!NumTraits<typename NumTraits<Scalar>::Real>::IsInteger> {};
 
 template <typename Dst, typename Expr>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_assign_vector_overwrite_impl(std::true_type, Dst&& dst,
-                                                                           const Expr& expr) {
+                                                                             const Expr& expr) {
   using Scalar = typename std::decay_t<Dst>::Scalar;
   dst = (expr.array() + Scalar(0)).matrix();
 }
 template <typename Dst, typename Expr>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_assign_vector_overwrite_impl(std::false_type, Dst&& dst,
-                                                                           const Expr& expr) {
+                                                                             const Expr& expr) {
   dst = expr;
 }
 template <typename Dst, typename Expr>
@@ -482,9 +476,8 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_run_overwrite(Index rows, Index 
 }
 
 template <typename Gemv, typename LhsMapper, typename RhsMapper, typename ResScalar, typename Alpha>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_run(Index rows, Index cols, const LhsMapper& lhs,
-                                                    const RhsMapper& rhs, ResScalar* res, Index resIncr,
-                                                    Alpha alpha, bool overwrite) {
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_run(Index rows, Index cols, const LhsMapper& lhs, const RhsMapper& rhs,
+                                                    ResScalar* res, Index resIncr, Alpha alpha, bool overwrite) {
   if (overwrite) {
     gemv_run_overwrite<Gemv>(rows, cols, lhs, rhs, res, resIncr, alpha);
   } else {
@@ -503,7 +496,6 @@ struct gemv_dense_selector<OnTheLeft, StorageOrder, BlasCompatible> {
     gemv_dense_selector<OnTheRight, OtherStorageOrder, BlasCompatible>::run(rhs.transpose(), lhs.transpose(), destT,
                                                                             alpha, overwrite);
   }
-
 };
 
 template <bool ConjugateLhs, typename Column, typename RhsScalar, typename Dest>

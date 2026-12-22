@@ -972,16 +972,20 @@ void gemv_can_overwrite_and_indexed_checks() {
     using CF = std::complex<float>;
     using LhsMapCF = internal::const_blas_data_mapper<CF, Index, ColMajor>;
     using RhsMapCF = internal::const_blas_data_mapper<CF, Index, RowMajor>;
-    STATIC_CHECK((internal::gemv_can_overwrite<internal::general_matrix_vector_product<
-                      Index, float, LhsMapF, ColMajor, false, float, RhsMapF, false, BuiltIn>>::value));
-    STATIC_CHECK((internal::gemv_can_overwrite<internal::general_matrix_vector_product<
-                      Index, double, LhsMapD, ColMajor, false, double, RhsMapD, false, BuiltIn>>::value));
-    STATIC_CHECK((internal::gemv_can_overwrite<internal::general_matrix_vector_product<
-                      Index, CF, LhsMapCF, ColMajor, false, CF, RhsMapCF, false, BuiltIn>>::value));
+    STATIC_CHECK(
+        (internal::gemv_can_overwrite<internal::general_matrix_vector_product<Index, float, LhsMapF, ColMajor, false,
+                                                                              float, RhsMapF, false, BuiltIn>>::value));
+    STATIC_CHECK((
+        internal::gemv_can_overwrite<internal::general_matrix_vector_product<Index, double, LhsMapD, ColMajor, false,
+                                                                             double, RhsMapD, false, BuiltIn>>::value));
+    STATIC_CHECK(
+        (internal::gemv_can_overwrite<internal::general_matrix_vector_product<Index, CF, LhsMapCF, ColMajor, false, CF,
+                                                                              RhsMapCF, false, BuiltIn>>::value));
 #endif
 #if defined(EIGEN_USE_BLAS) || (!defined(EIGEN_VECTORIZE_GENERIC) && defined(EIGEN_VECTORIZE_SME))
-    STATIC_CHECK((!internal::gemv_can_overwrite<internal::general_matrix_vector_product<
-                      Index, float, LhsMapF, ColMajor, false, float, RhsMapF, false>>::value));
+    STATIC_CHECK(
+        (!internal::gemv_can_overwrite<internal::general_matrix_vector_product<Index, float, LhsMapF, ColMajor, false,
+                                                                               float, RhsMapF, false>>::value));
 #endif
     using LhsMapH = internal::const_blas_data_mapper<Eigen::half, Index, ColMajor>;
     using RhsMapH = internal::const_blas_data_mapper<Eigen::half, Index, RowMajor>;
@@ -1033,6 +1037,106 @@ struct mul_impl<EtGemvScalar, EtGemvScalar> {
 };
 }  // namespace internal
 }  // namespace Eigen
+
+// Custom scalars with a negative zero that opt into the commutative GEMV kernels.
+struct CustomReal {
+  float v;
+  CustomReal() = default;
+  CustomReal(float x) : v(x) {}
+  CustomReal& operator+=(const CustomReal& o) {
+    v += o.v;
+    return *this;
+  }
+  friend CustomReal operator+(const CustomReal& a, const CustomReal& b) { return a.v + b.v; }
+  friend CustomReal operator*(const CustomReal& a, const CustomReal& b) { return a.v * b.v; }
+  friend bool operator==(const CustomReal& a, const CustomReal& b) { return a.v == b.v; }
+};
+struct CustomComplex {
+  CustomReal re, im;
+  CustomComplex() = default;
+  CustomComplex(float r, float i = 0.0f) : re(r), im(i) {}
+  CustomComplex& operator+=(const CustomComplex& o) {
+    re += o.re;
+    im += o.im;
+    return *this;
+  }
+  friend CustomComplex conj(const CustomComplex& a) { return CustomComplex(a.re.v, -a.im.v); }
+  friend CustomComplex operator+(const CustomComplex& a, const CustomComplex& b) {
+    return CustomComplex(a.re.v + b.re.v, a.im.v + b.im.v);
+  }
+  friend CustomComplex operator*(const CustomComplex& a, const CustomComplex& b) {
+    return CustomComplex(a.re.v * b.re.v - a.im.v * b.im.v, a.re.v * b.im.v + a.im.v * b.re.v);
+  }
+  friend CustomComplex operator*(const CustomComplex& a, const CustomReal& b) {
+    return CustomComplex(a.re.v * b.v, a.im.v * b.v);
+  }
+  friend bool operator==(const CustomComplex& a, const CustomComplex& b) { return a.re == b.re && a.im == b.im; }
+};
+namespace Eigen {
+template <>
+struct NumTraits<CustomReal> : NumTraits<float> {
+  using Real = CustomReal;
+  using NonInteger = CustomReal;
+  using Nested = CustomReal;
+};
+template <>
+struct NumTraits<CustomComplex> : NumTraits<std::complex<float>> {
+  using Real = CustomReal;
+  using NonInteger = CustomComplex;
+  using Nested = CustomComplex;
+};
+template <>
+struct ScalarBinaryOpTraits<CustomReal, CustomReal, internal::scalar_product_op<CustomReal, CustomReal>> {
+  using ReturnType = CustomReal;
+  static constexpr bool IsCommutative = true;
+};
+template <>
+struct ScalarBinaryOpTraits<CustomComplex, CustomComplex, internal::scalar_product_op<CustomComplex, CustomComplex>> {
+  using ReturnType = CustomComplex;
+  static constexpr bool IsCommutative = true;
+};
+template <>
+struct ScalarBinaryOpTraits<CustomComplex, CustomReal, internal::scalar_product_op<CustomComplex, CustomReal>> {
+  using ReturnType = CustomComplex;
+  static constexpr bool IsCommutative = true;
+};
+namespace internal {
+template <>
+struct real_impl<CustomComplex> {
+  static CustomReal run(const CustomComplex& x) { return x.re; }
+};
+template <>
+struct imag_impl<CustomComplex> {
+  static CustomReal run(const CustomComplex& x) { return x.im; }
+};
+}  // namespace internal
+}  // namespace Eigen
+
+// 0 + (-0) = +0, so an assigned product never holds a negative zero.
+template <int StorageOrder>
+void gemv_custom_scalar_signed_zero() {
+  const auto is_positive_zero = [](const CustomReal& x) { return x.v == 0.0f && !(numext::signbit)(x.v); };
+  for (Index cols : {1, 3}) {
+    using Mat = Matrix<CustomReal, Dynamic, Dynamic, StorageOrder>;
+    using MatC = Matrix<CustomComplex, Dynamic, Dynamic, StorageOrder>;
+    const Mat A = Mat::Constant(5, cols, CustomReal(-1.0f));
+    const MatC Ac = MatC::Constant(5, cols, CustomComplex(1.0f, 1.0f));
+    const Matrix<CustomReal, Dynamic, 1> x = Matrix<CustomReal, Dynamic, 1>::Constant(cols, CustomReal(0.0f));
+    Matrix<CustomReal, Dynamic, 1> d(5), buf(10);
+    Map<Matrix<CustomReal, Dynamic, 1>, 0, InnerStride<>> strided(buf.data(), 5, InnerStride<>(2));
+    Matrix<CustomComplex, Dynamic, 1> dc(5);
+    d.noalias() = A * x;
+    strided.noalias() = A * x;
+    // A complex alpha does not reach the kernel, whose alpha is real: it scales the buffered product.
+    dc.noalias() = CustomComplex(-1.0f, -1.0f) * Ac * x;
+    for (Index i = 0; i < 5; ++i) {
+      VERIFY(is_positive_zero(d(i)));
+      VERIFY(is_positive_zero(strided(i)));
+      VERIFY(is_positive_zero(dc(i).re));
+      VERIFY(is_positive_zero(dc(i).im));
+    }
+  }
+}
 
 template <int>
 void gemv_complex_overwrite_edge_cases() {
@@ -1149,9 +1253,13 @@ void gemv_complex_overwrite_edge_cases() {
     VERIFY_IS_EQUAL(mat_rm.col(2), VectorXcf::Constant(c_len, sentinel_cf));
   }
 
-  // Complex Inf parity: (1, 0) * (inf, inf) must match += (and stay (inf, inf) on RowMajor & 1xKx1).
+  // Assigning a product with infinite coefficients matches accumulating it onto zero. The value itself depends on the
+  // platform: (1, 0) * (inf, inf) is (inf, inf) with C Annex G semantics and (nan, nan) when multiplied componentwise,
+  // as MSVC's std::complex and the complex packets do.
   {
     const float inf_f = NumTraits<float>::infinity();
+    const float nan_f = NumTraits<float>::quiet_NaN();
+    const std::complex<float> c_nan(nan_f, nan_f);
     const std::complex<float> c_inf(inf_f, inf_f);
     const std::complex<float> c_inf_real(inf_f, 0.0f);
     const std::complex<float> c_one_one(1.0f, 1.0f);
@@ -1170,10 +1278,7 @@ void gemv_complex_overwrite_edge_cases() {
     Matrix<float, Dynamic, Dynamic, RowMajor> Ar_rm =
         Matrix<float, Dynamic, Dynamic, RowMajor>::Constant(rows, cols, 1.0f);
 
-    const auto verify_inf = [&](const VectorXcf& v) {
-      for (Index i = 0; i < v.size(); ++i) VERIFY_IS_EQUAL(v(i), c_inf);
-    };
-    const auto verify_parity = [](const VectorXcf& a, const VectorXcf& b) {
+    const auto verify_same = [](const auto& a, const auto& b) {
       VERIFY_IS_EQUAL(a.size(), b.size());
       for (Index i = 0; i < a.size(); ++i) {
         VERIFY_IS_EQUAL((numext::isnan)(a(i).real()), (numext::isnan)(b(i).real()));
@@ -1182,67 +1287,39 @@ void gemv_complex_overwrite_edge_cases() {
         if (!(numext::isnan)(a(i).imag())) VERIFY_IS_EQUAL(a(i).imag(), b(i).imag());
       }
     };
-
-    VectorXcf dst(rows);
-    dst.setZero();
-    dst.noalias() = c_one * A_rm * xc;
-    verify_inf(dst);
-    dst.setZero();
-    dst.noalias() += c_one * A_rm * xc;
-    verify_inf(dst);
-
-    dst.setZero();
-    dst.noalias() = c_one * A_rm_cinf * xr;
-    verify_inf(dst);
-    dst.setZero();
-    dst.noalias() += c_one * A_rm_cinf * xr;
-    verify_inf(dst);
-
-    dst.setZero();
-    dst.noalias() = c_one * Ar_rm * xc_inf;
-    verify_inf(dst);
-    dst.setZero();
-    dst.noalias() += c_one * Ar_rm * xc_inf;
-    verify_inf(dst);
-
-    // ColMajor overwrite matches += parity; real scalar 1.0f scales components without 0*inf NaN.
-    VectorXcf dst_eq = VectorXcf::Zero(rows);
-    VectorXcf dst_add = VectorXcf::Zero(rows);
-    dst_eq.noalias() = c_one * A_cm * xc;
-    dst_add.noalias() += c_one * A_cm * xc;
-    verify_parity(dst_eq, dst_add);
-    dst.setZero();
-    dst.noalias() = 1.0f * A_cm * xc;
-    verify_inf(dst);
-    dst.setZero();
-    dst.noalias() += 1.0f * A_cm * xc;
-    verify_inf(dst);
+    VectorXcf dst(rows), dst_add(rows);
+    const auto verify_parity = [&](const auto& product) {
+      dst.setConstant(c_nan);
+      dst.noalias() = product;
+      dst_add.setZero();
+      dst_add.noalias() += product;
+      verify_same(dst, dst_add);
+    };
+    verify_parity(c_one * A_rm * xc);
+    verify_parity(c_one * A_rm_cinf * xr);
+    verify_parity(c_one * Ar_rm * xc_inf);
+    verify_parity(c_one * A_cm * xc);
+    verify_parity(1.0f * A_cm * xc);
 
     MatrixXcf r_1xk = MatrixXcf::Constant(1, cols, c_inf_real);
     VectorXcf v_kx1 = VectorXcf::Constant(cols, c_one_one);
     MatrixXcf m_kx1 = v_kx1;
     Matrix<std::complex<float>, 1, 1> d1, d1_add;
-    // When scalar alpha=(1,0) reaches GemvProduct (via evalWithoutGemm or scaleAndEvalTo),
-    // internal::mul preserves (inf, inf) for both = and +=.
-    d1(0, 0) = std::complex<float>(0);
-    d1.noalias() = c_one * (r_1xk * m_kx1);
-    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
-    d1(0, 0) = std::complex<float>(0);
-    d1.noalias() += c_one * (r_1xk * m_kx1);
-    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
+    const auto verify_parity_1x1 = [&](const auto& product) {
+      d1.setConstant(c_nan);
+      d1.noalias() = product;
+      d1_add.setZero();
+      d1_add.noalias() += product;
+      verify_same(d1, d1_add);
+    };
+    verify_parity_1x1(c_one * (r_1xk * m_kx1));
+    verify_parity_1x1(c_one * r_1xk * v_kx1);
     using Gemv1x1 = internal::generic_product_impl<MatrixXcf, VectorXcf, DenseShape, DenseShape, GemvProduct>;
-    d1(0, 0) = std::complex<float>(0);
+    d1.setConstant(c_nan);
     Gemv1x1::scaleAndEvalTo(d1, r_1xk, v_kx1, c_one);
-    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
-    d1(0, 0) = std::complex<float>(0);
-    Gemv1x1::scaleAndAddTo(d1, r_1xk, v_kx1, c_one);
-    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
-    // When c_one folds into r_1xk, overwrite and += stay identical.
-    d1(0, 0) = std::complex<float>(0);
-    d1_add(0, 0) = std::complex<float>(0);
-    d1.noalias() = c_one * r_1xk * v_kx1;
-    d1_add.noalias() += c_one * r_1xk * v_kx1;
-    verify_parity(VectorXcf::Constant(1, d1(0, 0)), VectorXcf::Constant(1, d1_add(0, 0)));
+    d1_add.setZero();
+    Gemv1x1::scaleAndAddTo(d1_add, r_1xk, v_kx1, c_one);
+    verify_same(d1, d1_add);
   }
 
   // ComplexByReal signed-zero with complex alpha (copy_back overwrite path).
@@ -1323,8 +1400,8 @@ void gemv_int_bool_overwrite_edge_cases() {
     const auto check_nonblas_u16 = [&](const auto& expr_nb) {
       using Expr = internal::remove_all_t<decltype(expr_nb)>;
       du.setConstant(U16(77));
-      internal::generic_product_impl<Expr, Matrix<U16, Dynamic, 1>, DenseShape, DenseShape, GemvProduct>::scaleAndEvalTo(
-          du, expr_nb, xu, ualpha);
+      internal::generic_product_impl<Expr, Matrix<U16, Dynamic, 1>, DenseShape, DenseShape,
+                                     GemvProduct>::scaleAndEvalTo(du, expr_nb, xu, ualpha);
       VERIFY_IS_EQUAL(du, eu_nonblas);
       du.setConstant(U16(5));
       du.noalias() -= expr_nb * xu;
@@ -1373,6 +1450,8 @@ void gemv_int_bool_overwrite_edge_cases() {
 template <int>
 void gemv_custom_and_dispatch_edge_cases() {
   gemv_can_overwrite_and_indexed_checks<0>();
+  gemv_custom_scalar_signed_zero<ColMajor>();
+  gemv_custom_scalar_signed_zero<RowMajor>();
 
   // rows == 0 overwrite, non-commutative scalars, EtGemvScalar, and mock dispatchers.
   {
@@ -1429,8 +1508,7 @@ void gemv_custom_and_dispatch_edge_cases() {
       using MatET = Matrix<EtGemvScalar, Dynamic, Dynamic>;
       using VecET = Matrix<EtGemvScalar, Dynamic, 1>;
       using GemvET = internal::generic_product_impl<MatET, VecET, DenseShape, DenseShape, GemvProduct>;
-      STATIC_CHECK(
-          (std::is_same<decltype(internal::mul(EtGemvScalar(1), EtGemvScalar(1))), EtGemvProduct>::value));
+      STATIC_CHECK((std::is_same<decltype(internal::mul(EtGemvScalar(1), EtGemvScalar(1))), EtGemvProduct>::value));
       MatET A_et(3, 2);
       VecET x_et(2);
       for (Index i = 0; i < 3; ++i)
