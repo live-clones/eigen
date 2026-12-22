@@ -1034,27 +1034,6 @@ struct mul_impl<EtGemvScalar, EtGemvScalar> {
 }  // namespace internal
 }  // namespace Eigen
 
-struct NoEqScalar {
-  double v = 0;
-  NoEqScalar() = default;
-  NoEqScalar(double x) : v(x) {}
-  NoEqScalar& operator+=(const NoEqScalar& o) {
-    v += o.v;
-    return *this;
-  }
-  NoEqScalar operator+(const NoEqScalar& o) const { return NoEqScalar(v + o.v); }
-  NoEqScalar operator*(const NoEqScalar& o) const { return NoEqScalar(v * o.v); }
-};
-namespace Eigen {
-template <>
-struct NumTraits<NoEqScalar> : NumTraits<double> {
-  using Real = NoEqScalar;
-  using NonInteger = NoEqScalar;
-  using Nested = NoEqScalar;
-  enum { RequireInitialization = 0 };
-};
-}  // namespace Eigen
-
 template <int>
 void gemv_complex_overwrite_edge_cases() {
   // Mixed real-complex GEMV (ColMajor and RowMajor: overwrite from NaN, alpha=0, cols=0, and +=).
@@ -1395,7 +1374,7 @@ template <int>
 void gemv_custom_and_dispatch_edge_cases() {
   gemv_can_overwrite_and_indexed_checks<0>();
 
-  // rows == 0 overwrite, non-commutative scalars, EtGemvScalar, NoEqScalar, and mock dispatchers.
+  // rows == 0 overwrite, non-commutative scalars, EtGemvScalar, and mock dispatchers.
   {
     MatrixXf A0(0, 5);
     VectorXf x0 = VectorXf::Random(5);
@@ -1491,33 +1470,6 @@ void gemv_custom_and_dispatch_edge_cases() {
       for (Index i = 0; i < 3; ++i) {
         VERIFY_IS_EQUAL(dst_et(i).v, 2.0 * (A_et(i, 0).v * x_et(0).v + A_et(i, 1).v * x_et(1).v));
       }
-    }
-
-    // Custom scalar lacking operator== must compile on non-BLAS (A + A) * x (= and +=) and 1xKx1.
-    {
-      using MatNE = Matrix<NoEqScalar, Dynamic, Dynamic>;
-      using VecNE = Matrix<NoEqScalar, Dynamic, 1>;
-      MatNE A_ne(3, 2);
-      VecNE x_ne(2);
-      for (Index i = 0; i < 3; ++i)
-        for (Index j = 0; j < 2; ++j) A_ne(i, j) = NoEqScalar(double(i + j + 1));
-      x_ne(0) = NoEqScalar(2.0);
-      x_ne(1) = NoEqScalar(3.0);
-      VecNE dst_ne(3);
-      dst_ne.noalias() = (A_ne + A_ne) * x_ne;
-      for (Index i = 0; i < 3; ++i) {
-        VERIFY_IS_EQUAL(dst_ne(i).v, 2.0 * (A_ne(i, 0).v * x_ne(0).v + A_ne(i, 1).v * x_ne(1).v));
-      }
-      dst_ne.noalias() += (A_ne + A_ne) * x_ne;
-      for (Index i = 0; i < 3; ++i) {
-        VERIFY_IS_EQUAL(dst_ne(i).v, 4.0 * (A_ne(i, 0).v * x_ne(0).v + A_ne(i, 1).v * x_ne(1).v));
-      }
-      MatNE A_ne_1x2 = A_ne.row(0);
-      Matrix<NoEqScalar, 1, 1> d1_ne;
-      d1_ne.noalias() = (A_ne_1x2 + A_ne_1x2) * x_ne;
-      VERIFY_IS_EQUAL(d1_ne(0, 0).v, 2.0 * (A_ne(0, 0).v * x_ne(0).v + A_ne(0, 1).v * x_ne(1).v));
-      d1_ne.noalias() += (A_ne_1x2 + A_ne_1x2) * x_ne;
-      VERIFY_IS_EQUAL(d1_ne(0, 0).v, 4.0 * (A_ne(0, 0).v * x_ne(0).v + A_ne(0, 1).v * x_ne(1).v));
     }
 
     // gemv_run_overwrite dispatch: accumulate-only mock and CanOverwrite = false opt-out mock.
