@@ -383,7 +383,7 @@ bool RealSchur<MatrixType>::usePaddedWorkspace(Index size) const {
   // Short reflectors traverse the outer dimension. Strides divisible by 1 KiB concentrate those accesses in
   // very few cache sets. A Ref may already have a suitable stride; owning matrices resize to size-by-size.
   const Index stride = internal::is_ref<MatrixType>::value ? m_matT.outerStride() : size;
-  bool usePadding = size >= 128 && (stride * sizeof(Scalar)) % 1024 == 0;
+  bool usePadding = size >= 128 && (static_cast<std::size_t>(stride) * sizeof(Scalar)) % 1024 == 0;
 #ifdef EIGEN_NO_MALLOC
   usePadding = false;
 #elif defined(EIGEN_RUNTIME_NO_MALLOC)
@@ -396,7 +396,6 @@ bool RealSchur<MatrixType>::usePaddedWorkspace(Index size) const {
 template <typename MatrixType>
 template <typename TMatrix>
 RealSchur<MatrixType>& RealSchur<MatrixType>::computeInPlace(TMatrix& matT, bool computeU) {
-  const Scalar considerAsZero = (std::numeric_limits<Scalar>::min)();
   const Index n = matT.rows();
   EIGEN_INTERNAL_ASSERT_SQUARE(matT);
 
@@ -408,7 +407,7 @@ RealSchur<MatrixType>& RealSchur<MatrixType>::computeInPlace(TMatrix& matT, bool
     m_matUisUptodate = false;
     return *this;
   }
-  if (maxCoeff < considerAsZero) {
+  if (internal::is_zero_or_below_min(maxCoeff)) {
     // Ref has no setZero(rows, cols) overload.
     m_matT.resize(n, n);
     m_matT.setZero();
@@ -722,7 +721,7 @@ RealSchur<MatrixType>& RealSchur<MatrixType>::computeFromHessenbergInPlace(TMatr
   // sub-diagonal entries smaller than considerAsZero will be treated as zero.
   // We use eps^2 to enable more precision in small eigenvalues.
   Scalar considerAsZero =
-      numext::maxi<Scalar>(norm * numext::abs2(NumTraits<Scalar>::epsilon()), (std::numeric_limits<Scalar>::min)());
+      numext::maxi<Scalar>(norm * numext::abs2(NumTraits<Scalar>::epsilon()), internal::min_or_zero<Scalar>());
 
   if (!numext::is_exactly_zero(norm)) {
     while (iu >= 0) {

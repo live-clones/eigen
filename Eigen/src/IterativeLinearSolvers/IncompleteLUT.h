@@ -146,7 +146,11 @@ class IncompleteLUT : public SparseSolverBase<IncompleteLUT<Scalar_, StorageInde
    *          factorization (the resulting preconditioner is unlikely to be
    *          usable; the input matrix typically has zero diagonal entries
    *          that cannot be moved by a static row permutation, e.g. it is
-   *          structurally singular).
+   *          structurally singular), or if the previous computation threw,
+   *          \c InvalidInput if factorize() followed an analyzePattern() that threw.
+   *
+   * Unless factorize() ran to the end, solve() asserts, and where assertions are off the solution is zero. It stops
+   * early on a zero row and when an allocation throws.
    */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "IncompleteLUT is not initialized.");
@@ -180,6 +184,12 @@ class IncompleteLUT : public SparseSolverBase<IncompleteLUT<Scalar_, StorageInde
 
   template <typename Rhs, typename Dest>
   void _solve_impl(const Rhs& b, Dest& x) const {
+    eigen_assert(m_factorizationIsOk && "factorize() should be called first");
+    // Where assertions are off: the factors and permutations of a computation that threw can disagree in size.
+    if (!m_factorizationIsOk) {
+      x.setZero();
+      return;
+    }
     x = m_PinvPr * b;
     x = m_lu.template triangularView<UnitLower>().solve(x);
     x = m_lu.template triangularView<Upper>().solve(x);
@@ -270,8 +280,8 @@ Index IncompleteLUT<Scalar, StorageIndex>::computeRowMatching(const MatrixType_&
 
   const StorageIndex kUnmatched = StorageIndex(-1);
   // match_row[j] = original row matched to column j; match_col[i] = column matched to row i.
-  std::vector<StorageIndex> match_row(n, kUnmatched);
-  std::vector<StorageIndex> match_col(n, kUnmatched);
+  VectorI match_row = VectorI::Constant(n, kUnmatched);
+  VectorI match_col = VectorI::Constant(n, kUnmatched);
 
   // The matching uses the stored sparsity pattern only and is independent of
   // numerical values. This preserves the analyzePattern/factorize contract:
@@ -301,15 +311,16 @@ Index IncompleteLUT<Scalar, StorageIndex>::computeRowMatching(const MatrixType_&
     }
   }
   // Phase 3: augmenting paths for any column still unmatched.
-  std::vector<StorageIndex> visited(n, kUnmatched);
+  VectorI visited = VectorI::Constant(n, kUnmatched);
   // Iterative DFS: the stack frames are (column, edge index, chosen row).
   // chosen_row[k] is the row that frame k will commit to if a path is found.
   std::vector<Index> stack_col;
   std::vector<Index> stack_pos;
   std::vector<Index> stack_chosen_row;
-  stack_col.reserve(n);
-  stack_pos.reserve(n);
-  stack_chosen_row.reserve(n);
+  const auto capacity = static_cast<std::size_t>(n);
+  stack_col.reserve(capacity);
+  stack_pos.reserve(capacity);
+  stack_chosen_row.reserve(capacity);
 
   for (Index start = 0; start < n; ++start) {
     if (match_row[start] != kUnmatched) continue;
@@ -369,20 +380,20 @@ Index IncompleteLUT<Scalar, StorageIndex>::computeRowMatching(const MatrixType_&
   // Build the row permutation. Matched columns get their matching row;
   // any leftover columns are filled in identity-fashion with the leftover rows.
   m_Pr.resize(n);
-  std::vector<bool> col_used(n, false), row_used(n, false);
+  std::vector<bool> col_used(capacity, false), row_used(capacity, false);
   Index matched = 0;
   for (Index j = 0; j < n; ++j) {
     if (match_row[j] != kUnmatched) {
       m_Pr.indices()(match_row[j]) = convert_index<StorageIndex>(j);
-      col_used[j] = true;
-      row_used[match_row[j]] = true;
+      col_used[static_cast<std::size_t>(j)] = true;
+      row_used[static_cast<std::size_t>(match_row[j])] = true;
       ++matched;
     }
   }
   Index next_col = 0;
   for (Index i = 0; i < n; ++i) {
-    if (row_used[i]) continue;
-    while (next_col < n && col_used[next_col]) ++next_col;
+    if (row_used[static_cast<std::size_t>(i)]) continue;
+    while (next_col < n && col_used[static_cast<std::size_t>(next_col)]) ++next_col;
     m_Pr.indices()(i) = convert_index<StorageIndex>(next_col);
     ++next_col;
   }
@@ -393,6 +404,11 @@ template <typename Scalar, typename StorageIndex>
 template <typename MatrixType_>
 void IncompleteLUT<Scalar, StorageIndex>::analyzePattern(const MatrixType_& amat) {
   EIGEN_INTERNAL_ASSERT_SQUARE_MSG(amat, "The factorization should be done on a square matrix");
+  // The previous analysis and factorization end here, also if an allocation below throws.
+  m_isInitialized = true;
+  m_analysisIsOk = false;
+  m_factorizationIsOk = false;
+  m_info = NumericalIssue;
   // 1. Compute a static row permutation that makes the diagonal structurally
   //    nonzero. This is a workaround for the lack of partial pivoting in ILUT.
   //    For matrices that already have a nonzero diagonal, this returns the
@@ -420,8 +436,7 @@ void IncompleteLUT<Scalar, StorageIndex>::analyzePattern(const MatrixType_& amat
   // permutation to the RHS instead of two.
   m_PinvPr = m_Pinv * m_Pr;
   m_analysisIsOk = true;
-  m_factorizationIsOk = false;
-  m_isInitialized = true;
+  m_info = Success;
 }
 
 template <typename Scalar, typename StorageIndex>
@@ -431,6 +446,15 @@ void IncompleteLUT<Scalar, StorageIndex>::factorize(const MatrixType_& amat) {
   using std::swap;
 
   EIGEN_INTERNAL_ASSERT_SQUARE_MSG(amat, "The factorization should be done on a square matrix");
+  eigen_assert(m_analysisIsOk && "You must first call analyzePattern()");
+  // The previous factorization ends here, also if an allocation below throws.
+  m_factorizationIsOk = false;
+  m_info = NumericalIssue;
+  // Where assertions are off: an analysis that threw leaves nothing consistent to factorize with.
+  if (!m_analysisIsOk) {
+    m_info = InvalidInput;
+    return;
+  }
   Index n = amat.cols();  // Size of the matrix
   m_lu.resize(n, n);
   // Declare Working vectors and variables
@@ -444,7 +468,6 @@ void IncompleteLUT<Scalar, StorageIndex>::factorize(const MatrixType_& amat) {
 
   // Apply the static row permutation (from analyzePattern), then the
   // fill-reducing symmetric permutation.
-  eigen_assert(m_analysisIsOk && "You must first call analyzePattern()");
   SparseMatrix<Scalar, RowMajor, StorageIndex> row_permuted_mat = m_Pr * amat;
   SparseMatrix<Scalar, RowMajor, StorageIndex> mat;
   mat = row_permuted_mat.twistedBy(m_Pinv);

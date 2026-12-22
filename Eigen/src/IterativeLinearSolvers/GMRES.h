@@ -65,7 +65,7 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   using VectorType = Matrix<Scalar, Dynamic, 1>;
   using FMatrixType = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
 
-  const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar considerAsZero = internal::min_or_zero<RealScalar>();
 
   if (rhs.norm() <= considerAsZero) {
     x.setZero();
@@ -90,11 +90,13 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   const RealScalar r0Norm = r0.norm();
   // w(k) tracks the residual norm of the left-preconditioned system. Normalize it by the matching right-hand
   // side, not by the initial residual, so solveWithGuess() uses the same relative-residual criterion as solve().
-  const RealScalar rhsNorm = numext::maxi((x.squaredNorm() == 0) ? r0Norm : precond.solve(rhs).norm(), considerAsZero);
+  const bool zeroGuess = x.cwiseAbs().maxCoeff() == RealScalar(0);
+  const RealScalar rhsNorm = numext::maxi(zeroGuess ? r0Norm : precond.solve(rhs).norm(), considerAsZero);
+  if (rhsNorm == RealScalar(0)) return false;
   const RealScalar threshold = numext::maxi(tol * rhsNorm, considerAsZero);
 
   // is initial guess already good enough, or is no iteration allowed?
-  if (r0Norm < threshold || maxIters <= 0) {
+  if (r0Norm == RealScalar(0) || r0Norm < threshold || maxIters <= 0) {
     tol_error = r0Norm / rhsNorm;
     return true;
   }
@@ -105,7 +107,7 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   VectorType tau = VectorType::Zero(restart + 1);
 
   // storage for Jacobi rotations
-  std::vector<JacobiRotation<Scalar> > G(restart);
+  std::vector<JacobiRotation<Scalar> > G(static_cast<std::size_t>(restart));
 
   // storage for temporaries
   VectorType t(m), v(m), workspace(m), x_new(m);
@@ -148,16 +150,17 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
 
     // apply old Givens rotations to v
     for (Index i = 0; i < k - 1; ++i) {
-      v.applyOnTheLeft(i, i + 1, G[i].adjoint());
+      v.applyOnTheLeft(i, i + 1, G[static_cast<std::size_t>(i)].adjoint());
     }
 
     if (k < m && v(k) != (Scalar)0) {
       // determine next Givens rotation
-      G[k - 1].makeGivens(v(k - 1), v(k));
+      auto& rotation = G[static_cast<std::size_t>(k - 1)];
+      rotation.makeGivens(v(k - 1), v(k));
 
       // apply Givens rotation to v and w
-      v.applyOnTheLeft(k - 1, k, G[k - 1].adjoint());
-      w.applyOnTheLeft(k - 1, k, G[k - 1].adjoint());
+      v.applyOnTheLeft(k - 1, k, rotation.adjoint());
+      w.applyOnTheLeft(k - 1, k, rotation.adjoint());
     }
 
     // insert coefficients into upper matrix triangle

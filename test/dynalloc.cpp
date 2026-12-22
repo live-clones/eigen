@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "exception_test_helpers.h"
+#include "overaligned_scalar.h"
 
 #if EIGEN_MAX_ALIGN_BYTES > 0
 #define ALIGNMENT EIGEN_MAX_ALIGN_BYTES
@@ -26,11 +27,11 @@ void check_handmade_aligned_malloc() {
   // Hand-make alignment needs at least sizeof(void*) to store the offset.
   constexpr int alignment = (std::max<int>)(EIGEN_DEFAULT_ALIGN_BYTES, sizeof(void *));
 
-  for (int i = 1; i < 1000; i++) {
+  for (std::size_t i = 1; i < 1000; i++) {
     char *p = (char *)internal::handmade_aligned_malloc(i, alignment);
     VERIFY(std::uintptr_t(p) % ALIGNMENT == 0);
     // if the buffer is wrongly allocated this will give a bad write --> check with valgrind
-    for (int j = 0; j < i; j++) p[j] = 0;
+    for (std::size_t j = 0; j < i; j++) p[j] = 0;
     internal::handmade_aligned_free(p);
   }
 
@@ -51,21 +52,21 @@ void check_handmade_aligned_malloc() {
 }
 
 void check_aligned_malloc() {
-  for (int i = ALIGNMENT; i < 1000; i++) {
+  for (std::size_t i = ALIGNMENT; i < 1000; i++) {
     char *p = (char *)internal::aligned_malloc(i);
     VERIFY(std::uintptr_t(p) % ALIGNMENT == 0);
     // if the buffer is wrongly allocated this will give a bad write --> check with valgrind
-    for (int j = 0; j < i; j++) p[j] = 0;
+    for (std::size_t j = 0; j < i; j++) p[j] = 0;
     internal::aligned_free(p);
   }
 }
 
 void check_aligned_new() {
-  for (int i = ALIGNMENT; i < 1000; i++) {
+  for (std::size_t i = ALIGNMENT; i < 1000; i++) {
     float *p = internal::aligned_new<float>(i);
     VERIFY(std::uintptr_t(p) % ALIGNMENT == 0);
     // if the buffer is wrongly allocated this will give a bad write --> check with valgrind
-    for (int j = 0; j < i; j++) p[j] = 0;
+    for (std::size_t j = 0; j < i; j++) p[j] = 0;
     internal::aligned_delete(p, i);
   }
 }
@@ -172,8 +173,8 @@ template <int Alignment>
 void check_typed_scratch() {
   using T = ScratchScalar<Alignment>;
   STATIC_CHECK((std::is_same<decltype(internal::scratch_malloc<T>(sizeof(T))), T *>::value));
-  const Index sizes[] = {1, 3, EIGEN_STACK_ALLOCATION_LIMIT / sizeof(T) + 1};
-  for (Index size : sizes) {
+  const std::size_t sizes[] = {1, 3, EIGEN_STACK_ALLOCATION_LIMIT / sizeof(T) + 1};
+  for (std::size_t size : sizes) {
     T *raw = internal::scratch_malloc<T>(sizeof(T) * size);
     VERIFY(std::uintptr_t(raw) % Alignment == 0);
     VERIFY_IS_EQUAL(T::alive, 0);
@@ -181,12 +182,12 @@ void check_typed_scratch() {
     internal::scratch_free<T>(raw);
     {
       ei_declare_aligned_stack_constructed_variable(T, data, size, nullptr);
-      VERIFY_IS_EQUAL(T::alive, size);
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(data[i].value, 17);
+      VERIFY_IS_EQUAL(T::alive, Index(size));
+      for (std::size_t i = 0; i < size; ++i) VERIFY_IS_EQUAL(data[i].value, 17);
     }
     VERIFY_IS_EQUAL(T::alive, 0);
     T *data = internal::scratch_new<T>(size);
-    VERIFY_IS_EQUAL(T::alive, size);
+    VERIFY_IS_EQUAL(T::alive, Index(size));
     internal::scratch_delete(data, size);
     VERIFY_IS_EQUAL(T::alive, 0);
   }
@@ -228,7 +229,100 @@ void check_typed_scratch() {
 #endif
 }
 
+// A scalar aligned beyond what malloc and Eigen's default storage alignment provide must still be constructed at an
+// aligned address. The allocations in between shift where malloc places the next block.
+template <typename Scalar>
+void check_overaligned_dynamic_storage() {
+  using Vec = Matrix<Scalar, Dynamic, 1, DontAlign>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using StdVec = std::vector<Scalar, aligned_allocator<Scalar>>;
+  const auto aligned = [](const Scalar *p) { return std::uintptr_t(p) % alignof(Scalar) == 0; };
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void *> perturbation;
+  for (int n = 1; n <= 24; ++n) {
+    perturbation.push_back(std::malloc(8 * n));
+    Vec v(n);
+    VERIFY(aligned(v.data()));
+    v.conservativeResize(n + 5);
+    VERIFY(aligned(v.data()));
+    v.resize(2 * n + 1);
+    VERIFY(aligned(v.data()));
+    Vec copy(v);
+    VERIFY(aligned(copy.data()));
+    Mat m(n, 3);
+    VERIFY(aligned(m.data()));
+    m.conservativeResize(n + 1, 4);
+    VERIFY(aligned(m.data()));
+    StdVec std_vec(n);
+    VERIFY(aligned(std_vec.data()));
+    std_vec.resize(3 * n);
+    VERIFY(aligned(std_vec.data()));
+    Scalar *array = internal::aligned_new<Scalar>(n);
+    VERIFY(aligned(array));
+    internal::aligned_delete(array, n);
+  }
+  for (void *p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
+// Alignments above 256 bytes, which the byte-offset allocator cannot represent, with the values kept across
+// reallocation.
+template <typename Scalar>
+void check_page_aligned_storage() {
+  using Vec = Matrix<Scalar, Dynamic, 1, DontAlign>;
+  using StdVec = std::vector<Scalar, aligned_allocator<Scalar>>;
+  const auto aligned = [](const Scalar *p) { return std::uintptr_t(p) % alignof(Scalar) == 0; };
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void *> perturbation;
+  for (int n = 1; n <= 12; ++n) {
+    perturbation.push_back(std::malloc(24 * n));
+    Vec v(n);
+    for (int i = 0; i < n; ++i) v(i) = Scalar(i);
+    for (int size : {n + 1, 7 * n, 3 * n, n}) {
+      v.conservativeResize(size);
+      VERIFY(aligned(v.data()));
+      for (int i = 0; i < (std::min)(n, size); ++i) VERIFY_IS_EQUAL(v(i).value, float(i));
+    }
+    StdVec std_vec;
+    for (int i = 0; i < 3 * n; ++i) {
+      std_vec.push_back(Scalar(i));
+      VERIFY(aligned(std_vec.data()));
+    }
+    for (int i = 0; i < 3 * n; ++i) VERIFY_IS_EQUAL(std_vec[i].value, float(i));
+    Scalar *array = internal::aligned_new<Scalar>(n);
+    VERIFY(aligned(array));
+    internal::aligned_delete(array, n);
+  }
+  for (void *p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
 EIGEN_DECLARE_TEST(dynalloc) {
+#ifdef EIGEN_EXCEPTIONS
+  VERIFY(throws_bad_alloc([] { internal::allocation_bytes<float>((std::numeric_limits<std::size_t>::max)()); }));
+#if EIGEN_HAS_BUILTIN_INT128
+  // Truncating this count to size_t would request an empty allocation.
+  const __uint128_t wide_count = __uint128_t((std::numeric_limits<std::size_t>::max)()) + 1;
+  VERIFY(throws_bad_alloc([&] {
+    float *ptr = internal::conditional_aligned_new_auto<float, true>(wide_count);
+    internal::conditional_aligned_delete_auto<float, true>(ptr, 0);
+  }));
+  VERIFY(throws_bad_alloc([&] {
+    ei_declare_aligned_stack_constructed_variable(float, ptr, wide_count, nullptr);
+    EIGEN_UNUSED_VARIABLE(ptr);
+  }));
+#endif
+#endif
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<512, false>>()));
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<512, true>>()));
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<4096, false>>()));
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<4096, true>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<32, false>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<64, false>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<128, false>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<32, true>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<64, true>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<128, true>>()));
   CALL_SUBTEST(check_typed_scratch<16>());
   CALL_SUBTEST(check_typed_scratch<64>());
   CALL_SUBTEST(check_typed_scratch<512>());

@@ -26,6 +26,7 @@ static long g_dense_op_sparse_count = 0;
 #include "sparse.h"
 #include "sparse_test_helpers.h"
 #include "MovableScalar.h"
+#include "overaligned_scalar.h"
 
 template <typename SparseMatrixType>
 void sparse_basic(const SparseMatrixType& ref) {
@@ -41,7 +42,7 @@ void sparse_basic(const SparseMatrixType& ref) {
   using RealScalar = typename SparseMatrixType::RealScalar;
   enum { Flags = SparseMatrixType::Flags };
 
-  double density = (std::max)(8. / (rows * cols), 0.01);
+  const double density = (std::max)(8.0 / (static_cast<double>(rows) * static_cast<double>(cols)), 0.01);
   using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
   using DenseVector = Matrix<Scalar, Dynamic, 1>;
   using CompatibleDenseMatrix = Matrix<Scalar, Dynamic, Dynamic, SparseMatrixType::IsRowMajor ? RowMajor : ColMajor>;
@@ -472,25 +473,20 @@ void sparse_basic(const SparseMatrixType& ref) {
     DenseMatrix refMat2 = DenseMatrix::Zero(rows, cols);
     SparseMatrixType m2(rows, cols);
     initSparse<Scalar>(density, refMat2, m2);
-    std::vector<Scalar> ref_value(m2.innerSize());
-    std::vector<Index> ref_index(m2.innerSize());
+    std::vector<std::pair<Index, Scalar>> entries;
+    entries.reserve(static_cast<std::size_t>(inner));
     if (internal::random<bool>()) m2.makeCompressed();
     for (Index j = 0; j < m2.outerSize(); ++j) {
-      Index count_forward = 0;
-
       for (typename SparseMatrixType::InnerIterator it(m2, j); it; ++it) {
-        ref_value[ref_value.size() - 1 - count_forward] = it.value();
-        ref_index[ref_index.size() - 1 - count_forward] = it.index();
-        count_forward++;
+        entries.emplace_back(it.index(), it.value());
       }
-      Index count_reverse = 0;
       for (typename SparseMatrixType::ReverseInnerIterator it(m2, j); it; --it) {
-        VERIFY_IS_APPROX(std::abs(ref_value[ref_value.size() - count_forward + count_reverse]) + 1,
-                         std::abs(it.value()) + 1);
-        VERIFY_IS_EQUAL(ref_index[ref_index.size() - count_forward + count_reverse], it.index());
-        count_reverse++;
+        VERIFY(!entries.empty());
+        VERIFY_IS_EQUAL(entries.back().first, it.index());
+        VERIFY_IS_APPROX(std::abs(entries.back().second) + 1, std::abs(it.value()) + 1);
+        entries.pop_back();
       }
-      VERIFY_IS_EQUAL(count_forward, count_reverse);
+      VERIFY(entries.empty());
     }
   }
 
@@ -580,14 +576,14 @@ void sparse_basic(const SparseMatrixType& ref) {
   // test setFromTriplets / insertFromTriplets
   {
     using TripletType = Triplet<Scalar, StorageIndex>;
-    Index ntriplets = rows * cols;
+    const std::size_t ntriplets = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
 
     std::vector<TripletType> triplets;
 
     triplets.reserve(ntriplets);
     DenseMatrix refMat_sum = DenseMatrix::Zero(rows, cols);
 
-    for (Index i = 0; i < ntriplets; ++i) {
+    for (std::size_t i = 0; i < ntriplets; ++i) {
       StorageIndex r = internal::random<StorageIndex>(0, StorageIndex(rows - 1));
       StorageIndex c = internal::random<StorageIndex>(0, StorageIndex(cols - 1));
       Scalar v = internal::random<Scalar>();
@@ -602,7 +598,7 @@ void sparse_basic(const SparseMatrixType& ref) {
     moreTriplets.reserve(ntriplets);
     DenseMatrix refMat_sum_more = refMat_sum;
 
-    for (Index i = 0; i < ntriplets; ++i) {
+    for (std::size_t i = 0; i < ntriplets; ++i) {
       StorageIndex r = internal::random<StorageIndex>(0, StorageIndex(rows - 1));
       StorageIndex c = internal::random<StorageIndex>(0, StorageIndex(cols - 1));
       Scalar v = internal::random<Scalar>();
@@ -1150,10 +1146,10 @@ void big_sparse_triplet(Index rows, Index cols, double density) {
   std::vector<TripletType> triplets;
   double nelements = density * static_cast<double>(rows * cols);
   VERIFY(nelements >= 0 && nelements < static_cast<double>(NumTraits<StorageIndex>::highest()));
-  Index ntriplets = Index(nelements);
+  const std::size_t ntriplets = static_cast<std::size_t>(nelements);
   triplets.reserve(ntriplets);
   Scalar sum = Scalar(0);
-  for (Index i = 0; i < ntriplets; ++i) {
+  for (std::size_t i = 0; i < ntriplets; ++i) {
     Index r = internal::random<Index>(0, rows - 1);
     Index c = internal::random<Index>(0, cols - 1);
     // use positive values to prevent numerical cancellation errors in sum
@@ -1163,7 +1159,7 @@ void big_sparse_triplet(Index rows, Index cols, double density) {
   }
   SparseMatrixType m(rows, cols);
   m.setFromTriplets(triplets.begin(), triplets.end());
-  VERIFY(m.nonZeros() <= ntriplets);
+  VERIFY(static_cast<std::size_t>(m.nonZeros()) <= ntriplets);
   VERIFY_IS_APPROX(sum, m.sum());
 }
 
@@ -1512,6 +1508,7 @@ void sparse_assign_aliased_selfadjoint_view() {
   // SparseSelfAdjointView = SparseSelfAdjointView, with and without a permutation
   K = A;
   K.template selfadjointView<Lower>() = K.template selfadjointView<Lower>();
+  refA.diagonal() = refA.diagonal().real().template cast<Scalar>();
   VERIFY_IS_APPROX(K, DenseMatrix(refA.template triangularView<Lower>()));
 
   K = A;
@@ -2809,7 +2806,36 @@ void sparse_resize_invalid_sizes() {
   VERIFY_IS_EQUAL(m.coeff(0, 2), 1.0);
 }
 
+// The values of a SparseMatrix of a scalar aligned beyond what malloc provides are stored at an aligned address.
+template <typename Scalar>
+void sparse_overaligned_scalar() {
+  using SparseType = SparseMatrix<Scalar>;
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void*> perturbation;
+  for (int n = 1; n <= 12; ++n) {
+    perturbation.push_back(std::malloc(8 * n));
+    SparseType m(n + 3, n + 3);
+    VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    for (int k = 0; k < 4 * n; ++k) {  // grows the storage through reallocation
+      m.insert(k % (n + 3), k / (n + 3)).value = 1;
+      VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    }
+    m.makeCompressed();
+    VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    m.reserve(Eigen::VectorXi::Constant(n + 3, 5));
+    VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    SparseType copy(m);
+    VERIFY(std::uintptr_t(copy.valuePtr()) % alignof(Scalar) == 0);
+    VERIFY_IS_EQUAL(copy.nonZeros(), m.nonZeros());
+  }
+  for (void* p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
 EIGEN_DECLARE_TEST(sparse_basic) {
+  CALL_SUBTEST_3((sparse_overaligned_scalar<OverAlignedScalar<32, false>>()));
+  CALL_SUBTEST_3((sparse_overaligned_scalar<OverAlignedScalar<128, false>>()));
+  CALL_SUBTEST_3((sparse_overaligned_scalar<OverAlignedScalar<64, true>>()));
   CALL_SUBTEST_3(sparse_wide_outer_triplets<ColMajor>());
   CALL_SUBTEST_3(sparse_wide_outer_triplets<RowMajor>());
   CALL_SUBTEST_3(sparse_nonrepeatable_selfadjoint());

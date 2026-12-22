@@ -245,11 +245,11 @@ void triangular_inverse_on_strided_map(Index n) {
   check_triangular_inverse<Upper>(well_conditioned_triangular<MatrixType>(n), x, /*well_conditioned=*/true);
 
   // Nothing in the gaps between the mapped coefficients moved.
-  std::vector<bool> mapped(buffer_size, false);
+  std::vector<bool> mapped(static_cast<std::size_t>(buffer_size), false);
   for (Index j = 0; j < n; ++j)
     for (Index i = 0; i < n; ++i) mapped[static_cast<std::size_t>(&x.coeffRef(i, j) - buffer.data())] = true;
   for (Index k = 0; k < buffer_size; ++k)
-    if (!mapped[k]) VERIFY_IS_EQUAL(buffer[k], before[k]);
+    if (!mapped[static_cast<std::size_t>(k)]) VERIFY_IS_EQUAL(buffer[k], before[k]);
 }
 
 // internal::triangular_adjoint_square_in_place() is what LLT::inverse() uses to turn L^-1 into
@@ -315,7 +315,8 @@ EIGEN_DECLARE_TEST(triangular_in_place) {
   const Index sizes[] = {0, 1, 2, 3, 7, 16, 31, 32, 33, 40, 63, 64, 65, 128, 256};
   for (int i = 0; i < g_repeat; i++) {
     for (Index n : sizes) {
-      EIGEN_UNUSED_VARIABLE(n);  // the part-6 build compiles no subtest that takes n
+      // 256 costs more than the other sizes together, and a repeat only redraws its entries, so it runs once.
+      if (n == 256 && i > 0) continue;
       CALL_SUBTEST_1(triangular_inverse_all_modes<MatrixXd>(n));
       CALL_SUBTEST_2(triangular_inverse_all_modes<MatrixXcd>(n));
       CALL_SUBTEST_2((triangular_inverse_all_modes<Matrix<std::complex<double>, Dynamic, Dynamic, RowMajor>>(n)));

@@ -64,6 +64,23 @@ EIGEN_DEVICE_FUNC inline IndexDest convert_index(const IndexSrc& idx) {
   return convert_index_impl<IndexDest, IndexSrc>::run(idx);
 }
 
+// Custom scalars may construct directly from an index but not from their real type.
+template <typename Scalar, typename IndexType>
+struct scalar_index_argument {
+  using type = IndexType;
+};
+
+template <typename Real, typename IndexType>
+struct scalar_index_argument<std::complex<Real>, IndexType> {
+  using type = Real;
+};
+
+template <typename Scalar, typename IndexType>
+EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar scalar_from_index(IndexType value) {
+  using Arg = typename scalar_index_argument<Scalar, IndexType>::type;
+  return Scalar(static_cast<Arg>(value));
+}
+
 // true if both types are not valid index types
 template <typename RowIndices, typename ColIndices>
 struct valid_indexed_view_overload : bool_constant<!(internal::is_valid_index_type<RowIndices>::value &&
@@ -203,6 +220,16 @@ template <typename T>
 struct functor_traits {
   enum { Cost = 10, PacketAccess = false, IsRepeatable = false };
 };
+
+// Whether CwiseUnaryView<ViewOp, Xpr> may claim DirectAccessBit, data() and strides, which requires view(i) to be the
+// sub-object at byte offset c + i * stride * sizeof(Scalar) of the nested storage. A ViewOp that follows an index or a
+// pointer violates it, so the default is false; a functor opts in with `using IsFixedOffsetView = std::true_type;`.
+template <typename ViewOp, typename = void>
+struct view_functor_has_direct_access : std::false_type {};
+
+template <typename ViewOp>
+struct view_functor_has_direct_access<ViewOp, void_t<typename ViewOp::IsFixedOffsetView>>
+    : bool_constant<bool(ViewOp::IsFixedOffsetView::value)> {};
 
 // Marks a binary functor as commutative: f(a, b) == f(b, a). Reductions may then reorder
 // operands, not merely re-associate them, which enables faster accumulation. Deliberately a
@@ -376,8 +403,8 @@ struct find_packet_by_size<T, 1> {
 };
 
 #if EIGEN_MAX_STATIC_ALIGN_BYTES > 0
-constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentBytes) {
-  if ((ArrayBytes % AlignmentBytes) == 0) {
+constexpr int compute_default_alignment_helper(std::size_t ArrayBytes, int AlignmentBytes) {
+  if ((ArrayBytes % static_cast<std::size_t>(AlignmentBytes)) == 0) {
     return AlignmentBytes;
   } else if (EIGEN_MIN_ALIGN_BYTES < AlignmentBytes) {
     return compute_default_alignment_helper(ArrayBytes, AlignmentBytes / 2);
@@ -388,7 +415,7 @@ constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentByte
 #else
 // If static alignment is disabled, no need to bother.
 // This also avoids a division by zero
-constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentBytes) {
+constexpr int compute_default_alignment_helper(std::size_t ArrayBytes, int AlignmentBytes) {
   EIGEN_UNUSED_VARIABLE(ArrayBytes);
   EIGEN_UNUSED_VARIABLE(AlignmentBytes);
   return 0;
@@ -397,7 +424,8 @@ constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentByte
 
 template <typename T, int Size>
 struct compute_default_alignment
-    : std::integral_constant<int, compute_default_alignment_helper(Size * sizeof(T), EIGEN_MAX_STATIC_ALIGN_BYTES)> {};
+    : std::integral_constant<int, compute_default_alignment_helper(static_cast<std::size_t>(Size) * sizeof(T),
+                                                                   EIGEN_MAX_STATIC_ALIGN_BYTES)> {};
 
 template <typename T>
 struct compute_default_alignment<T, Dynamic> : std::integral_constant<int, EIGEN_MAX_ALIGN_BYTES> {};
@@ -923,7 +951,8 @@ std::string demangle_unrolling(int t) {
   if (t == CompleteUnrolling) return "CompleteUnrolling";
   return "?";
 }
-std::string demangle_flags(int f) {
+std::string demangle_flags(int flags) {
+  const auto f = static_cast<unsigned>(flags);
   std::string res;
   if (f & RowMajorBit) res += " | RowMajor";
   if (f & PacketAccessBit) res += " | Packet";

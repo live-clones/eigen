@@ -11,6 +11,7 @@
 
 #include <Eigen/SparseCore>
 #include <Eigen/SparseLU>
+#include <numeric>
 
 // Random insertion past the reserved room must grow the storage. Its growth limit is NumTraits<StorageIndex>::highest()
 // clamped to Index; a StorageIndex wider than Index used to wrap the limit to -1, so the insertion wrote past the end
@@ -23,9 +24,9 @@ void sparse_random_insertion_growth(bool reserveFirst) {
   const Index cols = internal::random<Index>(2, 40);
 
   // Every coefficient, in random order, so that most insertions find no free slot in their inner vector.
-  std::vector<Index> order(rows * cols);
-  for (Index k = 0; k < rows * cols; ++k) order[k] = k;
-  for (Index k = rows * cols - 1; k > 0; --k) std::swap(order[k], order[internal::random<Index>(0, k)]);
+  std::vector<Index> order(static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols));
+  std::iota(order.begin(), order.end(), Index(0));
+  for (std::size_t k = order.size() - 1; k > 0; --k) std::swap(order[k], order[internal::random<std::size_t>(0, k)]);
 
   SpMat A(rows, cols);
   if (reserveFirst) A.reserve(VectorXi::Constant(A.outerSize(), 1));
@@ -75,12 +76,37 @@ struct sparselu_buffer_sizes : internal::SparseLUImpl<float, int> {
     VERIFY_IS_EQUAL(internal::LUexpandedLength(1000, 1.5f), Index(1500));
     VERIFY_IS_EQUAL(internal::LUexpandedLength(highest / 3 * 2 + 1000, 1.5f), highest);
     VERIFY_IS_EQUAL(internal::LUexpandedLength(highest, 1.5f), highest);
-    // A buffer of the largest length cannot grow: that is a failed expansion, which leaves the buffer as it is.
-    IndexVector vec(3);
-    Index length = highest, num_expansions = 1;
+    // A limit below Index: the length stops there.
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(20000, 1.5f, 32767), Index(30000));
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(30000, 1.5f, 32767), Index(32767));
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(32766, 1.01f, 32767), Index(32767));
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(32767, 1.5f, 32767), Index(32767));
+    // A buffer of the largest length cannot grow, whether Index or StorageIndex limits it: that is a failed
+    // expansion, which leaves the buffer as it is.
+    for (Index limit : {highest, Index(NumTraits<int>::highest())}) {
+      IndexVector vec(3);
+      Index length = limit, num_expansions = 1;
+      VERIFY(lu.expand(vec, length, 0, 0, num_expansions) != 0);
+      VERIFY_IS_EQUAL(length, limit);
+      VERIFY_IS_EQUAL(vec.size(), Index(3));
+    }
+  }
+};
+
+// With short indices, the buffers of SparseLU stop growing at 32767 elements: the positions in them are StorageIndex.
+// The expansion that reaches the limit succeeds, and the next one is refused as memory that is not available.
+struct sparselu_short_buffer_limit : internal::SparseLUImpl<float, short> {
+  static void run() {
+    sparselu_short_buffer_limit lu;
+    const Index limit = NumTraits<short>::highest();
+    IndexVector vec(limit - 1);
+    Index length = limit - 1, num_expansions = 1;
+    VERIFY_IS_EQUAL(lu.expand(vec, length, 0, 0, num_expansions), Index(0));
+    VERIFY_IS_EQUAL(length, limit);
+    VERIFY_IS_EQUAL(vec.size(), limit);
     VERIFY(lu.expand(vec, length, 0, 0, num_expansions) != 0);
-    VERIFY_IS_EQUAL(length, highest);
-    VERIFY_IS_EQUAL(vec.size(), Index(3));
+    VERIFY_IS_EQUAL(length, limit);
+    VERIFY_IS_EQUAL(vec.size(), limit);
   }
 };
 
@@ -209,6 +235,7 @@ EIGEN_DECLARE_TEST(sparse_int_index) {
     CALL_SUBTEST_2(sparse_random_insertion_growth<int>());
   }
   CALL_SUBTEST_3(sparselu_buffer_sizes::run());
+  CALL_SUBTEST_3(sparselu_short_buffer_limit::run());
   CALL_SUBTEST_3(sparse_triplet_count_limit());
   CALL_SUBTEST_3(sparse_wide_assembly_count());
   CALL_SUBTEST_3((sparse_resize_highest_outer_size<signed char, ColMajor>()));

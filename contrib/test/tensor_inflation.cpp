@@ -11,6 +11,7 @@
 #define EIGEN_USE_THREADS
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 #include <Eigen/ThreadPool>
@@ -65,7 +66,7 @@ static void test_simple_inflation() {
           if (i % 2 == 0 && j % 4 == 0 && k % 2 == 0 && l % 3 == 0) {
             VERIFY_IS_EQUAL(inflated(i, j, k, l), tensor(i / 2, j / 4, k / 2, l / 3));
           } else {
-            VERIFY_IS_EQUAL(0, inflated(i, j, k, l));
+            VERIFY_IS_EQUAL(0.0f, inflated(i, j, k, l));
           }
         }
       }
@@ -148,7 +149,8 @@ static void test_inflation_thread_pool() {
   strides[2] = 1;
 
   Eigen::array<Index, 3> inflated_dims;
-  for (int i = 0; i < 3; ++i) inflated_dims[i] = (tensor.dimension(i) - 1) * strides[i] + 1;
+  for (int i = 0; i < 3; ++i)
+    inflated_dims[static_cast<std::size_t>(i)] = (tensor.dimension(i) - 1) * strides[static_cast<std::size_t>(i)] + 1;
 
   Eigen::ThreadPool tp(4);
   Eigen::ThreadPoolDevice device(&tp, 4);
@@ -193,7 +195,28 @@ static void test_inflation_of_slice() {
   VERIFY_IS_EQUAL(inflated(1, 3), 0.0f);
 }
 
+template <int DataLayout>
+static void test_inflation_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntTensor = Tensor<float, 2, DataLayout, int>;
+  const auto rejected = [](const auto& input, const array<long long, 2>& strides) {
+    return evaluator_rejects_extents(input.inflate(strides));
+  };
+  const IntTensor tensor(3, 3);
+  VERIFY(!rejected(tensor, {{2, 2}}));
+  const IntTensor column(3, 1);
+  VERIFY(!rejected(column, {{(1 << 30) - 1, 1}}));  // (3 - 1) * stride + 1 = 2^31 - 1 is the largest extent
+  VERIFY(rejected(tensor, {{1 << 30, 1}}));         // one output extent overflows
+  VERIFY(rejected(tensor, {{1LL << 32, 1}}));       // the stride itself does not fit
+  VERIFY(rejected(tensor, {{46340, 46340}}));       // both extents fit, their product does not
+  const IntTensor empty(0, 3);
+  VERIFY(!rejected(empty, {{1 << 30, 1 << 29}}));  // every extent fits, and the output is empty
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_inflation) {
+  CALL_SUBTEST(test_inflation_extent_overflow<ColMajor>());
+  CALL_SUBTEST(test_inflation_extent_overflow<RowMajor>());
   CALL_SUBTEST(test_inflation_of_slice<ColMajor>());
   CALL_SUBTEST(test_inflation_of_slice<RowMajor>());
   CALL_SUBTEST(test_inflation_of_empty<ColMajor>());
