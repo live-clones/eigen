@@ -328,10 +328,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE gemv_mapped_destination<typename Dest::Sca
 template <bool EvalToDest, typename Dest>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_prepare_destination(Dest& dest,
                                                                     typename Dest::Scalar* actual_dest_ptr) {
-  EIGEN_IF_CONSTEXPR (!EvalToDest) {
-    auto mapped = gemv_construct_mapped_destination(dest, actual_dest_ptr);
-    call_assignment_no_alias(mapped, dest);
-  }
+  EIGEN_IF_CONSTEXPR (!EvalToDest) gemv_construct_mapped_destination(dest, actual_dest_ptr) = dest;
 }
 
 template <bool EvalToDest, typename Dest>
@@ -380,6 +377,17 @@ class gemv_destination_policy {
       dest.matrix() += alpha_ * gemv_mapped_destination<ResScalar>(actual_dest_ptr, dest.size());
     } else {
       gemv_copy_destination<EvalToDestAtCompileTime>(dest, actual_dest_ptr);
+    }
+  }
+
+  // Adds a product that the kernel scaled by compatible_alpha() to dest.
+  template <typename Dest>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void add_product(Dest& dest,
+                                                         const gemv_mapped_destination<ResScalar>& product) const {
+    if (alpha_is_compatible()) {
+      dest.matrix() += product;
+    } else {
+      dest.matrix() += alpha_ * product;
     }
   }
 
@@ -475,13 +483,18 @@ EIGEN_STRONG_INLINE void gemv_run_buffered_dest(std::false_type, Index, Index, c
 template <typename Gemv, typename LhsMapper, typename RhsMapper, typename Dest, typename DestPolicy>
 EIGEN_DONT_INLINE void gemv_run_buffered_dest(std::true_type, Index rows, Index cols, const LhsMapper& lhs_mapper,
                                               const RhsMapper& rhs_mapper, Dest& dest, const DestPolicy& destPolicy) {
+  const auto alpha = destPolicy.compatible_alpha();
+  if (rows == 0 || cols == 0 || is_identically_zero(alpha)) return;
   using ResScalar = typename Dest::Scalar;
   using ActualDest = std::conditional_t<Dest::IsVectorAtCompileTime, Dest, typename Dest::ColXpr>;
   gemv_static_vector_if<ResScalar, ActualDest::SizeAtCompileTime, ActualDest::MaxSizeAtCompileTime, true> static_dest;
   ei_declare_aligned_stack_constructed_variable(ResScalar, tempDestPtr, dest.size(), static_dest.data());
-  destPolicy.prepare(dest, tempDestPtr);
-  Gemv::run(rows, cols, lhs_mapper, rhs_mapper, tempDestPtr, 1, destPolicy.compatible_alpha());
-  destPolicy.copy_back(dest, tempDestPtr);
+  // dest can map several coefficients to one address (a repeated index, a zero inner stride). Adding a separate product
+  // keeps every contribution there; accumulating into a copy of dest would keep only the last one.
+  gemv_mapped_destination<ResScalar> product = gemv_construct_mapped_destination(dest, tempDestPtr);
+  product.setZero();
+  Gemv::run(rows, cols, lhs_mapper, rhs_mapper, tempDestPtr, 1, alpha);
+  destPolicy.add_product(dest, product);
 }
 
 template <typename Gemv, typename LhsMapper, typename RhsMapper, typename Dest>
@@ -501,24 +514,24 @@ EIGEN_STRONG_INLINE void gemv_run_rowmajor_dest(std::false_type, Index rows, Ind
 }
 
 // Tag-dispatched for C++14 instantiation safety; outlined to keep cold RHS scratch buffers off the fast-path frame.
-template <typename Gemv, typename LhsMapper, typename ActualRhsType, typename Dest>
-EIGEN_STRONG_INLINE void gemv_run_buffered_rhs(std::true_type, Index, Index, const LhsMapper&, const ActualRhsType&,
-                                               Dest&, const typename Dest::Scalar&) {
+template <typename Gemv, typename RhsVector, typename LhsMapper, typename Dest>
+EIGEN_STRONG_INLINE void gemv_run_buffered_rhs(std::true_type, Index, Index, const LhsMapper&,
+                                               const typename RhsVector::Scalar*, Index, Dest&,
+                                               const typename Dest::Scalar&) {
   eigen_internal_assert(false && "should never be called");
 }
 
-template <typename Gemv, typename LhsMapper, typename ActualRhsType, typename Dest>
+// Takes the vector as a pointer and a stride: a reference to the expression would force the caller to store it.
+template <typename Gemv, typename RhsVector, typename LhsMapper, typename Dest>
 EIGEN_DONT_INLINE void gemv_run_buffered_rhs(std::false_type, Index rows, Index cols, const LhsMapper& lhs_mapper,
-                                             const ActualRhsType& actualRhs, Dest& dest,
+                                             const typename RhsVector::Scalar* rhs, Index rhsIncr, Dest& dest,
                                              const typename Dest::Scalar& alpha) {
-  using ActualRhsTypeCleaned = remove_all_t<ActualRhsType>;
-  using RhsScalar = typename ActualRhsTypeCleaned::Scalar;
+  using RhsScalar = typename RhsVector::Scalar;
   using RhsMapper = const_blas_data_mapper<RhsScalar, Index, ColMajor>;
-  gemv_static_vector_if<RhsScalar, ActualRhsTypeCleaned::SizeAtCompileTime,
-                        ActualRhsTypeCleaned::MaxSizeAtCompileTime, true>
-      static_rhs;
-  ei_declare_aligned_stack_constructed_variable(RhsScalar, tempRhsPtr, actualRhs.size(), static_rhs.data());
-  gemv_prepare_rhs<false>(actualRhs, tempRhsPtr);
+  using RhsMap = Map<const typename RhsVector::PlainObject, Unaligned, InnerStride<>>;
+  gemv_static_vector_if<RhsScalar, RhsVector::SizeAtCompileTime, RhsVector::MaxSizeAtCompileTime, true> static_rhs;
+  ei_declare_aligned_stack_constructed_variable(RhsScalar, tempRhsPtr, cols, static_rhs.data());
+  gemv_prepare_rhs<false>(RhsMap(rhs, cols, InnerStride<>(rhsIncr)), tempRhsPtr);
   gemv_run_rowmajor_dest<Gemv>(bool_constant<has_direct_access<Dest>::value>(), rows, cols, lhs_mapper,
                                RhsMapper(tempRhsPtr, 1), dest, alpha);
 }
@@ -624,8 +637,9 @@ struct gemv_dense_selector<OnTheRight, RowMajor, true> {
       gemv_run_rowmajor_dest<Gemv>(bool_constant<has_direct_access<Dest>::value>(), actualLhs.rows(), actualLhs.cols(),
                                    lhs_mapper, RhsMapper(actualRhs.data(), 1), dest, actualAlpha);
     } else {
-      gemv_run_buffered_rhs<Gemv>(bool_constant<DirectlyUseRhs>(), actualLhs.rows(), actualLhs.cols(), lhs_mapper,
-                                  actualRhs, dest, actualAlpha);
+      gemv_run_buffered_rhs<Gemv, ActualRhsTypeCleaned>(bool_constant<DirectlyUseRhs>(), actualLhs.rows(),
+                                                        actualLhs.cols(), lhs_mapper, actualRhs.data(),
+                                                        actualRhs.innerStride(), dest, actualAlpha);
     }
   }
 };

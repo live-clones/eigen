@@ -568,6 +568,16 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   static constexpr bool OnRight = int(Side) == int(OnTheRight);
   using MatrixType = internal::remove_all_t<std::conditional_t<int(Side) == OnTheRight, LhsNested, RhsNested>>;
 
+  // The kernels need a buffer for a destination without direct access.
+  template <typename Dest>
+  using BuffersDest = bool_constant<!has_direct_access<Dest>::value && blas_traits<MatrixType>::HasUsableDirectAccess &&
+                                    blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>::value>;
+
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    evalTo(dst, lhs, rhs, BuffersDest<Dest>());
+  }
+
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                   const Scalar& alpha) {
@@ -575,6 +585,20 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   }
 
  private:
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::false_type) {
+    dst.setZero();
+    scaleAndAddTo(dst, lhs, rhs, Scalar(1));
+  }
+
+  // Zeroing dst and adding the product would sum the contributions to a repeated index, where an assignment keeps the
+  // last one.
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type) {
+    const typename Product<Lhs, Rhs>::PlainObject product = lhs * rhs;
+    call_assignment_no_alias(dst, product);
+  }
+
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha,
                                                         std::false_type) {
