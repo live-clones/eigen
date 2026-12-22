@@ -135,7 +135,8 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
 
   SolutionType x = svd.solve(rhs);
 
-  RealScalar residual = (m * x - rhs).norm();
+  const RhsType r = m * x - rhs;
+  RealScalar residual = r.norm();
   RealScalar rhs_norm = rhs.norm();
   if (!test_isMuchSmallerThan(residual, rhs.norm())) {
     // ^^^ If the residual is very small, then we have an exact solution, so we are already good.
@@ -149,24 +150,25 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
       if (std::is_same<RealScalar, float>::value) --g_test_level;
     }
 
-    // Check that there is no significantly better solution in the neighborhood of x
+    // Check that there is no significantly better solution in the neighborhood of x. With y equal to x except for
+    // y.row(k) = (1 + delta) * x.row(k), m * y - rhs = r + m.col(k) * (delta * x.row(k)): a rank-one update of r
+    // per neighbor instead of a product.
+    RhsType r_y(r.rows(), r.cols());
+    Matrix<Scalar, 1, Dynamic> dx(x.cols());
+    const RealScalar deltas[] = {2 * NumTraits<RealScalar>::epsilon(), -2 * NumTraits<RealScalar>::epsilon()};
     for (Index k = 0; k < x.rows(); ++k) {
       using std::abs;
 
-      SolutionType y(x);
-      y.row(k) = (RealScalar(1) + 2 * NumTraits<RealScalar>::epsilon()) * x.row(k);
-      RealScalar residual_y = (m * y - rhs).norm();
-      VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
-      VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
-
-      y.row(k) = (RealScalar(1) - 2 * NumTraits<RealScalar>::epsilon()) * x.row(k);
-      residual_y = (m * y - rhs).norm();
-      VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
-      VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
+      for (const RealScalar& delta : deltas) {
+        dx = delta * x.row(k);
+        r_y = r;
+        r_y.noalias() += m.col(k) * dx;
+        RealScalar residual_y = r_y.norm();
+        VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
+        if (std::is_same<RealScalar, float>::value) ++g_test_level;
+        VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
+        if (std::is_same<RealScalar, float>::value) --g_test_level;
+      }
     }
   }
   svd.setThreshold(Default);
@@ -603,6 +605,85 @@ void svd_allocation_failure(Index previousRows, Index previousCols, Index rows, 
   VERIFY_IS_APPROX(svd.singularValues(), expected.singularValues());
   if (svd.computeU()) VERIFY_IS_APPROX(svd.matrixU(), expected.matrixU());
   if (svd.computeV()) VERIFY_IS_APPROX(svd.matrixV(), expected.matrixV());
+}
+
+// A solver that has been moved from owns buffers of another object: empty ones, or, after a move assignment, the ones
+// of the destination, which can have any size. It must not take the "already allocated" shortcut: its next compute()
+// of the same shape has to size them again, like that of a new object.
+template <typename MatrixType, int Options>
+void svd_moved_from_recompute(Index rows, Index cols) {
+  using SvdType = SVD_STATIC_OPTIONS(MatrixType, Options);
+  // Fixed-size members copy on a move, and Eigen's fixed-size matrices do not declare their copy noexcept.
+  constexpr bool kDynamic = MatrixType::RowsAtCompileTime == Dynamic && MatrixType::ColsAtCompileTime == Dynamic;
+  static_assert(!kDynamic || std::is_nothrow_move_constructible<SvdType>::value,
+                "the move constructor must stay noexcept");
+  static_assert(!kDynamic || std::is_nothrow_move_assignable<SvdType>::value, "the move assignment must stay noexcept");
+  const MatrixType m = MatrixType::Random(rows, cols);
+  const SvdType expected(m);
+
+  // The result of the same algorithm on the same input: every coefficient of the unitaries is determined.
+  auto verify = [&](const SvdType& svd) {
+    VERIFY_IS_EQUAL(svd.info(), Success);
+    VERIFY_IS_EQUAL(svd.rows(), rows);
+    VERIFY_IS_EQUAL(svd.cols(), cols);
+    VERIFY_IS_EQUAL(svd.singularValues().size(), expected.singularValues().size());
+    VERIFY_IS_APPROX(svd.singularValues(), expected.singularValues());
+    if (svd.computeU()) {
+      VERIFY_IS_EQUAL(svd.matrixU().rows(), expected.matrixU().rows());
+      VERIFY_IS_EQUAL(svd.matrixU().cols(), expected.matrixU().cols());
+      VERIFY_IS_APPROX(svd.matrixU(), expected.matrixU());
+    }
+    if (svd.computeV()) {
+      VERIFY_IS_EQUAL(svd.matrixV().rows(), expected.matrixV().rows());
+      VERIFY_IS_EQUAL(svd.matrixV().cols(), expected.matrixV().cols());
+      VERIFY_IS_APPROX(svd.matrixV(), expected.matrixV());
+    }
+    if (svd.computeU() && svd.computeV()) {
+      const Index k = svd.singularValues().size();
+      VERIFY_IS_APPROX(
+          m, svd.matrixU().leftCols(k) * svd.singularValues().asDiagonal() * svd.matrixV().leftCols(k).adjoint());
+    }
+  };
+
+  // A shape of the same orientation that differs in every dynamic dimension.
+  const Index otherRows = MatrixType::RowsAtCompileTime == Dynamic ? rows + 3 : rows;
+  const Index otherCols = MatrixType::ColsAtCompileTime == Dynamic ? (rows == cols ? otherRows : cols + 2) : cols;
+  const MatrixType other = MatrixType::Random(otherRows, otherCols);
+
+  // NOLINTBEGIN(bugprone-use-after-move): the checks compute on the moved-from solvers on purpose.
+  // Move construction.
+  SvdType source(m);
+  SvdType constructed(std::move(source));
+  verify(constructed);
+  verify(source.compute(m));
+
+  // Move assignment into a destination that holds the decomposition of another shape: the source then holds buffers
+  // of that shape.
+  SvdType destination(other);
+  SvdType assigned(m);
+  destination = std::move(assigned);
+  verify(destination);
+  verify(assigned.compute(m));
+  verify(destination.compute(m));
+
+  // Move assignment into a destination that has not computed anything.
+  SvdType empty;
+  SvdType full(m);
+  empty = std::move(full);
+  verify(empty);
+  verify(full.compute(m));
+
+  // Moving from a solver that is preallocated for the shape but has not computed anything.
+  SvdType preallocated(rows, cols);
+  SvdType moved(std::move(preallocated));
+  verify(preallocated.compute(m));
+
+  // Self move assignment leaves a valid object.
+  SvdType selfMoved(m);
+  SvdType& alias = selfMoved;
+  selfMoved = std::move(alias);
+  verify(selfMoved.compute(m));
+  // NOLINTEND(bugprone-use-after-move)
 }
 
 template <typename MatrixType, int QRPreconditioner = 0>

@@ -83,7 +83,10 @@ struct redux_traits {
   enum {
     MayLinearize = (int(Evaluator::Flags) & LinearAccessBit),
     MightVectorize = (int(Evaluator::Flags) & ActualPacketAccessBit) && (functor_traits<Func>::PacketAccess),
-    MayLinearVectorize = bool(MightVectorize) && bool(MayLinearize),
+    MayLinearVectorize = bool(MightVectorize) && bool(MayLinearize) &&
+                         !reads_in_scalars<typename Evaluator::Scalar>(Evaluator::SizeAtCompileTime, PacketSize,
+                                                                       Evaluator::XprType::MaxSizeAtCompileTime,
+                                                                       Evaluator::CoeffReadCost),
     MaySliceVectorize = bool(MightVectorize) && (int(SliceVectorizedWork) == Dynamic || int(SliceVectorizedWork) >= 3)
   };
 
@@ -876,7 +879,8 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar
 #pragma warning push
 #pragma warning(disable : 2259)
 #endif
-  return Scalar(derived().redux(Eigen::internal::scalar_sum_op<Scalar, Scalar>())) / Scalar(this->size());
+  return Scalar(derived().redux(Eigen::internal::scalar_sum_op<Scalar, Scalar>())) /
+         internal::scalar_from_index<Scalar>(this->size());
 #ifdef __INTEL_COMPILER
 #pragma warning pop
 #endif

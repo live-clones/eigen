@@ -32,9 +32,9 @@ static void test_fft_2D_golden() {
   std::complex<float> output_golden[6];  // in ColMajor order
   output_golden[0] = std::complex<float>(21, 0);
   output_golden[1] = std::complex<float>(-9, 0);
-  output_golden[2] = std::complex<float>(-3, 1.73205);
+  output_golden[2] = std::complex<float>(-3, 1.73205f);
   output_golden[3] = std::complex<float>(0, 0);
-  output_golden[4] = std::complex<float>(-3, -1.73205);
+  output_golden[4] = std::complex<float>(-3, -1.73205f);
   output_golden[5] = std::complex<float>(0, 0);
 
   std::complex<float> c_offset = std::complex<float>(1.0, 1.0);
@@ -88,17 +88,17 @@ static void test_fft_complex_input_golden() {
   std::complex<float> forward_golden_result[5];
   std::complex<float> reverse_golden_result[5];
 
-  forward_golden_result[0] = std::complex<float>(15.000000000000000, +15.000000000000000);
-  forward_golden_result[1] = std::complex<float>(-5.940954801177935, +0.940954801177934);
-  forward_golden_result[2] = std::complex<float>(-3.312299240582266, -1.687700759417735);
-  forward_golden_result[3] = std::complex<float>(-1.687700759417735, -3.312299240582266);
-  forward_golden_result[4] = std::complex<float>(0.940954801177934, -5.940954801177935);
+  forward_golden_result[0] = std::complex<float>(15.000000000000000f, +15.000000000000000f);
+  forward_golden_result[1] = std::complex<float>(-5.940954801177935f, +0.940954801177934f);
+  forward_golden_result[2] = std::complex<float>(-3.312299240582266f, -1.687700759417735f);
+  forward_golden_result[3] = std::complex<float>(-1.687700759417735f, -3.312299240582266f);
+  forward_golden_result[4] = std::complex<float>(0.940954801177934f, -5.940954801177935f);
 
-  reverse_golden_result[0] = std::complex<float>(3.000000000000000, +3.000000000000000);
-  reverse_golden_result[1] = std::complex<float>(0.188190960235587, -1.188190960235587);
-  reverse_golden_result[2] = std::complex<float>(-0.337540151883547, -0.662459848116453);
-  reverse_golden_result[3] = std::complex<float>(-0.662459848116453, -0.337540151883547);
-  reverse_golden_result[4] = std::complex<float>(-1.188190960235587, +0.188190960235587);
+  reverse_golden_result[0] = std::complex<float>(3.000000000000000f, +3.000000000000000f);
+  reverse_golden_result[1] = std::complex<float>(0.188190960235587f, -1.188190960235587f);
+  reverse_golden_result[2] = std::complex<float>(-0.337540151883547f, -0.662459848116453f);
+  reverse_golden_result[3] = std::complex<float>(-0.662459848116453f, -0.337540151883547f);
+  reverse_golden_result[4] = std::complex<float>(-1.188190960235587f, +0.188190960235587f);
 
   for (int i = 0; i < 5; ++i) {
     VERIFY_IS_APPROX(forward_output_both_parts(i), forward_golden_result[i]);
@@ -146,16 +146,16 @@ static void test_fft_real_input_golden() {
   std::complex<float> reverse_golden_result[5];
 
   forward_golden_result[0] = std::complex<float>(15, 0);
-  forward_golden_result[1] = std::complex<float>(-2.5, +3.44095480117793);
-  forward_golden_result[2] = std::complex<float>(-2.5, +0.81229924058227);
-  forward_golden_result[3] = std::complex<float>(-2.5, -0.81229924058227);
-  forward_golden_result[4] = std::complex<float>(-2.5, -3.44095480117793);
+  forward_golden_result[1] = std::complex<float>(-2.5f, +3.44095480117793f);
+  forward_golden_result[2] = std::complex<float>(-2.5f, +0.81229924058227f);
+  forward_golden_result[3] = std::complex<float>(-2.5f, -0.81229924058227f);
+  forward_golden_result[4] = std::complex<float>(-2.5f, -3.44095480117793f);
 
-  reverse_golden_result[0] = std::complex<float>(3.0, 0);
-  reverse_golden_result[1] = std::complex<float>(-0.5, -0.688190960235587);
-  reverse_golden_result[2] = std::complex<float>(-0.5, -0.162459848116453);
-  reverse_golden_result[3] = std::complex<float>(-0.5, +0.162459848116453);
-  reverse_golden_result[4] = std::complex<float>(-0.5, +0.688190960235587);
+  reverse_golden_result[0] = std::complex<float>(3.0f, 0);
+  reverse_golden_result[1] = std::complex<float>(-0.5f, -0.688190960235587f);
+  reverse_golden_result[2] = std::complex<float>(-0.5f, -0.162459848116453f);
+  reverse_golden_result[3] = std::complex<float>(-0.5f, +0.162459848116453f);
+  reverse_golden_result[4] = std::complex<float>(-0.5f, +0.688190960235587f);
 
   std::complex<float> c_offset(1.0, 1.0);
   float r_offset = 1.0;
@@ -177,7 +177,7 @@ template <int DataLayout, typename RealScalar, bool isComplexInput, int FFTResul
 static void test_fft_real_input_energy() {
   Eigen::DSizes<ptrdiff_t, TensorRank> dimensions;
   ptrdiff_t total_size = 1;
-  for (int i = 0; i < TensorRank; ++i) {
+  for (std::size_t i = 0; i < TensorRank; ++i) {
     dimensions[i] = rand() % 20 + 1;
     total_size *= dimensions[i];
   }
@@ -191,7 +191,7 @@ static void test_fft_real_input_energy() {
 
   array<ptrdiff_t, TensorRank> fft;
   for (int i = 0; i < TensorRank; ++i) {
-    fft[i] = i;
+    fft[static_cast<std::size_t>(i)] = i;
   }
 
   using OutputScalar = std::conditional_t<FFTResultType == Eigen::BothParts, std::complex<RealScalar>, RealScalar>;
@@ -214,9 +214,9 @@ static void test_fft_real_input_energy() {
   }
 
   if (FFTDirection == FFT_FORWARD) {
-    VERIFY_IS_APPROX(energy_original, energy_after_fft / total_size);
+    VERIFY_IS_APPROX(energy_original, energy_after_fft / RealScalar(total_size));
   } else {
-    VERIFY_IS_APPROX(energy_original, energy_after_fft * total_size);
+    VERIFY_IS_APPROX(energy_original, energy_after_fft * RealScalar(total_size));
   }
 }
 
@@ -369,10 +369,10 @@ static void test_fft_non_power_of_2_accuracy(int n) {
   using WideComplex = std::complex<long double>;
   const long double two_pi = 2 * std::acos(-1.L);
   const long double sign = FFTDirection == FFT_FORWARD ? -1.L : 1.L;
-  std::vector<WideComplex> twiddles(n);
+  std::vector<WideComplex> twiddles(static_cast<std::size_t>(n));
   for (int k = 0; k < n; ++k) {
     const long double angle = sign * two_pi * k / n;
-    twiddles[k] = WideComplex(std::cos(angle), std::sin(angle));
+    twiddles[static_cast<std::size_t>(k)] = WideComplex(std::cos(angle), std::sin(angle));
   }
   Tensor<Complex, 1> input(n);
   for (int i = 0; i < n; ++i) {
@@ -386,7 +386,7 @@ static void test_fft_non_power_of_2_accuracy(int n) {
   for (int k = 0; k < n; ++k) {
     WideComplex expected = 0;
     for (int j = 0; j < n; ++j) {
-      expected += WideComplex(input(j)) * twiddles[(static_cast<long long>(j) * k) % n];
+      expected += WideComplex(input(j)) * twiddles[static_cast<std::size_t>((static_cast<long long>(j) * k) % n)];
     }
     if (FFTDirection == FFT_REVERSE) expected /= n;
     max_error = (std::max)(max_error, std::abs(WideComplex(output(k)) - expected));

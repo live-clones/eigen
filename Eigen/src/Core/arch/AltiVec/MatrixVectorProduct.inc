@@ -831,7 +831,7 @@ EIGEN_ALWAYS_INLINE void preduxVecResults2VSX(Packet4f (&acc)[num_acc][2], Index
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 8);
   } else {
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 8);
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 12);
 #else
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 4);
@@ -858,7 +858,7 @@ EIGEN_ALWAYS_INLINE void preduxVecResultsVSX(Packet4f (&acc)[num_acc][2]) {
 #ifndef _ARCH_PWR9
 EIGEN_ALWAYS_INLINE Packet8us loadPacketPartialZero(const Packet8us& data, Index extra_cols) {
   Packet16uc shift = pset1<Packet16uc>(8 * 2 * (8 - extra_cols));
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return reinterpret_cast<Packet8us>(vec_slo(vec_sro(reinterpret_cast<Packet16uc>(data), shift), shift));
 #else
   return reinterpret_cast<Packet8us>(vec_sro(vec_slo(reinterpret_cast<Packet16uc>(data), shift), shift));
@@ -1026,7 +1026,7 @@ const Packet16uc p16uc_COMPLEX32_XORFLIP = {0x44, 0x55, 0x66, 0x77, 0x00, 0x11, 
 const Packet16uc p16uc_COMPLEX64_XORFLIP = {0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
                                             0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
 
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
 const Packet16uc p16uc_COMPLEX32_CONJ_XOR = {0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
                                              0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00};
 const Packet16uc p16uc_COMPLEX64_CONJ_XOR = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1046,7 +1046,7 @@ const Packet16uc p16uc_COMPLEX64_CONJ_XOR2 = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 #endif
 
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
 #define COMPLEX_DELTA 0
 #else
 #define COMPLEX_DELTA 2
@@ -1189,15 +1189,7 @@ EIGEN_ALWAYS_INLINE void pload_realimag_row(RhsScalar* src, Packet2d& r, Packet2
 }
 
 /** \internal load and splat a complex value into a vector - column-wise */
-EIGEN_ALWAYS_INLINE Packet4f pload_realimag_combine(std::complex<float>* src) {
-#ifdef EIGEN_VECTORIZE_VSX
-  Packet4f ret;
-  __asm__("lxvdsx %x0,%y1" : "=wa"(ret) : "Z"(*(reinterpret_cast<double*>(src) + 0)));
-  return ret;
-#else
-  return Packet4f(ploaddup<Packet2d>(reinterpret_cast<double*>(src)));
-#endif
-}
+EIGEN_ALWAYS_INLINE Packet4f pload_realimag_combine(std::complex<float>* src) { return pset1<Packet2cf>(*src).v; }
 
 EIGEN_ALWAYS_INLINE Packet2d pload_realimag_combine(std::complex<double>* src) { return ploadu<Packet1cd>(src).v; }
 
@@ -1234,7 +1226,10 @@ EIGEN_ALWAYS_INLINE Packet2d pload_complex(Packet1cd* src) {
 
 /** \internal load a full vector from complex location - column-wise */
 EIGEN_ALWAYS_INLINE Packet4f pload_complex_full(std::complex<float>* src) {
-  return Packet4f(ploaddup<Packet2d>(reinterpret_cast<double*>(src)));
+  // Read through memcpy: a double lvalue may not alias the std::complex<float> stores that set *src.
+  double bits;
+  memcpy(&bits, src, sizeof(bits));
+  return Packet4f(pset1<Packet2d>(bits));
 }
 
 EIGEN_ALWAYS_INLINE Packet2d pload_complex_full(std::complex<double>* src) { return ploadu<Packet1cd>(src).v; }
