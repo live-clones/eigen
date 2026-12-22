@@ -1055,6 +1055,7 @@ struct CustomComplex {
   CustomReal re, im;
   CustomComplex() = default;
   CustomComplex(float r, float i = 0.0f) : re(r), im(i) {}
+  CustomComplex(const CustomReal& r) : re(r), im(0.0f) {}
   CustomComplex& operator+=(const CustomComplex& o) {
     re += o.re;
     im += o.im;
