@@ -565,7 +565,7 @@ void gemv_repeated_destination_coefficients(const Scalar& alpha) {
         rows, cols, [](Index i, Index j) { return Scalar(static_cast<RealScalar>(1 + (3 * i + 5 * j) % 7)); });
     const RealVec xr =
         RealVec::NullaryExpr(cols, [](Index j) { return static_cast<RealScalar>(j % 2 == 0 ? j + 2 : -j); });
-    const Vec x = xr.template cast<Scalar>();
+    const Vec& x = xr.template cast<Scalar>();
     const Vec y0 = Vec::Constant(3, Scalar(100));
     Vec sum = Vec::Zero(3), last = Vec::Zero(3);
     for (Index i = 0; i < rows; ++i) {
