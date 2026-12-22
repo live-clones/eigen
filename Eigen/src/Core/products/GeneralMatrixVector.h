@@ -151,24 +151,30 @@ struct gemv_segment_loader<Packet, Order, Mapper, true> {
   }
 };
 
+// base + alpha * c. For a built-in floating-point alpha, each real component rounds once where numext::madd fuses.
+template <typename ResScalar, typename Alpha, typename Acc>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE ResScalar gemv_scalar_madd(const Alpha& alpha, const Acc& c,
+                                                                 const ResScalar& base) {
+  return static_cast<ResScalar>(base + static_cast<ResScalar>(internal::mul(alpha, c)));
+}
+template <typename Real, std::enable_if_t<std::is_floating_point<Real>::value, int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Real gemv_scalar_madd(const Real& alpha, const Real& c, const Real& base) {
+  return numext::madd<Real>(alpha, c, base);
+}
+template <typename Real>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::complex<Real> gemv_scalar_madd(const Real& alpha,
+                                                                          const std::complex<Real>& c,
+                                                                          const std::complex<Real>& base) {
+  return std::complex<Real>(gemv_scalar_madd(alpha, numext::real(c), numext::real(base)),
+                            gemv_scalar_madd(alpha, numext::imag(c), numext::imag(base)));
+}
+
 // Stores (overwrite) or accumulates (!overwrite) one scalar GEMV output alpha * c into dst.
-// Non-integer overwrites add ResScalar(0) to clear -0 so overwriting matches accumulating onto zero.
+// An overwrite computes 0 + alpha * c, as accumulating onto zero does, which also gives the same signed zeros.
 template <typename ResScalar, typename Alpha, typename Acc>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::false_type /*CanOverwrite*/, bool,
                                                                   ResScalar& dst, const Alpha& alpha, const Acc& c) {
   dst += internal::mul(alpha, c);
-}
-template <typename ResScalar, typename Alpha, typename Acc,
-          std::enable_if_t<std::is_same<Alpha, ResScalar>::value && std::is_same<Acc, ResScalar>::value &&
-                               std::is_floating_point<ResScalar>::value,
-                           int> = 0>
-EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type /*CanOverwrite*/, bool overwrite,
-                                                                  ResScalar& dst, const Alpha& alpha, const Acc& c) {
-  if (overwrite) {
-    dst = ResScalar(0) + alpha * c;
-  } else {
-    dst += alpha * c;
-  }
 }
 template <typename Alpha, typename Acc>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type /*CanOverwrite*/, bool overwrite,
@@ -176,19 +182,10 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type
   const bool prod = static_cast<bool>(alpha) && static_cast<bool>(c);
   dst = overwrite ? prod : (dst || prod);
 }
-template <typename ResScalar, typename Alpha, typename Acc,
-          std::enable_if_t<!std::is_same<ResScalar, bool>::value &&
-                               !(std::is_same<Alpha, ResScalar>::value && std::is_same<Acc, ResScalar>::value &&
-                                 std::is_floating_point<ResScalar>::value),
-                           int> = 0>
+template <typename ResScalar, typename Alpha, typename Acc>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type /*CanOverwrite*/, bool overwrite,
                                                                   ResScalar& dst, const Alpha& alpha, const Acc& c) {
-  const ResScalar prod = static_cast<ResScalar>(internal::mul(alpha, c));
-  if (overwrite) {
-    dst = static_cast<ResScalar>(ResScalar(0) + prod);
-  } else {
-    dst = static_cast<ResScalar>(dst + prod);
-  }
+  dst = gemv_scalar_madd(alpha, c, overwrite ? ResScalar(0) : dst);
 }
 template <bool CanOverwrite, typename ResScalar, typename Alpha, typename Acc>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar(bool overwrite, ResScalar& dst, const Alpha& alpha,

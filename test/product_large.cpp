@@ -711,6 +711,24 @@ void gemv_signed_zero_parity() {
   gemv_verify_bitwise_equal(s1_eq.reshaped(), s1_add.reshaped());
 }
 
+// y += alpha * A * x rounds once per coefficient where numext::madd fuses: (1 + e) * (1 + e) - (1 + 2 * e) = e^2.
+template <typename Scalar, int StorageOrder>
+void gemv_accumulate_is_fused() {
+#ifndef EIGEN_USE_BLAS
+  if (!internal::scalar_madd_uses_fma<Scalar>::value) return;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  const Scalar eps = NumTraits<Scalar>::epsilon(), one_plus_eps = Scalar(1) + eps;
+  const Index max_rows = 9 * internal::packet_traits<Scalar>::size;
+  for (Index rows = 2; rows <= max_rows; ++rows) {
+    Matrix<Scalar, Dynamic, Dynamic, StorageOrder> A(rows, 3);
+    A << Vec::Constant(rows, one_plus_eps), Vec::Zero(rows), Vec::Zero(rows);
+    Vec y = Vec::Constant(rows, -(Scalar(1) + Scalar(2) * eps));
+    y.noalias() += one_plus_eps * A * Vec::Ones(3).eval();
+    VERIFY_IS_CWISE_EQUAL(y, Vec::Constant(rows, eps * eps));
+  }
+#endif
+}
+
 template <typename Scalar, int StorageOrder>
 void gemv_overwrite_edge_cases_impl() {
   using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
@@ -792,6 +810,18 @@ void gemv_overwrite_edge_cases_impl() {
       if (cols > 0) VERIFY_IS_APPROX(rv_dst, (Scalar(1) + alpha) * rv_expected);
     }
   }
+
+  const auto check_overwrite = [&](const Mat& A) {
+    const Vec x = Vec::Random(A.cols());
+    const Vec expected = A.lazyProduct(x);
+    Vec dst = Vec::Constant(A.rows(), nan);
+    dst.noalias() = A * x;
+    VERIFY_IS_APPROX(dst, expected);
+  };
+  // Every combination of full and partial packets of rows, and a depth that reaches the row-major SME kernel.
+  const Index max_rows = 9 * internal::packet_traits<Scalar>::size;
+  for (Index rows = 1; rows <= max_rows; ++rows) check_overwrite(Mat::Random(rows, 3));
+  check_overwrite(Mat::Random(150, 800));
 
   // Non-unit-stride dest and non-unit-stride rhs (overwrite from NaN, +=, and finite gap sentinel).
   {
@@ -1646,11 +1676,15 @@ EIGEN_DECLARE_TEST(product_large) {
   CALL_SUBTEST_1((gemv_overwrite_edge_cases_impl<float, ColMajor>()));
   CALL_SUBTEST_1((gemv_overwrite_edge_cases_impl<float, RowMajor>()));
   CALL_SUBTEST_1(gemv_signed_zero_parity<float>());
+  CALL_SUBTEST_1((gemv_accumulate_is_fused<float, ColMajor>()));
+  CALL_SUBTEST_1((gemv_accumulate_is_fused<float, RowMajor>()));
   CALL_SUBTEST_1((verify_gemv_indexed_view<float, ColMajor>()));
   CALL_SUBTEST_1((verify_gemv_indexed_view<float, RowMajor>()));
   CALL_SUBTEST_2((gemv_overwrite_edge_cases_impl<double, ColMajor>()));
   CALL_SUBTEST_2((gemv_overwrite_edge_cases_impl<double, RowMajor>()));
   CALL_SUBTEST_2(gemv_signed_zero_parity<double>());
+  CALL_SUBTEST_2((gemv_accumulate_is_fused<double, ColMajor>()));
+  CALL_SUBTEST_2((gemv_accumulate_is_fused<double, RowMajor>()));
   CALL_SUBTEST_2((verify_gemv_indexed_view<double, ColMajor>()));
   CALL_SUBTEST_2((verify_gemv_indexed_view<double, RowMajor>()));
   CALL_SUBTEST_3(gemv_int_bool_overwrite_edge_cases<0>());
