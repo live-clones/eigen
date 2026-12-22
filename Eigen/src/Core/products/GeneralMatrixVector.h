@@ -616,13 +616,13 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, Conj
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run(Index rows, Index cols, const LhsMapper& lhs,
                                                         const RhsMapper& rhs, ResScalar* res, Index resIncr,
                                                         ResScalar alpha) {
-    run_impl(rows, cols, lhs, rhs, res, resIncr, alpha, false);
+    run_impl<false>(rows, cols, lhs, rhs, res, resIncr, alpha);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run_overwrite(Index rows, Index cols, const LhsMapper& lhs,
                                                                   const RhsMapper& rhs, ResScalar* res, Index resIncr,
                                                                   ResScalar alpha) {
-    run_impl(rows, cols, lhs, rhs, res, resIncr, alpha, true);
+    run_impl<true>(rows, cols, lhs, rhs, res, resIncr, alpha);
   }
 
   // Specialized path for when cols < full packet size.
@@ -640,31 +640,27 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, Conj
                                                                             Index quarterColBlockEnd, bool overwrite);
 
  private:
-  EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE static void run_impl(Index rows, Index cols,
-                                                                               const LhsMapper& lhs,
-                                                                               const RhsMapper& rhs, ResScalar* res,
-                                                                               Index resIncr, ResScalar alpha,
-                                                                               bool overwrite);
+  // Overwrite is a template parameter so that the compiler can inline the kernel into its caller.
+  template <bool Overwrite>
+  EIGEN_DEVICE_FUNC inline static void run_impl(Index rows, Index cols, const LhsMapper& lhs, const RhsMapper& rhs,
+                                                ResScalar* res, Index resIncr, ResScalar alpha);
 };
 
 template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,
           typename RhsMapper, bool ConjugateRhs, int Version>
-EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE void
+template <bool Overwrite>
+EIGEN_DEVICE_FUNC inline void
 general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLhs, RhsScalar, RhsMapper, ConjugateRhs,
                               Version>::run_impl(Index rows, Index cols, const LhsMapper& alhs, const RhsMapper& rhs,
-                                                 ResScalar* res, Index resIncr, ResScalar alpha, bool overwrite) {
+                                                 ResScalar* res, Index resIncr, ResScalar alpha) {
   if (rows <= 0) return;
   // BLAS contract: if alpha == 0, the result is unchanged (or zeroed when overwriting) and lhs/rhs need not be read.
   if (cols <= 0 || is_identically_zero(alpha)) {
-    if (overwrite) gemv_zero_result(res, rows, resIncr);
+    EIGEN_IF_CONSTEXPR (Overwrite) gemv_zero_result(res, rows, resIncr);
     return;
   }
-  EIGEN_IF_CONSTEXPR (!CanOverwrite) {
-    if (overwrite) {
-      gemv_zero_result(res, rows, resIncr);
-      overwrite = false;
-    }
-  }
+  constexpr bool overwrite = Overwrite && CanOverwrite;
+  EIGEN_IF_CONSTEXPR (Overwrite && !CanOverwrite) gemv_zero_result(res, rows, resIncr);
 
   // When cols < full packet size, the main vectorized loops are empty.
   // Use the sub-packet helper only when half or quarter packets can do useful work;
