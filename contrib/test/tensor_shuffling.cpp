@@ -590,6 +590,54 @@ static void test_shuffling_simd_tiles() {
   check_raw_shuffle<uint8_t, 4, DataLayout>(DSizes<int, 4>(4, 33, 27, 4), array<int, 4>{0, 2, 1, 3});
 }
 
+// Interleaves k rows of n elements and the reverse.
+template <typename T, int DataLayout, typename IndexType>
+static void check_small_channels(IndexType k, IndexType n) {
+  check_raw_shuffle<T, 2, DataLayout>(DSizes<IndexType, 2>(k, n), array<int, 2>{1, 0});
+  check_raw_shuffle<T, 2, DataLayout>(DSizes<IndexType, 2>(n, k), array<int, 2>{1, 0});
+}
+
+template <typename T, int DataLayout>
+static void check_small_channel_edges() {
+  for (Index k : {2, 3, 4}) {
+    // Every remainder of the 128- and 256-bit loops, and n below one step of either.
+    for (Index n = 8; n <= 66; ++n) check_small_channels<T, DataLayout>(k, n);
+    // Rows of at least 512 bytes peel to an alignment boundary.
+    const Index peel = 512 / static_cast<Index>(sizeof(T));
+    for (Index n : {peel - 1, peel, peel + 1, peel + 13, 2 * peel + 31}) check_small_channels<T, DataLayout>(k, n);
+    // A batch of transposes, or words of three elements, depending on the layout.
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(3, k, 53), array<int, 3>{0, 2, 1});
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(3, 53, k), array<int, 3>{0, 2, 1});
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(k, 53, 3), array<int, 3>{1, 0, 2});
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(53, k, 3), array<int, 3>{1, 0, 2});
+    // The rows of k elements are 5 * k elements apart, not packed.
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(k, 5, 53), array<int, 3>{2, 1, 0});
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(53, 5, k), array<int, 3>{2, 1, 0});
+  }
+}
+
+template <int DataLayout>
+static void test_shuffling_small_channels() {
+  check_small_channel_edges<uint8_t, DataLayout>();
+  check_small_channel_edges<uint16_t, DataLayout>();
+  check_small_channel_edges<uint32_t, DataLayout>();
+  check_small_channel_edges<uint64_t, DataLayout>();
+  check_small_channel_edges<std::complex<double>, DataLayout>();
+
+  for (int k : {2, 3, 4}) {
+    // A 32-bit index type narrower than the ptrdiff_t strides of the kernels.
+    check_small_channels<uint8_t, DataLayout>(k, 61);
+    check_small_channels<float, DataLayout>(k, 61);
+    // Pairs of uint8_t and of uint16_t move as one 2- or 4-byte element.
+    check_raw_shuffle<uint8_t, 4, DataLayout>(DSizes<Index, 4>(2, 53, k, 2), array<int, 4>{0, 2, 1, 3});
+    check_raw_shuffle<uint8_t, 4, DataLayout>(DSizes<Index, 4>(2, k, 53, 2), array<int, 4>{0, 2, 1, 3});
+    check_raw_shuffle<uint16_t, 4, DataLayout>(DSizes<Index, 4>(2, 53, k, 2), array<int, 4>{0, 2, 1, 3});
+    check_raw_shuffle<uint16_t, 4, DataLayout>(DSizes<Index, 4>(2, k, 53, 2), array<int, 4>{0, 2, 1, 3});
+    check_raw_shuffle<std::string, 2, DataLayout>(DSizes<Index, 2>(k, 37), array<int, 2>{1, 0});
+    check_raw_shuffle<std::string, 2, DataLayout>(DSizes<Index, 2>(37, k), array<int, 2>{1, 0});
+  }
+}
+
 EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST(test_simple_shuffling<ColMajor>());
   CALL_SUBTEST(test_simple_shuffling<RowMajor>());
@@ -613,4 +661,6 @@ EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST(test_shuffling_raw_fast_path<RowMajor>());
   CALL_SUBTEST(test_shuffling_simd_tiles<ColMajor>());
   CALL_SUBTEST(test_shuffling_simd_tiles<RowMajor>());
+  CALL_SUBTEST(test_shuffling_small_channels<ColMajor>());
+  CALL_SUBTEST(test_shuffling_small_channels<RowMajor>());
 }
