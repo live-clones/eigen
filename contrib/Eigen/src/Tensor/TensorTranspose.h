@@ -892,35 +892,491 @@ void transpose_2d_blocked_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row
   }
 }
 
+#if defined(EIGEN_VECTORIZE_SSE2)
+// Kernels for K = 2, 3, 4 channels, one 128- or 256-bit register per channel. interleave() maps K planar rows to the
+// packed sequence a0 b0 ... a1 b1 ..., and deinterleave() is its inverse. The packed side is a sequence of 16-byte
+// chunks; a 256-bit register holds chunk i in its low lane and chunk i + K in its high lane, so that no element moves
+// between lanes.
+
+template <>
+struct transpose_unpack<4> {
+  static EIGEN_STRONG_INLINE __m128i lo(__m128i a, __m128i b) { return _mm_unpacklo_epi32(a, b); }
+  static EIGEN_STRONG_INLINE __m128i hi(__m128i a, __m128i b) { return _mm_unpackhi_epi32(a, b); }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static EIGEN_STRONG_INLINE __m256i lo(__m256i a, __m256i b) { return _mm256_unpacklo_epi32(a, b); }
+  static EIGEN_STRONG_INLINE __m256i hi(__m256i a, __m256i b) { return _mm256_unpackhi_epi32(a, b); }
+#endif
+};
+
+template <>
+struct transpose_unpack<8> {
+  static EIGEN_STRONG_INLINE __m128i lo(__m128i a, __m128i b) { return _mm_unpacklo_epi64(a, b); }
+  static EIGEN_STRONG_INLINE __m128i hi(__m128i a, __m128i b) { return _mm_unpackhi_epi64(a, b); }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static EIGEN_STRONG_INLINE __m256i lo(__m256i a, __m256i b) { return _mm256_unpacklo_epi64(a, b); }
+  static EIGEN_STRONG_INLINE __m256i hi(__m256i a, __m256i b) { return _mm256_unpackhi_epi64(a, b); }
+#endif
+};
+
+struct TransposeChannelIO {
+  template <typename Scalar>
+  static EIGEN_STRONG_INLINE void load(const Scalar* p, __m128i& v) {
+    v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+  }
+  template <typename Scalar>
+  static EIGEN_STRONG_INLINE void store(Scalar* p, __m128i v) {
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p), v);
+  }
+  // Stores the packed chunks r (128-bit) or 2r and 2r + 1 (256-bit) of the K registers in v.
+  template <int r, typename Scalar, int K>
+  static EIGEN_STRONG_INLINE void store_chunks(Scalar* packed, const __m128i (&v)[K]) {
+    store(packed + r * (16 / sizeof(Scalar)), v[r % K]);
+  }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  template <typename Scalar>
+  static EIGEN_STRONG_INLINE void load(const Scalar* p, __m256i& v) {
+    v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  }
+  template <typename Scalar>
+  static EIGEN_STRONG_INLINE void store(Scalar* p, __m256i v) {
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v);
+  }
+  template <int r, typename Scalar, int K>
+  static EIGEN_STRONG_INLINE void store_chunks(Scalar* packed, const __m256i (&v)[K]) {
+    constexpr int kLanes = (2 * r) / K | (((2 * r + 1) / K + 2) << 4);
+    store(packed + r * (32 / sizeof(Scalar)), _mm256_permute2x128_si256(v[(2 * r) % K], v[(2 * r + 1) % K], kLanes));
+  }
+#endif
+  template <typename Scalar, typename Vec, int K>
+  static EIGEN_STRONG_INLINE void store_packed(Scalar* packed, const Vec (&v)[K]) {
+    store_chunks<0>(packed, v);
+    store_chunks<1>(packed, v);
+    EIGEN_IF_CONSTEXPR (K >= 3) store_chunks<2>(packed, v);
+    EIGEN_IF_CONSTEXPR (K >= 4) store_chunks<3>(packed, v);
+  }
+  // Loads K registers of packed chunks.
+  template <typename Scalar, typename Vec, int K>
+  static EIGEN_STRONG_INLINE void load_packed(const Scalar* packed, Vec (&v)[K]) {
+    constexpr int kChunk = 16 / static_cast<int>(sizeof(Scalar));
+    TransposeUnpackIO::load(packed, K * kChunk, v[0]);
+    TransposeUnpackIO::load(packed + kChunk, K * kChunk, v[1]);
+    EIGEN_IF_CONSTEXPR (K >= 3) TransposeUnpackIO::load(packed + 2 * kChunk, K * kChunk, v[2 % K]);
+    EIGEN_IF_CONSTEXPR (K >= 4) TransposeUnpackIO::load(packed + 3 * kChunk, K * kChunk, v[3 % K]);
+  }
+};
+
+#if defined(EIGEN_VECTORIZE_SSSE3)
+template <typename Mask, size_t... b>
+EIGEN_STRONG_INLINE __m128i transpose_mask(std::index_sequence<b...>) {
+  return _mm_setr_epi8(std::integral_constant<char, Mask::at(static_cast<int>(b))>::value...);
+}
+template <typename Mask>
+EIGEN_STRONG_INLINE __m128i transpose_mask() {
+  return transpose_mask<Mask>(std::make_index_sequence<16>());
+}
+// Shuffles the bytes of each 128-bit lane: byte b of the result is byte Mask::at(b) of v.
+template <typename Mask>
+EIGEN_STRONG_INLINE __m128i transpose_shuffle(__m128i v) {
+  return _mm_shuffle_epi8(v, transpose_mask<Mask>());
+}
+#if defined(EIGEN_VECTORIZE_AVX2)
+template <typename Mask>
+EIGEN_STRONG_INLINE __m256i transpose_shuffle(__m256i v) {
+  return _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(transpose_mask<Mask>()));
+}
+#endif
+
+// Collects the elements of each of the K = 2, 4 channels in a chunk.
+template <int kBytes, int K>
+struct transpose_gather {
+  static constexpr int kCount = 16 / kBytes / K;
+  static constexpr char at(int b) {
+    const int i = b / kBytes;
+    return static_cast<char>((i % kCount * K + i / kCount) * kBytes + b % kBytes);
+  }
+};
+#endif
+
+// The elements at the even (odd) positions of a, then those of b, per 128-bit lane.
+template <int kBytes>
+struct transpose_pack;
+
+template <>
+struct transpose_pack<1> {
+  static EIGEN_STRONG_INLINE __m128i even(__m128i a, __m128i b) {
+    const __m128i mask = _mm_set1_epi16(0x00FF);
+    return _mm_packus_epi16(_mm_and_si128(a, mask), _mm_and_si128(b, mask));
+  }
+  static EIGEN_STRONG_INLINE __m128i odd(__m128i a, __m128i b) {
+    return _mm_packus_epi16(_mm_srli_epi16(a, 8), _mm_srli_epi16(b, 8));
+  }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static EIGEN_STRONG_INLINE __m256i even(__m256i a, __m256i b) {
+    const __m256i mask = _mm256_set1_epi16(0x00FF);
+    return _mm256_packus_epi16(_mm256_and_si256(a, mask), _mm256_and_si256(b, mask));
+  }
+  static EIGEN_STRONG_INLINE __m256i odd(__m256i a, __m256i b) {
+    return _mm256_packus_epi16(_mm256_srli_epi16(a, 8), _mm256_srli_epi16(b, 8));
+  }
+#endif
+};
+
+#if defined(EIGEN_VECTORIZE_AVX2)
+template <>
+struct transpose_pack<2> {
+  static EIGEN_STRONG_INLINE __m256i even(__m256i a, __m256i b) {
+    const __m256i zero = _mm256_setzero_si256();
+    return _mm256_packus_epi32(_mm256_blend_epi16(a, zero, 0xAA), _mm256_blend_epi16(b, zero, 0xAA));
+  }
+  static EIGEN_STRONG_INLINE __m256i odd(__m256i a, __m256i b) {
+    return _mm256_packus_epi32(_mm256_srli_epi32(a, 16), _mm256_srli_epi32(b, 16));
+  }
+};
+
+template <>
+struct transpose_pack<4> {
+  static EIGEN_STRONG_INLINE __m256i even(__m256i a, __m256i b) { return shuffle<0x88>(a, b); }
+  static EIGEN_STRONG_INLINE __m256i odd(__m256i a, __m256i b) { return shuffle<0xDD>(a, b); }
+
+ private:
+  template <int kSelect>
+  static EIGEN_STRONG_INLINE __m256i shuffle(__m256i a, __m256i b) {
+    return _mm256_castps_si256(_mm256_shuffle_ps(_mm256_castsi256_ps(a), _mm256_castsi256_ps(b), kSelect));
+  }
+};
+#endif
+
+// Size of the elements that the kernels may move as raw bytes, else 0.
+template <typename Scalar>
+using transpose_channel_bytes =
+    std::integral_constant<int, std::is_trivially_copyable<Scalar>::value ? sizeof(Scalar) : 0>;
+
+// Which kernels exist for K channels. Compilers vectorize the scalar loops well for 4- and 8-byte elements with 128-bit
+// registers, for deinterleaving 8-byte elements, and for K = 3 with 8-byte elements. K = 3 needs SSE4.1, and
+// deinterleaving 2-byte elements needs SSSE3.
+template <int K, typename Scalar, typename Vec>
+struct TransposeChannels {
+  static constexpr bool kInterleave = false;
+  static constexpr bool kDeinterleave = false;
+};
+
+template <typename Scalar, typename Vec>
+struct TransposeChannels<2, Scalar, Vec> {
+  static constexpr int kBytes = transpose_channel_bytes<Scalar>::value;
+  static constexpr bool kWide = sizeof(Vec) == 32;
+  static constexpr bool kInterleave = kBytes == 1 || kBytes == 2 || (kWide && (kBytes == 4 || kBytes == 8));
+#if defined(EIGEN_VECTORIZE_SSSE3)
+  static constexpr bool kDeinterleave = kBytes == 1 || kBytes == 2 || (kWide && kBytes == 4);
+#else
+  static constexpr bool kDeinterleave = kBytes == 1;
+#endif
+
+  static EIGEN_STRONG_INLINE void interleave(const Scalar* EIGEN_RESTRICT src, std::ptrdiff_t src_row_stride,
+                                             Scalar* EIGEN_RESTRICT dst) {
+    Vec a, b;
+    TransposeChannelIO::load(src, a);
+    TransposeChannelIO::load(src + src_row_stride, b);
+    const Vec packed[2] = {transpose_unpack<kBytes>::lo(a, b), transpose_unpack<kBytes>::hi(a, b)};
+    TransposeChannelIO::store_packed(dst, packed);
+  }
+  static EIGEN_STRONG_INLINE void deinterleave(const Scalar* EIGEN_RESTRICT src, __m128i (&rows)[2]) {
+    __m128i v[2];
+    TransposeChannelIO::load_packed(src, v);
+#if defined(EIGEN_VECTORIZE_SSSE3)
+    v[0] = transpose_shuffle<transpose_gather<kBytes, 2>>(v[0]);
+    v[1] = transpose_shuffle<transpose_gather<kBytes, 2>>(v[1]);
+    rows[0] = transpose_unpack<8>::lo(v[0], v[1]);
+    rows[1] = transpose_unpack<8>::hi(v[0], v[1]);
+#else
+    rows[0] = transpose_pack<kBytes>::even(v[0], v[1]);
+    rows[1] = transpose_pack<kBytes>::odd(v[0], v[1]);
+#endif
+  }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static EIGEN_STRONG_INLINE void deinterleave(const Scalar* EIGEN_RESTRICT src, __m256i (&rows)[2]) {
+    // Whole registers are loaded here, so the packs leave the four quarters of a row in the order 0, 2, 1, 3.
+    __m256i lo, hi;
+    TransposeChannelIO::load(src, lo);
+    TransposeChannelIO::load(src + 32 / kBytes, hi);
+    rows[0] = _mm256_permute4x64_epi64(transpose_pack<kBytes>::even(lo, hi), 0xD8);
+    rows[1] = _mm256_permute4x64_epi64(transpose_pack<kBytes>::odd(lo, hi), 0xD8);
+  }
+#endif
+};
+
+template <typename Scalar, typename Vec>
+struct TransposeChannels<4, Scalar, Vec> {
+  static constexpr int kBytes = transpose_channel_bytes<Scalar>::value;
+  static constexpr bool kInterleave = TransposeChannels<2, Scalar, Vec>::kInterleave;
+  static constexpr bool kDeinterleave = TransposeChannels<2, Scalar, Vec>::kDeinterleave;
+
+  static EIGEN_STRONG_INLINE void interleave(const Scalar* EIGEN_RESTRICT src, std::ptrdiff_t src_row_stride,
+                                             Scalar* EIGEN_RESTRICT dst) {
+    Vec v[4];
+    TransposeChannelIO::load(src, v[0]);
+    TransposeChannelIO::load(src + src_row_stride, v[1]);
+    TransposeChannelIO::load(src + 2 * src_row_stride, v[2]);
+    TransposeChannelIO::load(src + 3 * src_row_stride, v[3]);
+    transpose_unpack4<kBytes>(v);
+    TransposeChannelIO::store_packed(dst, v);
+  }
+  static EIGEN_STRONG_INLINE void deinterleave(const Scalar* EIGEN_RESTRICT src, Vec (&rows)[4]) {
+    Vec v[4];
+    TransposeChannelIO::load_packed(src, v);
+#if defined(EIGEN_VECTORIZE_SSSE3)
+    // With the elements of each channel together, a chunk is a row of a 4 x 4 matrix of 4-byte words.
+    EIGEN_IF_CONSTEXPR (kBytes < 4) {
+      using Gather = transpose_gather<kBytes, 4>;
+      v[0] = transpose_shuffle<Gather>(v[0]);
+      v[1] = transpose_shuffle<Gather>(v[1]);
+      v[2] = transpose_shuffle<Gather>(v[2]);
+      v[3] = transpose_shuffle<Gather>(v[3]);
+    }
+    const Vec ab_lo = transpose_unpack<4>::lo(v[0], v[1]), ab_hi = transpose_unpack<4>::lo(v[2], v[3]);
+    const Vec cd_lo = transpose_unpack<4>::hi(v[0], v[1]), cd_hi = transpose_unpack<4>::hi(v[2], v[3]);
+    rows[0] = transpose_unpack<8>::lo(ab_lo, ab_hi);
+    rows[1] = transpose_unpack<8>::hi(ab_lo, ab_hi);
+    rows[2] = transpose_unpack<8>::lo(cd_lo, cd_hi);
+    rows[3] = transpose_unpack<8>::hi(cd_lo, cd_hi);
+#else
+    const Vec ac_lo = transpose_pack<1>::even(v[0], v[1]), ac_hi = transpose_pack<1>::even(v[2], v[3]);
+    const Vec bd_lo = transpose_pack<1>::odd(v[0], v[1]), bd_hi = transpose_pack<1>::odd(v[2], v[3]);
+    rows[0] = transpose_pack<1>::even(ac_lo, ac_hi);
+    rows[1] = transpose_pack<1>::even(bd_lo, bd_hi);
+    rows[2] = transpose_pack<1>::odd(ac_lo, ac_hi);
+    rows[3] = transpose_pack<1>::odd(bd_lo, bd_hi);
+#endif
+  }
+};
+
+#if defined(EIGEN_VECTORIZE_SSSE3) && defined(EIGEN_VECTORIZE_SSE4_1)
+// Byte b of a mask for K = 3 and chunks of N = 16 / kBytes elements. Element p of chunk j belongs to channel
+// (N * j + p) % 3. Since gcd(3, N) = 1, the N elements of a channel in chunks 0, 1, 2 have distinct positions p, namely
+// (3 * i + k) % N for element i of channel k. So one blend and one shuffle per register suffice.
+template <int kBytes, int j, int k>
+struct transpose3_from_channel {
+  static constexpr char at(int b) { return (16 / kBytes * j + b / kBytes) % 3 == k ? char(-1) : char(0); }
+};
+template <int kBytes, int k>
+struct transpose3_gather {
+  static constexpr char at(int b) {
+    return static_cast<char>((3 * (b / kBytes) + k) % (16 / kBytes) * kBytes + b % kBytes);
+  }
+};
+// Inverse of transpose3_gather: 3 * 11 = 1 modulo 4, 8 and 16.
+template <int kBytes, int k>
+struct transpose3_scatter {
+  static constexpr char at(int b) {
+    return static_cast<char>(11 * (b / kBytes + 16 / kBytes - k) % (16 / kBytes) * kBytes + b % kBytes);
+  }
+};
+
+// The mask as the immediate operand of a blend of 2-byte elements.
+template <typename Mask>
+constexpr int transpose3_blend_bits() {
+  int bits = 0;
+  for (int i = 0; i < 8; ++i) bits |= (Mask::at(2 * i) & 1) << i;
+  return bits;
+}
+template <int kBytes, typename Mask>
+EIGEN_STRONG_INLINE __m128i transpose3_blend(__m128i a, __m128i b) {
+  EIGEN_IF_CONSTEXPR (kBytes == 1) return _mm_blendv_epi8(a, b, transpose_mask<Mask>());
+  constexpr int kBits = transpose3_blend_bits<Mask>();
+  return _mm_blend_epi16(a, b, kBits);
+}
+// Bytes n, ..., 15 of lo, then bytes 0, ..., n - 1 of hi, per 128-bit lane.
+template <int n>
+EIGEN_STRONG_INLINE __m128i transpose_align(__m128i lo, __m128i hi) {
+  return _mm_alignr_epi8(hi, lo, n);
+}
+#if defined(EIGEN_VECTORIZE_AVX2)
+template <int kBytes, typename Mask>
+EIGEN_STRONG_INLINE __m256i transpose3_blend(__m256i a, __m256i b) {
+  EIGEN_IF_CONSTEXPR (kBytes == 1) {
+    return _mm256_blendv_epi8(a, b, _mm256_broadcastsi128_si256(transpose_mask<Mask>()));
+  }
+  constexpr int kBits = transpose3_blend_bits<Mask>();
+  return _mm256_blend_epi16(a, b, kBits);
+}
+template <int n>
+EIGEN_STRONG_INLINE __m256i transpose_align(__m256i lo, __m256i hi) {
+  return _mm256_alignr_epi8(hi, lo, n);
+}
+#endif
+
+template <typename Scalar, typename Vec>
+struct TransposeChannels<3, Scalar, Vec> {
+  static constexpr int kBytes = transpose_channel_bytes<Scalar>::value;
+  static constexpr bool kInterleave = kBytes == 1 || kBytes == 2 || (kBytes == 4 && sizeof(Vec) == 32);
+  static constexpr bool kDeinterleave = kInterleave;
+
+  static EIGEN_STRONG_INLINE void interleave(const Scalar* EIGEN_RESTRICT src, std::ptrdiff_t src_row_stride,
+                                             Scalar* EIGEN_RESTRICT dst) {
+    Vec a, b, c;
+    TransposeChannelIO::load(src, a);
+    TransposeChannelIO::load(src + src_row_stride, b);
+    TransposeChannelIO::load(src + 2 * src_row_stride, c);
+    a = transpose_shuffle<transpose3_scatter<kBytes, 0>>(a);
+    b = transpose_shuffle<transpose3_scatter<kBytes, 1>>(b);
+    c = transpose_shuffle<transpose3_scatter<kBytes, 2>>(c);
+    const Vec packed[3] = {chunk<0>(a, b, c), chunk<1>(a, b, c), chunk<2>(a, b, c)};
+    TransposeChannelIO::store_packed(dst, packed);
+  }
+  static EIGEN_STRONG_INLINE void deinterleave(const Scalar* EIGEN_RESTRICT src, Vec (&rows)[3]) {
+    Vec v[3];
+    TransposeChannelIO::load_packed(src, v);
+    EIGEN_IF_CONSTEXPR (kBytes == 1) {
+      // Bytes have no blend with an immediate mask; whole runs of a channel move instead.
+      using Gather = transpose3_gather<kBytes, 0>;
+      const Vec acb = transpose_shuffle<Gather>(v[0]);  // a0-5 c0-4 b0-4
+      const Vec bac = transpose_shuffle<Gather>(v[1]);  // b5-10 a6-10 c5-9
+      const Vec cba = transpose_shuffle<Gather>(v[2]);  // c10-15 b11-15 a11-15
+      const Vec ba = transpose_align<11>(acb, bac);     // b0-10 a6-10
+      const Vec cb = transpose_align<11>(bac, cba);     // c5-15 b11-15
+      const Vec ac = transpose_align<11>(cba, acb);     // a11-15 a0-5 c0-4
+      const Vec a = transpose_align<11>(ba, ac);        // a6-15 a0-5
+      const Vec b = transpose_align<11>(cb, ba);        // b11-15 b0-10
+      rows[0] = transpose_align<10>(a, a);
+      rows[1] = transpose_align<5>(b, b);
+      rows[2] = transpose_align<11>(ac, cb);
+    } else {
+      rows[0] = channel<0>(v[0], v[1], v[2]);
+      rows[1] = channel<1>(v[0], v[1], v[2]);
+      rows[2] = channel<2>(v[0], v[1], v[2]);
+    }
+  }
+
+ private:
+  template <int j>
+  static EIGEN_STRONG_INLINE Vec chunk(Vec a, Vec b, Vec c) {
+    const Vec ab = transpose3_blend<kBytes, transpose3_from_channel<kBytes, j, 1>>(a, b);
+    return transpose3_blend<kBytes, transpose3_from_channel<kBytes, j, 2>>(ab, c);
+  }
+  template <int k>
+  static EIGEN_STRONG_INLINE Vec channel(Vec v0, Vec v1, Vec v2) {
+    const Vec v01 = transpose3_blend<kBytes, transpose3_from_channel<kBytes, 1, k>>(v0, v1);
+    const Vec v = transpose3_blend<kBytes, transpose3_from_channel<kBytes, 2, k>>(v01, v2);
+    return transpose_shuffle<transpose3_gather<kBytes, k>>(v);
+  }
+};
+#endif  // EIGEN_VECTORIZE_SSSE3 && EIGEN_VECTORIZE_SSE4_1
+
+// (De)interleaves rows of n elements with registers of type Vec; false if there is no such kernel or n is less than one
+// register. The last step may overlap the one before it.
+template <int K, typename Vec, typename Scalar,
+          std::enable_if_t<!TransposeChannels<K, Scalar, Vec>::kInterleave, int> = 0>
+EIGEN_STRONG_INLINE bool transpose_interleave_simd(const Scalar*, std::ptrdiff_t, Scalar*, std::ptrdiff_t) {
+  return false;
+}
+template <int K, typename Vec, typename Scalar,
+          std::enable_if_t<TransposeChannels<K, Scalar, Vec>::kInterleave, int> = 0>
+EIGEN_STRONG_INLINE bool transpose_interleave_simd(const Scalar* EIGEN_RESTRICT src, std::ptrdiff_t src_row_stride,
+                                                   Scalar* EIGEN_RESTRICT dst, std::ptrdiff_t n) {
+  constexpr std::ptrdiff_t kStep = sizeof(Vec) / sizeof(Scalar);
+  if (n < kStep) return false;
+  for (std::ptrdiff_t i = 0; i < n - kStep; i += kStep) {
+    TransposeChannels<K, Scalar, Vec>::interleave(src + i, src_row_stride, dst + K * i);
+  }
+  TransposeChannels<K, Scalar, Vec>::interleave(src + (n - kStep), src_row_stride, dst + K * (n - kStep));
+  return true;
+}
+
+// Deinterleaves kCount registers per row and stores those of one row together.
+template <int K, typename Vec, int kCount, typename Scalar>
+EIGEN_STRONG_INLINE void transpose_deinterleave_step(const Scalar* EIGEN_RESTRICT src, Scalar* EIGEN_RESTRICT dst,
+                                                     std::ptrdiff_t dst_row_stride) {
+  constexpr std::ptrdiff_t kStep = sizeof(Vec) / sizeof(Scalar);
+  Vec rows[kCount][K];
+  for (int j = 0; j < kCount; ++j) TransposeChannels<K, Scalar, Vec>::deinterleave(src + K * j * kStep, rows[j]);
+  for (int k = 0; k < K; ++k) {
+    for (int j = 0; j < kCount; ++j) TransposeChannelIO::store(dst + k * dst_row_stride + j * kStep, rows[j][k]);
+  }
+}
+
+template <int K, typename Vec, typename Scalar,
+          std::enable_if_t<!TransposeChannels<K, Scalar, Vec>::kDeinterleave, int> = 0>
+EIGEN_STRONG_INLINE bool transpose_deinterleave_simd(const Scalar*, Scalar*, std::ptrdiff_t, std::ptrdiff_t) {
+  return false;
+}
+template <int K, typename Vec, typename Scalar,
+          std::enable_if_t<TransposeChannels<K, Scalar, Vec>::kDeinterleave, int> = 0>
+EIGEN_STRONG_INLINE bool transpose_deinterleave_simd(const Scalar* EIGEN_RESTRICT src, Scalar* EIGEN_RESTRICT dst,
+                                                     std::ptrdiff_t dst_row_stride, std::ptrdiff_t n) {
+  // A step writes one aligned cache line per row, or what eight registers hold: a line whose parts are stored between
+  // those of other rows costs more once the rows miss the L1 cache.
+  constexpr int kCount = numext::mini(64 / static_cast<int>(sizeof(Vec)), 8 / K);
+  constexpr std::ptrdiff_t kStep = sizeof(Vec) / sizeof(Scalar);
+  constexpr std::ptrdiff_t kBigStep = kCount * kStep;
+  constexpr int kAlignBytes = kCount * static_cast<int>(sizeof(Vec));
+  constexpr std::ptrdiff_t kPeelMinCols = 512 / sizeof(Scalar);
+  if (n < kStep) return false;
+  std::ptrdiff_t i = 0;
+  if (n >= kPeelMinCols) {
+    i = first_aligned<kAlignBytes>(dst, kBigStep);
+    if (i > 0) transpose_deinterleave_step<K, Vec, kCount>(src, dst, dst_row_stride);
+  }
+  for (; i <= n - kBigStep; i += kBigStep) {
+    transpose_deinterleave_step<K, Vec, kCount>(src + K * i, dst + i, dst_row_stride);
+  }
+  for (; i <= n - kStep; i += kStep) transpose_deinterleave_step<K, Vec, 1>(src + K * i, dst + i, dst_row_stride);
+  if (i < n) transpose_deinterleave_step<K, Vec, 1>(src + K * (n - kStep), dst + (n - kStep), dst_row_stride);
+  return true;
+}
+#endif  // EIGEN_VECTORIZE_SSE2
+
+template <int K, typename Scalar, typename Index>
+EIGEN_DONT_INLINE void transpose_interleave(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                            Scalar* EIGEN_RESTRICT dst, Index dst_row_stride, Index src_cols) {
+#if defined(EIGEN_VECTORIZE_AVX2)
+  if (dst_row_stride == K && transpose_interleave_simd<K, __m256i>(src, src_row_stride, dst, src_cols)) return;
+#endif
+#if defined(EIGEN_VECTORIZE_SSE2)
+  if (dst_row_stride == K && transpose_interleave_simd<K, __m128i>(src, src_row_stride, dst, src_cols)) return;
+#endif
+  transpose_interleave_scalar<K>(src, src_row_stride, dst, dst_row_stride, src_cols);
+}
+
+template <int K, typename Scalar, typename Index>
+EIGEN_DONT_INLINE void transpose_deinterleave(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                              Scalar* EIGEN_RESTRICT dst, Index dst_row_stride, Index dst_cols) {
+#if defined(EIGEN_VECTORIZE_AVX2)
+  if (src_row_stride == K && transpose_deinterleave_simd<K, __m256i>(src, dst, dst_row_stride, dst_cols)) return;
+#endif
+#if defined(EIGEN_VECTORIZE_SSE2)
+  if (src_row_stride == K && transpose_deinterleave_simd<K, __m128i>(src, dst, dst_row_stride, dst_cols)) return;
+#endif
+  transpose_deinterleave_scalar<K>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+}
+
 template <typename Scalar, typename Index>
 struct Transpose2DKernel {
   static void run(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
                   Index dst_row_stride, Index dst_cols, Index src_cols) {
     if (src_cols >= 8) {
       if (dst_cols == 2) {
-        transpose_interleave_scalar<2>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        transpose_interleave<2>(src, src_row_stride, dst, dst_row_stride, src_cols);
         return;
       }
       if (dst_cols == 3) {
-        transpose_interleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        transpose_interleave<3>(src, src_row_stride, dst, dst_row_stride, src_cols);
         return;
       }
       if (dst_cols == 4) {
-        transpose_interleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        transpose_interleave<4>(src, src_row_stride, dst, dst_row_stride, src_cols);
         return;
       }
     }
     if (dst_cols >= 8) {
       if (src_cols == 2) {
-        transpose_deinterleave_scalar<2>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        transpose_deinterleave<2>(src, src_row_stride, dst, dst_row_stride, dst_cols);
         return;
       }
       if (src_cols == 3) {
-        transpose_deinterleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        transpose_deinterleave<3>(src, src_row_stride, dst, dst_row_stride, dst_cols);
         return;
       }
       if (src_cols == 4) {
-        transpose_deinterleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        transpose_deinterleave<4>(src, src_row_stride, dst, dst_row_stride, dst_cols);
         return;
       }
     }
