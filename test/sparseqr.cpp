@@ -654,8 +654,8 @@ EIGEN_DECLARE_TEST(sparseqr) {
   for (int i = 0; i < g_repeat; ++i) {
     CALL_SUBTEST_1(test_sparseqr_scalar<double>());
     CALL_SUBTEST_2(test_sparseqr_scalar<std::complex<double> >());
-    CALL_SUBTEST_1(test_sparseqr_rejected_columns<SparseMatrix<double>>());
-    CALL_SUBTEST_2(test_sparseqr_rejected_columns<SparseMatrix<std::complex<double>>>());
+    CALL_SUBTEST_9(test_sparseqr_rejected_columns<SparseMatrix<double>>());
+    CALL_SUBTEST_9(test_sparseqr_rejected_columns<SparseMatrix<std::complex<double>>>());
     CALL_SUBTEST_9((test_sparseqr_rejected_columns<SparseMatrix<double, RowMajor>>()));
     CALL_SUBTEST_9((test_sparseqr_rejected_columns<SparseMatrix<double, ColMajor, short>>()));
   }
