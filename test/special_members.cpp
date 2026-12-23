@@ -31,6 +31,13 @@ static_assert(std::is_move_constructible<StorageVal>::value, "StorageVal should 
 static_assert(!std::is_copy_assignable<StorageVal>::value, "StorageVal should not become copy assignable");
 static_assert(!std::is_move_assignable<StorageVal>::value, "StorageVal should not become move assignable");
 
+using ConstantXpr = CwiseNullaryOp<internal::scalar_constant_op<double>, Matrix3d>;
+using ScaledXpr = decltype(2.0 * std::declval<const Matrix3d&>());
+static_assert(!std::is_trivially_copy_constructible<ConstantXpr>::value,
+              "CwiseNullaryOp needs a user-provided copy constructor, see #3431");
+static_assert(!std::is_trivially_copy_constructible<ScaledXpr>::value,
+              "Expressions with a scalar factor should not be trivially copy constructible, see #3431");
+
 SparseMatrix<double> make_spd_matrix() {
   SparseMatrix<double> matrix(3, 3);
   std::vector<Triplet<double>> triplets;
