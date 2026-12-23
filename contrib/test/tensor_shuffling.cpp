@@ -345,13 +345,17 @@ static void test_identity_shuffling_without_impl_packet_access() {
   }
 }
 
+// Three bytes: no packet moves an element of this size.
 struct NonDefaultTrivialScalar {
-  int v;
-  explicit NonDefaultTrivialScalar(int x) : v(x) {}
-  bool operator==(const NonDefaultTrivialScalar& other) const { return v == other.v; }
+  unsigned char v[3];
+  explicit NonDefaultTrivialScalar(int x)
+      : v{static_cast<unsigned char>(x), static_cast<unsigned char>(x >> 3), static_cast<unsigned char>(x >> 6)} {}
+  bool operator==(const NonDefaultTrivialScalar& other) const { return std::equal(v, v + 3, other.v); }
 };
 
-inline std::ostream& operator<<(std::ostream& os, const NonDefaultTrivialScalar& s) { return os << s.v; }
+inline std::ostream& operator<<(std::ostream& os, const NonDefaultTrivialScalar& s) {
+  return os << int(s.v[0]) << ':' << int(s.v[1]) << ':' << int(s.v[2]);
+}
 
 // Every byte of the value varies with i, so that moving any byte of an element to a wrong place is visible.
 template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
@@ -537,7 +541,7 @@ static void test_shuffling_raw_fast_path() {
 
 template <typename T, int DataLayout>
 static void check_2d_tile_edges() {
-  // Whole 16-, 8- and 4-wide tiles with every kind of remainder, including one that takes an 8-wide tile itself.
+  // Whole 16-, 8- and 4-wide tiles with every kind of remainder, and shapes too narrow for a 16-wide tile.
   const Index sizes[] = {1, 3, 4, 7, 8, 9, 15, 16, 17, 25, 31, 32, 33};
   for (Index r : sizes) {
     for (Index c : sizes) {
@@ -566,9 +570,10 @@ static void test_shuffling_simd_tiles() {
 #if defined(EIGEN_VECTORIZE_SSE2) || defined(EIGEN_VECTORIZE_NEON) || defined(EIGEN_VECTORIZE_SME)
   STATIC_CHECK((internal::has_simd_transpose<uint8_t>::value));
   STATIC_CHECK((internal::has_simd_transpose<uint16_t>::value));
-  STATIC_CHECK((internal::has_simd_transpose<uint32_t>::value));
+  STATIC_CHECK((internal::has_simd_transpose<numext::int32_t>::value));
 #endif
 #if defined(EIGEN_VECTORIZE_SSE2)
+  STATIC_CHECK((internal::has_simd_transpose<uint32_t>::value));
   STATIC_CHECK((internal::has_simd_transpose<uint64_t>::value));
 #endif
   STATIC_CHECK((!internal::has_simd_transpose<std::string>::value));
@@ -583,6 +588,20 @@ static void test_shuffling_simd_tiles() {
   check_fused_words<uint16_t, DataLayout>();
   check_fused_words<float, DataLayout>();
   check_fused_words<double, DataLayout>();
+
+  // A std::complex<float> may be aligned to only 4 bytes.
+  {
+    using Complex = std::complex<float>;
+    std::vector<float> in_buf(2 * 19 * 23 + 1), out_buf(2 * 19 * 23 + 1);
+    for (Index i = 0; i < static_cast<Index>(in_buf.size()); ++i) in_buf[i] = make_test_val<float>(i);
+    Eigen::TensorMap<Eigen::Tensor<const Complex, 2, DataLayout>> in_map(
+        reinterpret_cast<const Complex*>(in_buf.data() + 1), 19, 23);
+    Eigen::TensorMap<Eigen::Tensor<Complex, 2, DataLayout>> out_map(reinterpret_cast<Complex*>(out_buf.data() + 1), 23,
+                                                                    19);
+    out_map = in_map.shuffle(array<int, 2>{1, 0});
+    for (Index i = 0; i < 19; ++i)
+      for (Index j = 0; j < 23; ++j) VERIFY_IS_EQUAL(out_map(j, i), in_map(i, j));
+  }
 
   // A 32-bit index type narrower than the ptrdiff_t strides of the tiles.
   check_raw_shuffle<uint8_t, 2, DataLayout>(DSizes<int, 2>(41, 57), array<int, 2>{1, 0});
