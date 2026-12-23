@@ -3573,6 +3573,11 @@ void test_mixed_conj_helper(int) {
 }
 
 template <typename Scalar, typename Packet>
+EIGEN_DONT_INLINE void broadcast_product(const Scalar* factors, Scalar* result) {
+  internal::pstore(result, internal::pset1_computed<Packet>(internal::pmul(factors[0], factors[1])));
+}
+
+template <typename Scalar, typename Packet>
 void packetmath_complex() {
   using PacketTraits = internal::packet_traits<Scalar>;
   using RealScalar = typename Scalar::value_type;
@@ -3625,6 +3630,22 @@ void packetmath_complex() {
   const RealScalar one = RealScalar(1);
   const RealScalar inf = std::numeric_limits<RealScalar>::infinity();
   const RealScalar nan = std::numeric_limits<RealScalar>::quiet_NaN();
+
+  for (RealScalar re : {one, zero, -zero, inf, nan}) {
+    for (RealScalar im : {one, zero, -zero, inf, nan}) {
+      const Scalar a = numext::conj(Scalar(re, im));
+      for (int i = 0; i < PacketSize; ++i) ref[i] = a;
+      internal::pstore(pval, internal::pset1_computed<Packet>(a));
+      VERIFY(test::areEqualBits(ref, pval, PacketSize, false) && "pset1_computed");
+    }
+  }
+  // GCC 15.1 and 15.2 miscompile some broadcasts of a complex product; see EIGEN_GCC15_SLP_BUG.
+  {
+    const Scalar factors[] = {Scalar(one, RealScalar(2)), Scalar(RealScalar(3), RealScalar(4))};
+    for (int i = 0; i < PacketSize; ++i) ref[i] = Scalar(RealScalar(-5), RealScalar(10));
+    broadcast_product<Scalar, Packet>(factors, pval);
+    VERIFY(test::areEqualBits(ref, pval, PacketSize, false) && "pset1_computed of a product");
+  }
 
   // Test division by a denominator with equal real and imaginary magnitudes
   // to ensure pdiv scaling avoids division by zero (e.g. 1.0 - 1.0i).

@@ -354,6 +354,10 @@ EIGEN_STRONG_INLINE Packet1cd
 pset1<Packet1cd>(const std::complex<double>& from) { /* here we really have to use unaligned loads :( */
   return ploadu<Packet1cd>(&from);
 }
+template <>
+EIGEN_STRONG_INLINE Packet1cd pset1_computed<Packet1cd>(const std::complex<double>& from) {
+  return Packet1cd(_mm_set_pd(numext::imag(from), numext::real(from)));
+}
 
 template <>
 EIGEN_STRONG_INLINE void pstore<std::complex<double> >(std::complex<double>* to, const Packet1cd& from) {

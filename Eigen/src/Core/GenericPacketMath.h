@@ -894,6 +894,14 @@ EIGEN_DEVICE_FUNC inline Packet pset1(const typename unpacket_traits<Packet>::ty
   return a;
 }
 
+/** \internal \returns pset1<Packet>(a), for a scalar \a a that was just computed. GCC stores a computed complex<double>
+ * as two reals, and the load of both in pset1 cannot be forwarded from those stores; specializations avoid the load.
+ * Use pset1 for a scalar already in memory, where the load is faster. */
+template <typename Packet>
+EIGEN_DEVICE_FUNC inline Packet pset1_computed(const typename unpacket_traits<Packet>::type& a) {
+  return pset1<Packet>(a);
+}
+
 /** \internal \returns a packet with constant coefficients set from bits */
 template <typename Packet, typename BitsType>
 EIGEN_DEVICE_FUNC inline Packet pset1frombits(BitsType a) {

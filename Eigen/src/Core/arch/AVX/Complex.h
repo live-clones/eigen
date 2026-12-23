@@ -355,6 +355,12 @@ EIGEN_STRONG_INLINE Packet2cd pset1<Packet2cd>(const std::complex<double>& from)
   //   return Packet2cd(_mm256_loadu2_m128d((const double*)&from,(const double*)&from));
   return Packet2cd(_mm256_broadcast_pd((const __m128d*)(const void*)&from));
 }
+template <>
+EIGEN_STRONG_INLINE Packet2cd pset1_computed<Packet2cd>(const std::complex<double>& from) {
+  // Not a four-lane _mm256_set_pd, which GCC 15.2 miscompiles for a complex product; see EIGEN_GCC15_SLP_BUG.
+  const __m128d v = pset1_computed<Packet1cd>(from).v;
+  return Packet2cd(_mm256_insertf128_pd(_mm256_castpd128_pd256(v), v, 1));
+}
 
 // The generic ploaddup broadcasts a copy made by pload1_scalar, which keeps GCC from folding
 // the load into vbroadcastf128's memory operand; binding *from directly does not.

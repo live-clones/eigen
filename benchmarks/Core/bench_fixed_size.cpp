@@ -1,6 +1,6 @@
 // Benchmarks for fixed-size products: batches (4x4 transform of 4xN points, arrays of 3x3 products), critical for
-// PCL, ROS, Sophus, Drake which use small matrices extensively, and the M x K times K x N shape sweep behind
-// EIGEN_FIXED_SIZE_GEMM_TO_COEFFBASED_THRESHOLD (#3119).
+// PCL, ROS, Sophus, Drake which use small matrices extensively, triple products with an adjoint factor, and the M x K
+// times K x N shape sweep behind EIGEN_FIXED_SIZE_GEMM_TO_COEFFBASED_THRESHOLD (#3119).
 // SPDX-FileCopyrightText: The Eigen Authors
 // SPDX-License-Identifier: MPL-2.0
 
@@ -73,6 +73,35 @@ static void BM_Batch3x3Gemm(benchmark::State& state) {
   state.counters["GFLOPS"] =
       benchmark::Counter(2.0 * 27 * count, benchmark::Counter::kIsIterationInvariantRate, benchmark::Counter::kIs1000);
 }
+
+// --- a * b^H * c: the product kernel broadcasts coefficients of b^H, which are computed for complex scalars ---
+template <int N>
+static void BM_FixedAdjointTripleProduct(benchmark::State& state) {
+  using Mat = Matrix<Scalar, N, N>;
+  const Mat a = Mat::Random(), b = Mat::Random(), c = Mat::Random();
+  const Mat abh = a * b.adjoint().eval();
+  const Mat ref = abh * c;
+  Mat res = a * b.adjoint() * c;
+  const RealScalar bound = RealScalar(16 * N) * NumTraits<RealScalar>::epsilon() * a.norm() * b.norm() * c.norm();
+  if (!((res - ref).norm() <= bound)) {
+    state.SkipWithError("triple product differs from its evaluation in steps");
+    return;
+  }
+
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(a.data());
+    benchmark::DoNotOptimize(b.data());
+    benchmark::DoNotOptimize(c.data());
+    res = a * b.adjoint() * c;
+    benchmark::DoNotOptimize(res.data());
+    benchmark::ClobberMemory();
+  }
+  state.counters["GFLOPS"] = benchmark::Counter(
+      2 * kFlopsPerMulAdd * N * N * N, benchmark::Counter::kIsIterationInvariantRate, benchmark::Counter::kIs1000);
+}
+BENCHMARK_TEMPLATE(BM_FixedAdjointTripleProduct, 2);
+BENCHMARK_TEMPLATE(BM_FixedAdjointTripleProduct, 3);
+BENCHMARK_TEMPLATE(BM_FixedAdjointTripleProduct, 4);
 
 // Batch 4xN transform
 BENCHMARK(BM_BatchTransform4xN)->Arg(1)->Arg(4)->Arg(8)->Arg(16)->Arg(64);
