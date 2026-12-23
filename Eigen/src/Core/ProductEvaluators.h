@@ -1102,7 +1102,7 @@ struct product_operand_packet {
 // Preserve real operands: promoting them to complex would introduce artificial 0*inf terms.
 template <typename Packet, typename Real>
 struct product_operand_packet<Packet, Real, std::complex<Real>, true> {
-  using type = typename unpacket_traits<Packet>::as_real;
+  using type = typename real_view<Packet>::type;
 };
 
 template <typename Packet, typename Scalar>
@@ -1129,14 +1129,13 @@ struct product_real_packet_evaluator {
   }
 
   template <int LoadMode, typename Packet>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename unpacket_traits<Packet>::as_real packet(Index row, Index col) const {
-    return ploaddup<typename unpacket_traits<Packet>::as_real>(&m_base.coeff(row, col));
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename real_view<Packet>::type packet(Index row, Index col) const {
+    return ploaddup<typename real_view<Packet>::type>(&m_base.coeff(row, col));
   }
 
   template <int LoadMode, typename Packet>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename unpacket_traits<Packet>::as_real packetSegment(Index row, Index col,
-                                                                                                Index begin,
-                                                                                                Index count) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename real_view<Packet>::type packetSegment(Index row, Index col,
+                                                                                       Index begin, Index count) const {
     // The product evaluator handles partial packets before loading either operand.
     EIGEN_UNUSED_VARIABLE(begin);
     EIGEN_UNUSED_VARIABLE(count);

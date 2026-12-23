@@ -340,6 +340,16 @@ void check_mixed_packets(const Lhs& lhs, const Rhs& rhs) {
   VERIFY((padded.rightCols(1).array() == Complex(19, 23)).all());
 }
 
+// squaredNorm() reads the product through RealView, whose complex packet can be a plain std::complex<double>.
+// Not inlined: as part of check_mixed_packets, these checks crash GCC 15.2 at -O2 with EIGEN_DONT_VECTORIZE.
+template <typename Lhs, typename Rhs>
+EIGEN_DONT_INLINE void check_mixed_squared_norm(const Lhs& lhs, const Rhs& rhs) {
+  using Real = typename NumTraits<typename Lhs::Scalar>::Real;
+  const typename Product<Lhs, Rhs>::PlainObject result = lhs * rhs;
+  VERIFY_IS_APPROX((lhs * rhs).squaredNorm(), result.squaredNorm());
+  VERIFY_IS_EQUAL((lhs.lazyProduct(rhs) - result).squaredNorm(), Real(0));
+}
+
 template <typename Real, int Size>
 void mixed_fixed_packets() {
   using Complex = std::complex<Real>;
@@ -382,6 +392,10 @@ void mixed_fixed_packets() {
                  bool(internal::evaluator<RealRowMatrix>::Flags & PacketAccessBit))));
   check_mixed_packets(complex_row, real_row);
   check_mixed_packets(complex_row.conjugate(), real_row);
+  check_mixed_squared_norm(a, x);
+  check_mixed_squared_norm(row, b);
+  check_mixed_squared_norm(x, complex_row);
+  check_mixed_squared_norm(vector, row);
   check_mixed_packets(a.unaryExpr([](Complex value) { return value; }), x);
 }
 
