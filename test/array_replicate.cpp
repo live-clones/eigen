@@ -310,6 +310,79 @@ void verify_replicated(const Replicated& rep, const Arg& arg) {
     for (Index i = 0; i < rep.rows(); ++i) VERIFY_IS_EQUAL(rep(i, j), arg(i % arg.rows(), j % arg.cols()));
 }
 
+template <typename Dst, typename Arg, int RowFactor, int ColFactor>
+constexpr bool assigns_copy_by_copy() {
+  using Scalar = typename Arg::Scalar;
+  return internal::assign_copy_by_copy<Dst, Replicate<Arg, RowFactor, ColFactor>,
+                                       internal::assign_op<Scalar, Scalar>>::value;
+}
+
+template <typename Scalar>
+void check_replicate_assignment_selection() {
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using RowVec = Matrix<Scalar, 1, Dynamic>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vec3 = Matrix<Scalar, 3, 1>;
+
+  STATIC_CHECK((assigns_copy_by_copy<Vec, Vec3, Dynamic, Dynamic>()));
+  STATIC_CHECK((assigns_copy_by_copy<Vec, Vec3, Dynamic, 1>()));
+  STATIC_CHECK((assigns_copy_by_copy<RowVec, Matrix<Scalar, 1, 3>, 1, Dynamic>()));
+  STATIC_CHECK((assigns_copy_by_copy<Block<Vec, Dynamic, 1>, Vec3, Dynamic, 1>()));
+  STATIC_CHECK((assigns_copy_by_copy<Matrix<Scalar, 3 * EIGEN_UNROLLING_LIMIT, 1>, Vec3, EIGEN_UNROLLING_LIMIT, 1>()));
+
+  // An unrolled assignment, copies of one or two coefficients, a run-time size, and a matrix on either side.
+  STATIC_CHECK((!assigns_copy_by_copy<Matrix<Scalar, 6, 1>, Vec3, 2, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Vec, Matrix<Scalar, 1, 1>, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Vec, Matrix<Scalar, 2, 1>, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Vec, Vec, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Mat, Vec3, Dynamic, Dynamic>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Mat, Matrix<Scalar, 3, Dynamic>, Dynamic, 1>()));
+}
+
+// Assigns copies of a vector of fixed size to vectors of run-time and of fixed size.
+template <typename Scalar, int Size>
+void replicate_fixed_vector() {
+  using Tile = Array<Scalar, Size, 1>;
+  using Vec = Array<Scalar, Dynamic, 1>;
+  using RowVec = Array<Scalar, 1, Dynamic>;
+  const Tile tile = Tile::Random();
+  const Array<Scalar, 1, Size> row_tile = tile.transpose();
+
+  for (Index factor : {0, 1, 2, 3, 5, 16}) {
+    const Index size = Size * factor;
+    Vec ref(size);
+    for (Index i = 0; i < size; ++i) ref(i) = tile(i % Size);
+
+    Vec dst;
+    dst = tile.replicate(factor, 1);
+    VERIFY_IS_CWISE_EQUAL(dst, ref);
+    RowVec row_dst;
+    row_dst = row_tile.replicate(1, factor);
+    VERIFY_IS_CWISE_EQUAL(row_dst, ref.transpose());
+
+    // Compound assignment, and an argument that is an expression.
+    const Vec init = Vec::Random(size);
+    dst = init;
+    dst += tile.colwise().replicate(factor);
+    VERIFY_IS_CWISE_EQUAL(dst, (init + ref).eval());
+    dst = init;
+    dst -= (tile + tile).replicate(factor, 1);
+    VERIFY_IS_CWISE_EQUAL(dst, (init - (ref + ref)).eval());
+
+    // A misaligned destination and one with an inner stride. Neither may be written outside.
+    Vec padded = Vec::Zero(size + 2);
+    padded.segment(1, size) = tile.replicate(factor, 1);
+    VERIFY_IS_CWISE_EQUAL(padded.segment(1, size), ref);
+    VERIFY(padded(0) == Scalar(0) && padded(size + 1) == Scalar(0));
+    Array<Scalar, 2, Dynamic, ColMajor> strided = Array<Scalar, 2, Dynamic, ColMajor>::Zero(2, size);
+    strided.row(1) = row_tile.replicate(1, factor);
+    VERIFY_IS_CWISE_EQUAL(strided.row(1), ref.transpose());
+    VERIFY((strided.row(0) == Scalar(0)).all());
+  }
+
+  verify_replicated(tile.template replicate<64, 1>().eval(), tile);
+}
+
 template <typename Scalar>
 void replicate_inner_axis() {
   using ColArray = Array<Scalar, Dynamic, Dynamic, ColMajor>;
@@ -406,6 +479,9 @@ EIGEN_DECLARE_TEST(array_replicate) {
   CALL_SUBTEST_8(replicate_inner_axis_packets<std::uint32_t>());
   CALL_SUBTEST_8(replicate_inner_axis_packets<std::complex<float>>());
   CALL_SUBTEST_8(replicate_signed_zero_nan<double>());
+  CALL_SUBTEST_9(check_replicate_assignment_selection<float>());
+  CALL_SUBTEST_9(check_replicate_assignment_selection<double>());
+  CALL_SUBTEST_9(check_replicate_assignment_selection<std::complex<float>>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(replicate(Matrix<float, 1, 1>()));
     CALL_SUBTEST_2(replicate(Vector2f()));
@@ -426,5 +502,12 @@ EIGEN_DECLARE_TEST(array_replicate) {
     // Unsigned, because the sums and products of full-range random values overflow.
     CALL_SUBTEST_8(replicate_inner_axis<std::uint32_t>());
     CALL_SUBTEST_8(replicate_inner_axis<std::complex<float>>());
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 2>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 3>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 8>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 17>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<double, 4>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<Eigen::half, 16>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<std::complex<float>, 3>()));
   }
 }

@@ -127,6 +127,42 @@ VectorwiseOp<ExpressionType, Direction>::replicate(Index factor) const {
       _expression(), Direction == Vertical ? factor : 1, Direction == Horizontal ? factor : 1);
 }
 
+namespace internal {
+
+// Selects a loop over the copies of a replicated fixed-size vector, which saves computing index % size for each
+// coefficient. It pays only if the ordinary assignment is not unrolled and a copy has more than two coefficients.
+template <typename Dst, typename Src, typename Functor>
+struct assign_copy_by_copy
+    : bool_constant<Dst::IsVectorAtCompileTime && (Src::NestedExpression::SizeAtCompileTime > 2) &&
+                    copy_using_evaluator_traits<evaluator<Dst>, evaluator<Src>, Functor>::Unrolling == NoUnrolling> {};
+
+template <typename Dst, typename ArgType, int RowFactor, int ColFactor, typename Functor>
+struct Assignment<
+    Dst, Replicate<ArgType, RowFactor, ColFactor>, Functor, Dense2Dense,
+    std::enable_if_t<assign_copy_by_copy<Dst, Replicate<ArgType, RowFactor, ColFactor>, Functor>::value>> {
+  using Src = Replicate<ArgType, RowFactor, ColFactor>;
+  static constexpr int Rows = ArgType::RowsAtCompileTime;
+  static constexpr int Cols = ArgType::ColsAtCompileTime;
+
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE constexpr void run(Dst& dst, const Src& src, const Functor& func) {
+    if (is_constant_evaluated())
+      call_dense_assignment_loop(dst, src, func);
+    else
+      run_copies(dst, src, func);
+  }
+
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void run_copies(Dst& dst, const Src& src, const Functor& func) {
+    const typename evaluator<Src>::ArgTypeNested arg(src.nestedExpression());
+    resize_if_allowed(dst, src, func);
+    for (Index i = 0; i < dst.size(); i += Rows * Cols) {
+      Block<Dst, Rows, Cols> copy(dst, Rows == 1 ? 0 : i, Cols == 1 ? 0 : i);
+      call_assignment_no_alias(copy, arg, func);
+    }
+  }
+};
+
+}  // end namespace internal
+
 }  // end namespace Eigen
 
 #endif  // EIGEN_REPLICATE_H
