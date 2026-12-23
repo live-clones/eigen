@@ -486,10 +486,10 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_run_overwrite(Index rows, Index 
   gemv_run_overwrite_impl<Gemv>(bool_constant<UseOverwrite>(), rows, cols, lhs, rhs, res, resIncr, alpha);
 }
 
-template <typename Gemv, typename LhsMapper, typename RhsMapper, typename ResScalar, typename Alpha>
+template <typename Gemv, bool Overwrite, typename LhsMapper, typename RhsMapper, typename ResScalar, typename Alpha>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_run(Index rows, Index cols, const LhsMapper& lhs, const RhsMapper& rhs,
-                                                    ResScalar* res, Index resIncr, Alpha alpha, bool overwrite) {
-  if (overwrite) {
+                                                    ResScalar* res, Index resIncr, Alpha alpha) {
+  EIGEN_IF_CONSTEXPR (Overwrite) {
     gemv_run_overwrite<Gemv>(rows, cols, lhs, rhs, res, resIncr, alpha);
   } else {
     Gemv::run(rows, cols, lhs, rhs, res, resIncr, alpha);
@@ -499,13 +499,12 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_run(Index rows, Index cols, cons
 // The caller has already established commutative coefficient multiplication.
 template <int StorageOrder, bool BlasCompatible>
 struct gemv_dense_selector<OnTheLeft, StorageOrder, BlasCompatible> {
-  template <typename Lhs, typename Rhs, typename Dest>
-  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha,
-                  bool overwrite = false) {
+  template <bool Overwrite = false, typename Lhs, typename Rhs, typename Dest>
+  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     Transpose<Dest> destT(dest);
     enum { OtherStorageOrder = StorageOrder == RowMajor ? ColMajor : RowMajor };
-    gemv_dense_selector<OnTheRight, OtherStorageOrder, BlasCompatible>::run(rhs.transpose(), lhs.transpose(), destT,
-                                                                            alpha, overwrite);
+    gemv_dense_selector<OnTheRight, OtherStorageOrder, BlasCompatible>::template run<Overwrite>(
+        rhs.transpose(), lhs.transpose(), destT, alpha);
   }
 };
 
@@ -601,50 +600,49 @@ EIGEN_DONT_INLINE void gemv_run_buffered_dest(std::true_type, Index rows, Index 
   destPolicy.store_product(dest, product, overwrite);
 }
 
-template <typename Gemv, typename LhsMapper, typename RhsMapper, typename Dest>
+template <typename Gemv, bool Overwrite, typename LhsMapper, typename RhsMapper, typename Dest>
 EIGEN_STRONG_INLINE void gemv_run_rowmajor_dest(std::true_type, Index rows, Index cols, const LhsMapper& lhs_mapper,
                                                 const RhsMapper& rhs_mapper, Dest& dest,
-                                                const typename Dest::Scalar& alpha, bool overwrite) {
-  gemv_run<Gemv>(rows, cols, lhs_mapper, rhs_mapper, dest.data(), dest.rowStride(), alpha, overwrite);
+                                                const typename Dest::Scalar& alpha) {
+  gemv_run<Gemv, Overwrite>(rows, cols, lhs_mapper, rhs_mapper, dest.data(), dest.rowStride(), alpha);
 }
 
-template <typename Gemv, typename LhsMapper, typename RhsMapper, typename Dest>
+template <typename Gemv, bool Overwrite, typename LhsMapper, typename RhsMapper, typename Dest>
 EIGEN_STRONG_INLINE void gemv_run_rowmajor_dest(std::false_type, Index rows, Index cols, const LhsMapper& lhs_mapper,
                                                 const RhsMapper& rhs_mapper, Dest& dest,
-                                                const typename Dest::Scalar& alpha, bool overwrite) {
+                                                const typename Dest::Scalar& alpha) {
   using ResScalar = typename Dest::Scalar;
   gemv_run_buffered_dest<Gemv>(std::true_type(), rows, cols, lhs_mapper, rhs_mapper, dest,
-                               gemv_destination_policy<ResScalar, ResScalar, false, false>(alpha), overwrite);
+                               gemv_destination_policy<ResScalar, ResScalar, false, false>(alpha), Overwrite);
 }
 
 // Tag-dispatched for C++14 instantiation safety; outlined to keep cold RHS scratch buffers off the fast-path frame.
-template <typename Gemv, typename RhsVector, typename LhsMapper, typename Dest>
+template <typename Gemv, bool Overwrite, typename RhsVector, typename LhsMapper, typename Dest>
 EIGEN_STRONG_INLINE void gemv_run_buffered_rhs(std::true_type, Index, Index, const LhsMapper&,
                                                const typename RhsVector::Scalar*, Index, Dest&,
-                                               const typename Dest::Scalar&, bool) {
+                                               const typename Dest::Scalar&) {
   eigen_internal_assert(false && "should never be called");
 }
 
 // Takes the vector as a pointer and a stride: a reference to the expression would force the caller to store it.
-template <typename Gemv, typename RhsVector, typename LhsMapper, typename Dest>
+template <typename Gemv, bool Overwrite, typename RhsVector, typename LhsMapper, typename Dest>
 EIGEN_DONT_INLINE void gemv_run_buffered_rhs(std::false_type, Index rows, Index cols, const LhsMapper& lhs_mapper,
                                              const typename RhsVector::Scalar* rhs, Index rhsIncr, Dest& dest,
-                                             const typename Dest::Scalar& alpha, bool overwrite) {
+                                             const typename Dest::Scalar& alpha) {
   using RhsScalar = typename RhsVector::Scalar;
   using RhsMapper = const_blas_data_mapper<RhsScalar, Index, ColMajor>;
   using RhsMap = Map<const typename RhsVector::PlainObject, Unaligned, InnerStride<>>;
   gemv_static_vector_if<RhsScalar, RhsVector::SizeAtCompileTime, RhsVector::MaxSizeAtCompileTime, true> static_rhs;
   ei_declare_aligned_stack_constructed_variable(RhsScalar, tempRhsPtr, cols, static_rhs.data());
   gemv_prepare_rhs<false>(RhsMap(rhs, cols, InnerStride<>(rhsIncr)), tempRhsPtr);
-  gemv_run_rowmajor_dest<Gemv>(bool_constant<has_direct_access<Dest>::value>(), rows, cols, lhs_mapper,
-                               RhsMapper(tempRhsPtr, 1), dest, alpha, overwrite);
+  gemv_run_rowmajor_dest<Gemv, Overwrite>(bool_constant<has_direct_access<Dest>::value>(), rows, cols, lhs_mapper,
+                                          RhsMapper(tempRhsPtr, 1), dest, alpha);
 }
 
 template <>
 struct gemv_dense_selector<OnTheRight, ColMajor, true> {
-  template <typename Lhs, typename Rhs, typename Dest>
-  static inline void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha,
-                         bool overwrite = false) {
+  template <bool Overwrite = false, typename Lhs, typename Rhs, typename Dest>
+  static inline void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     using LhsScalar = typename Lhs::Scalar;
     using RhsScalar = typename Rhs::Scalar;
     using ResScalar = typename Dest::Scalar;
@@ -666,7 +664,7 @@ struct gemv_dense_selector<OnTheRight, ColMajor, true> {
         Lhs::ColsAtCompileTime == Dynamic && DoubleScalars && Dest::InnerStrideAtCompileTime != 1;
     if (gemv_single_column<EnableSingleColumn, LhsBlasTraits::NeedToConjugate, RhsBlasTraits::NeedToConjugate>::run(
             actualLhs, actualRhs, actualAlpha, dest,
-            Dest::InnerStrideAtCompileTime != Dynamic || !gemv_direct_dest<Dest>::has_unit_stride(dest), overwrite))
+            Dest::InnerStrideAtCompileTime != Dynamic || !gemv_direct_dest<Dest>::has_unit_stride(dest), Overwrite))
       return;
 
     // make sure Dest is a compile-time vector type (bug 1166)
@@ -688,20 +686,20 @@ struct gemv_dense_selector<OnTheRight, ColMajor, true> {
     const RhsMapper rhs_mapper(actualRhs.data(), actualRhs.innerStride());
     gemv_destination_policy<RhsScalar, ResScalar, EvalToDestAtCompileTime, ComplexByReal> destPolicy(actualAlpha);
     if (!MightCannotUseDest || (destPolicy.alpha_is_compatible() && gemv_direct_dest<Dest>::has_unit_stride(dest))) {
-      gemv_run<Gemv>(actualLhs.rows(), actualLhs.cols(), lhs_mapper, rhs_mapper, gemv_direct_dest<Dest>::data(dest),
-                     Index(1), get_factor<ResScalar, RhsScalar>::run(actualAlpha), overwrite);
+      gemv_run<Gemv, Overwrite>(actualLhs.rows(), actualLhs.cols(), lhs_mapper, rhs_mapper,
+                                gemv_direct_dest<Dest>::data(dest), Index(1),
+                                get_factor<ResScalar, RhsScalar>::run(actualAlpha));
     } else {
       gemv_run_buffered_dest<Gemv>(bool_constant<MightCannotUseDest>(), actualLhs.rows(), actualLhs.cols(), lhs_mapper,
-                                   rhs_mapper, dest, destPolicy, overwrite);
+                                   rhs_mapper, dest, destPolicy, Overwrite);
     }
   }
 };
 
 template <>
 struct gemv_dense_selector<OnTheRight, RowMajor, true> {
-  template <typename Lhs, typename Rhs, typename Dest>
-  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha,
-                  bool overwrite = false) {
+  template <bool Overwrite = false, typename Lhs, typename Rhs, typename Dest>
+  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     using LhsScalar = typename Lhs::Scalar;
     using RhsScalar = typename Rhs::Scalar;
     using ResScalar = typename Dest::Scalar;
@@ -723,7 +721,7 @@ struct gemv_dense_selector<OnTheRight, RowMajor, true> {
                                         std::is_trivially_copyable<RhsScalar>::value &&
                                         std::is_trivially_copyable<ResScalar>::value;
     if (gemv_single_column<EnableSingleColumn, LhsBlasTraits::NeedToConjugate, RhsBlasTraits::NeedToConjugate>::run(
-            actualLhs, actualRhs, actualAlpha, dest, true, overwrite))
+            actualLhs, actualRhs, actualAlpha, dest, true, Overwrite))
       return;
 
     enum {
@@ -738,49 +736,48 @@ struct gemv_dense_selector<OnTheRight, RowMajor, true> {
     using Gemv = general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, LhsBlasTraits::NeedToConjugate,
                                                RhsScalar, RhsMapper, RhsBlasTraits::NeedToConjugate>;
     if (actualLhs.rows() == 0 || actualLhs.cols() == 0) {
-      if (overwrite && actualLhs.rows() > 0) dest.setZero();
+      if (Overwrite && actualLhs.rows() > 0) dest.setZero();
       return;
     }
     const LhsMapper lhs_mapper(actualLhs.data(), actualLhs.outerStride());
     if (DirectlyUseRhs || actualRhs.innerStride() == 1) {
-      gemv_run_rowmajor_dest<Gemv>(bool_constant<has_direct_access<Dest>::value>(), actualLhs.rows(), actualLhs.cols(),
-                                   lhs_mapper, RhsMapper(actualRhs.data(), 1), dest, actualAlpha, overwrite);
+      gemv_run_rowmajor_dest<Gemv, Overwrite>(bool_constant<has_direct_access<Dest>::value>(), actualLhs.rows(),
+                                              actualLhs.cols(), lhs_mapper, RhsMapper(actualRhs.data(), 1), dest,
+                                              actualAlpha);
     } else {
-      gemv_run_buffered_rhs<Gemv, ActualRhsTypeCleaned>(bool_constant<DirectlyUseRhs>(), actualLhs.rows(),
-                                                        actualLhs.cols(), lhs_mapper, actualRhs.data(),
-                                                        actualRhs.innerStride(), dest, actualAlpha, overwrite);
+      gemv_run_buffered_rhs<Gemv, Overwrite, ActualRhsTypeCleaned>(bool_constant<DirectlyUseRhs>(), actualLhs.rows(),
+                                                                   actualLhs.cols(), lhs_mapper, actualRhs.data(),
+                                                                   actualRhs.innerStride(), dest, actualAlpha);
     }
   }
 };
 
 template <>
 struct gemv_dense_selector<OnTheRight, ColMajor, false> {
-  template <typename Lhs, typename Rhs, typename Dest>
-  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha,
-                  bool overwrite = false) {
+  template <bool Overwrite = false, typename Lhs, typename Rhs, typename Dest>
+  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     EIGEN_STATIC_ASSERT((!nested_eval<Lhs, 1>::Evaluate),
                         EIGEN_INTERNAL_COMPILATION_ERROR_OR_YOU_MADE_A_PROGRAMMING_MISTAKE);
     // TODO: if rhs is large enough it might be beneficial to make sure that dest is sequentially stored in memory,
     // otherwise use a temp
     typename nested_eval<Rhs, 1>::type actual_rhs(rhs);
     const Index size = rhs.rows();
-    if (overwrite) dest.setZero();
+    EIGEN_IF_CONSTEXPR (Overwrite) dest.setZero();
     for (Index k = 0; k < size; ++k) dest.matrix() += internal::mul(alpha, actual_rhs.coeff(k)) * lhs.col(k);
   }
 };
 
 template <>
 struct gemv_dense_selector<OnTheRight, RowMajor, false> {
-  template <typename Lhs, typename Rhs, typename Dest>
-  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha,
-                  bool overwrite = false) {
+  template <bool Overwrite = false, typename Lhs, typename Rhs, typename Dest>
+  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     EIGEN_STATIC_ASSERT((!nested_eval<Lhs, 1>::Evaluate),
                         EIGEN_INTERNAL_COMPILATION_ERROR_OR_YOU_MADE_A_PROGRAMMING_MISTAKE);
     typename nested_eval<Rhs, Lhs::RowsAtCompileTime>::type actual_rhs(rhs);
     const Index rows = dest.rows();
     for (Index i = 0; i < rows; ++i) {
       const auto sum = (lhs.row(i).cwiseProduct(actual_rhs.transpose())).sum();
-      if (overwrite) dest.coeffRef(i) = typename Dest::Scalar(0);
+      EIGEN_IF_CONSTEXPR (Overwrite) dest.coeffRef(i) = typename Dest::Scalar(0);
       dest.coeffRef(i) += internal::mul(alpha, sum);
     }
   }

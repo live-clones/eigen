@@ -185,6 +185,7 @@ static void BM_GemvDynamicUnitStride(benchmark::State& state) {
   state.counters["GFLOPS"] = benchmark::Counter(gemvFlops<Scalar>(m, n), benchmark::Counter::kIsIterationInvariantRate,
                                                 benchmark::Counter::kIs1000);
 }
+
 // ---------- Size configurations ----------
 // All sizes refer to the stored matrix A (m rows, n cols).
 

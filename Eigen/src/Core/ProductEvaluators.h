@@ -576,20 +576,20 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndEvalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                    const Scalar& alpha) {
-    run(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>(), true);
+    run<true>(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>());
   }
 
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                   const Scalar& alpha) {
-    run(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>(), false);
+    run<false>(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>());
   }
 
  private:
-  template <typename Dest>
+  template <bool Overwrite, typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha,
-                                                        std::false_type, bool overwrite) {
-    if (overwrite) dst.setZero();
+                                                        std::false_type) {
+    EIGEN_IF_CONSTEXPR (Overwrite) dst.setZero();
     if (lhs.cols() == 0 || numext::is_exactly_zero(alpha) || blas_traits<Lhs>::hasZeroScalarFactor(lhs) ||
         blas_traits<Rhs>::hasZeroScalarFactor(rhs))
       return;
@@ -673,29 +673,27 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
     }
   }
 
-  template <typename Dest>
+  template <bool Overwrite, typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha,
-                                                        std::true_type, bool overwrite) {
+                                                        std::true_type) {
     // Fallback to inner product if both the lhs and rhs is a runtime vector.
     if (lhs.rows() == 1 && rhs.cols() == 1) {
       // Same zero-factor contract as the kernels below: a zero must not multiply the operands.
       if (lhs.cols() == 0 || numext::is_exactly_zero(alpha) || blas_traits<Lhs>::hasZeroScalarFactor(lhs) ||
           blas_traits<Rhs>::hasZeroScalarFactor(rhs)) {
-        if (overwrite) dst.coeffRef(0, 0) = typename Dest::Scalar(0);
+        EIGEN_IF_CONSTEXPR (Overwrite) dst.coeffRef(0, 0) = typename Dest::Scalar(0);
         return;
       }
       const Scalar dot_val = static_cast<Scalar>(lhs.row(0).conjugate().dot(rhs.col(0)));
-      if (overwrite) dst.coeffRef(0, 0) = typename Dest::Scalar(0);
+      EIGEN_IF_CONSTEXPR (Overwrite) dst.coeffRef(0, 0) = typename Dest::Scalar(0);
       dst.coeffRef(0, 0) += internal::mul(alpha, dot_val);
       return;
     }
     LhsNested actual_lhs(lhs);
     RhsNested actual_rhs(rhs);
-    internal::gemv_dense_selector<Side, (int(MatrixType::Flags) & RowMajorBit) ? RowMajor : ColMajor,
-                                  bool(internal::blas_traits<MatrixType>::HasUsableDirectAccess)>::run(actual_lhs,
-                                                                                                       actual_rhs, dst,
-                                                                                                       alpha,
-                                                                                                       overwrite);
+    using Selector = gemv_dense_selector<Side, (int(MatrixType::Flags) & RowMajorBit) ? RowMajor : ColMajor,
+                                         bool(blas_traits<MatrixType>::HasUsableDirectAccess)>;
+    Selector::template run<Overwrite>(actual_lhs, actual_rhs, dst, alpha);
   }
 };
 
