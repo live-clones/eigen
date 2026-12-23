@@ -929,7 +929,9 @@ struct TensorContractionEvaluatorBase {
     eigen_assert(mat_data != nullptr && vec_data != nullptr);
 
     using LhsMapper = internal::const_blas_data_mapper<MatScalar, Index, StorageOrder>;
-    using RhsMapper = internal::const_blas_data_mapper<VecScalar, Index, ColMajor>;
+    // Either order reads the vector with unit stride, but the BLAS and SME kernels match only the matrix's opposite.
+    using RhsMapper =
+        internal::const_blas_data_mapper<VecScalar, Index, (StorageOrder == RowMajor) ? ColMajor : RowMajor>;
     LhsMapper lhs(mat_data, mat_stride);
     RhsMapper rhs(vec_data, /*stride=*/1);
 
