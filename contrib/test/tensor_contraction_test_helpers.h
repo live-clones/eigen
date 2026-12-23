@@ -8,7 +8,6 @@
 #ifndef EIGEN_TENSOR_CONTRACTION_TEST_HELPERS_H
 #define EIGEN_TENSOR_CONTRACTION_TEST_HELPERS_H
 
-#include <cmath>
 #include <cstddef>
 #include <vector>
 
