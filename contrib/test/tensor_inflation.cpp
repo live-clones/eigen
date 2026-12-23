@@ -214,7 +214,22 @@ static void test_inflation_extent_overflow() {
 #endif
 }
 
+template <int Layout>
+static void test_wide_singleton_stride() {
+  Tensor<float, 2, Layout, int> input(1, 2);
+  input.setConstant(3.0f);
+  const array<long long, 2> strides{{1LL << 32, 2}};
+  const Tensor<float, 2, Layout, int> result = input.inflate(strides);
+  VERIFY_IS_EQUAL(result.dimension(0), 1);
+  VERIFY_IS_EQUAL(result.dimension(1), 3);
+  VERIFY_IS_EQUAL(result(0, 0), 3.0f);
+  VERIFY_IS_EQUAL(result(0, 1), 0.0f);
+  VERIFY_IS_EQUAL(result(0, 2), 3.0f);
+}
+
 EIGEN_DECLARE_TEST(tensor_inflation) {
+  CALL_SUBTEST(test_wide_singleton_stride<ColMajor>());
+  CALL_SUBTEST(test_wide_singleton_stride<RowMajor>());
   CALL_SUBTEST(test_inflation_extent_overflow<ColMajor>());
   CALL_SUBTEST(test_inflation_extent_overflow<RowMajor>());
   CALL_SUBTEST(test_inflation_of_slice<ColMajor>());

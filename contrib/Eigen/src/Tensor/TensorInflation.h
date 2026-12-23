@@ -105,14 +105,15 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
   //===--------------------------------------------------------------------===//
 
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
-      : m_impl(op.expression(), device), m_strides(op.strides()), m_device(device) {
+      : m_impl(op.expression(), device), m_device(device) {
     m_dimensions = m_impl.dimensions();
     // Expand each dimension to the inflated dimension.
     for (std::size_t i = 0; i < NumDims; ++i) {
-      m_dimensions[i] = m_dimensions[i] > 0
-                            ? internal::checked_extent_sum<Index>(
-                                  internal::checked_extent_product<Index>(m_dimensions[i] - 1, op.strides()[i]), 1)
-                            : 0;
+      const auto& stride = op.strides()[i];
+      const Index extent = m_dimensions[i];
+      m_dimensions[i] = internal::checked_inflated_extent<Index>(extent, stride);
+      // A singleton axis never advances, and its stride need not fit in Index.
+      m_strides[i] = extent <= 1 ? Index(1) : static_cast<Index>(stride);
     }
     // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
     if (internal::checked_array_prod(m_dimensions) == 0) {
@@ -125,23 +126,8 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
       m_fastStrides[i] = internal::TensorIntDivisor<Index>(m_strides[i]);
     }
 
-    const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_outputStrides[0] = 1;
-      m_inputStrides[0] = 1;
-      for (std::size_t i = 1; i < NumDims; ++i) {
-        m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
-        m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
-      }
-    } else {  // RowMajor
-      m_outputStrides[NumDims - 1] = 1;
-      m_inputStrides[NumDims - 1] = 1;
-      for (std::size_t i = NumDims; i > 1;) {
-        --i;
-        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
-        m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
-      }
-    }
+    m_inputStrides = internal::strides_impl<Layout, Index, NumDims>(m_impl.dimensions());
+    m_outputStrides = internal::strides<Layout>(m_dimensions);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -369,7 +355,7 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
   array<Index, NumDims> m_outputStrides;
   array<Index, NumDims> m_inputStrides;
   TensorEvaluator<ArgType, Device> m_impl;
-  const Strides m_strides;
+  array<Index, NumDims> m_strides;
   array<internal::TensorIntDivisor<Index>, NumDims> m_fastStrides;
   const Device EIGEN_DEVICE_REF m_device;
 

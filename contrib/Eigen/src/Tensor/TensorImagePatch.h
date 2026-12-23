@@ -229,48 +229,10 @@ struct TensorEvaluator<const TensorImagePatchOp<Rows, Cols, ArgType>, Device> {
     m_patch_rows_eff = internal::checked_inflated_extent<Index>(patch_rows, m_in_row_strides);
     m_patch_cols_eff = internal::checked_inflated_extent<Index>(patch_cols, m_in_col_strides);
 
-    if (op.padding_explicit()) {
-      m_outputRows = internal::checked_window_count<Index>(m_input_rows_eff, m_patch_rows_eff, m_row_strides,
-                                                           op.padding_top(), op.padding_bottom());
-      m_outputCols = internal::checked_window_count<Index>(m_input_cols_eff, m_patch_cols_eff, m_col_strides,
-                                                           op.padding_left(), op.padding_right());
-      m_rowPaddingTop = op.padding_top();
-      m_colPaddingLeft = op.padding_left();
-      // Validates that the last window's extent fits in an Index.
-      internal::checked_window_overhang<Index>(m_outputRows, m_row_strides, m_patch_rows_eff, m_input_rows_eff);
-      internal::checked_window_overhang<Index>(m_outputCols, m_col_strides, m_patch_cols_eff, m_input_cols_eff);
-    } else {
-      // Computing padding from the type
-      switch (op.padding_type()) {
-        case PADDING_VALID:
-          m_outputRows = internal::checked_window_count<Index>(m_input_rows_eff, m_patch_rows_eff, m_row_strides);
-          m_outputCols = internal::checked_window_count<Index>(m_input_cols_eff, m_patch_cols_eff, m_col_strides);
-          // Calculate the padding
-          m_rowPaddingTop = internal::checked_window_overhang<Index>(m_outputRows, m_row_strides, m_patch_rows_eff,
-                                                                     m_input_rows_eff) /
-                            2;
-          m_colPaddingLeft = internal::checked_window_overhang<Index>(m_outputCols, m_col_strides, m_patch_cols_eff,
-                                                                      m_input_cols_eff) /
-                             2;
-          break;
-        case PADDING_SAME:
-          // ceil(input / stride): the positions of a window of one coefficient.
-          m_outputRows = internal::checked_window_count<Index>(m_input_rows_eff, Index(1), m_row_strides);
-          m_outputCols = internal::checked_window_count<Index>(m_input_cols_eff, Index(1), m_col_strides);
-          // Half the overhang, clipped at 0 as TensorFlow does.
-          m_rowPaddingTop = internal::checked_window_overhang<Index>(m_outputRows, m_row_strides, m_patch_rows_eff,
-                                                                     m_input_rows_eff) /
-                            2;
-          m_colPaddingLeft = internal::checked_window_overhang<Index>(m_outputCols, m_col_strides, m_patch_cols_eff,
-                                                                      m_input_cols_eff) /
-                             2;
-          break;
-        default:
-          eigen_assert(false && "unexpected padding");
-          m_outputCols = 0;  // Silence the uninitialized warning.
-          m_outputRows = 0;  // Silence the uninitialized warning.
-      }
-    }
+    m_outputRows = internal::checked_patch_axis(op.padding_type(), m_input_rows_eff, m_patch_rows_eff, m_row_strides,
+                                                op.padding_top(), op.padding_bottom(), m_rowPaddingTop);
+    m_outputCols = internal::checked_patch_axis(op.padding_type(), m_input_cols_eff, m_patch_cols_eff, m_col_strides,
+                                                op.padding_left(), op.padding_right(), m_colPaddingLeft);
     eigen_assert(m_outputRows > 0);
     eigen_assert(m_outputCols > 0);
 

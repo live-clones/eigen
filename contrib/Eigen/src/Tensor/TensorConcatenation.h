@@ -161,28 +161,9 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
       return;
     }
 
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_leftStrides[0] = 1;
-      m_rightStrides[0] = 1;
-      m_outputStrides[0] = 1;
-
-      for (std::size_t j = 1; j < NumDims; ++j) {
-        m_leftStrides[j] = m_leftStrides[j - 1] * lhs_dims[j - 1];
-        m_rightStrides[j] = m_rightStrides[j - 1] * rhs_dims[j - 1];
-        m_outputStrides[j] = m_outputStrides[j - 1] * m_dimensions[j - 1];
-      }
-    } else {
-      m_leftStrides[NumDims - 1] = 1;
-      m_rightStrides[NumDims - 1] = 1;
-      m_outputStrides[NumDims - 1] = 1;
-
-      for (std::size_t j = NumDims; j > 1;) {
-        --j;
-        m_leftStrides[j - 1] = m_leftStrides[j] * lhs_dims[j];
-        m_rightStrides[j - 1] = m_rightStrides[j] * rhs_dims[j];
-        m_outputStrides[j - 1] = m_outputStrides[j] * m_dimensions[j];
-      }
-    }
+    m_leftStrides = internal::strides<Layout>(lhs_dims);
+    m_rightStrides = internal::strides<Layout>(rhs_dims);
+    m_outputStrides = internal::strides<Layout>(m_dimensions);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }

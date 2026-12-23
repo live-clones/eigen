@@ -382,44 +382,8 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
       }
     }
 
-    initStrides(m_impl.dimensions(), op.sizes());
-  }
-
-  template <int ND = NumDims>
-  EIGEN_STRONG_INLINE std::enable_if_t<ND == 0, void> initStrides(
-      const typename TensorEvaluator<ArgType, Device>::Dimensions& /*input_dims*/, const Sizes& /*output_dims*/) {}
-
-  template <int ND = NumDims>
-  EIGEN_STRONG_INLINE std::enable_if_t<(ND > 0), void> initStrides(
-      const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims, const Sizes& output_dims) {
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_inputStrides[0] = 1;
-      for (std::size_t i = 1; i < ND; ++i) {
-        m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
-      }
-
-      // Don't initialize m_fastOutputStrides[0] since it won't ever be accessed.
-      m_outputStrides[0] = 1;
-      for (std::size_t i = 1; i < ND; ++i) {
-        m_outputStrides[i] = m_outputStrides[i - 1] * output_dims[i - 1];
-        m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
-      }
-    } else {
-      m_inputStrides[ND - 1] = 1;
-      for (std::size_t i = ND; i > 1;) {
-        --i;
-        m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
-      }
-
-      // Don't initialize m_fastOutputStrides[NumDims-1] since it won't ever be accessed.
-      m_outputStrides[ND - 1] = 1;
-      for (std::size_t i = ND; i > 1;) {
-        --i;
-        m_outputStrides[i - 1] = m_outputStrides[i] * output_dims[i];
-        m_fastOutputStrides[i - 1] =
-            internal::TensorIntDivisor<Index>(m_outputStrides[i - 1] > 0 ? m_outputStrides[i - 1] : 1);
-      }
-    }
+    m_inputStrides = internal::strides_impl<Layout, Index, NumDims>(m_impl.dimensions());
+    m_outputStrides = internal::strides<Layout>(op.sizes(), m_fastOutputStrides);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }

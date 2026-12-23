@@ -28,27 +28,27 @@ class TensorBlockIO;
 // TODO(ezhulenev): We compute strides many times in different evaluators, use
 // this function instead everywhere.
 template <int Layout, typename IndexType, int NumDims, typename Dimensions>
-EIGEN_ALWAYS_INLINE std::enable_if_t<NumDims == 0, DSizes<IndexType, NumDims>> strides_impl(
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::enable_if_t<NumDims == 0, DSizes<IndexType, NumDims>> strides_impl(
     const Dimensions& /*dimensions*/) {
   DSizes<IndexType, NumDims> strides;
   return strides;
 }
 
 template <int Layout, typename IndexType, int NumDims, typename Dimensions>
-EIGEN_ALWAYS_INLINE std::enable_if_t<(NumDims > 0), DSizes<IndexType, NumDims>> strides_impl(
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::enable_if_t<(NumDims > 0), DSizes<IndexType, NumDims>> strides_impl(
     const Dimensions& dimensions) {
   DSizes<IndexType, NumDims> strides;
   // TODO(ezhulenev): Benchmark whether template-unrolling this loop is beneficial.
   EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
     strides[0] = 1;
     for (std::size_t i = 1; i < NumDims; ++i) {
-      strides[i] = strides[i - 1] * dimension_at(dimensions, i - 1);
+      strides[i] = strides[i - 1] * static_cast<IndexType>(dimension_at(dimensions, i - 1));
     }
   } else {
     strides[NumDims - 1] = 1;
     for (std::size_t i = NumDims; i > 1;) {
       --i;
-      strides[i - 1] = strides[i] * dimension_at(dimensions, i);
+      strides[i - 1] = strides[i] * static_cast<IndexType>(dimension_at(dimensions, i));
     }
   }
 

@@ -112,28 +112,8 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
       m_is_identity &= axis == i;
     }
 
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_unshuffledInputStrides[0] = 1;
-      m_outputStrides[0] = 1;
-
-      for (std::size_t i = 1; i < NumDims; ++i) {
-        m_unshuffledInputStrides[i] = m_unshuffledInputStrides[i - 1] * input_dims[i - 1];
-        m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
-        m_fastOutputStrides[i] =
-            internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : Index(1));
-      }
-    } else {
-      m_unshuffledInputStrides[NumDims - 1] = 1;
-      m_outputStrides[NumDims - 1] = 1;
-      for (std::size_t i = NumDims; i > 1;) {
-        --i;
-        m_unshuffledInputStrides[i - 1] = m_unshuffledInputStrides[i] * input_dims[i];
-        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
-        m_fastOutputStrides[i - 1] =
-            internal::TensorIntDivisor<Index>(m_outputStrides[i - 1] > 0 ? m_outputStrides[i - 1] : Index(1));
-      }
-    }
-
+    m_unshuffledInputStrides = internal::strides_impl<Layout, Index, NumDims>(input_dims);
+    m_outputStrides = internal::strides<Layout>(m_dimensions, m_fastOutputStrides);
     for (std::size_t i = 0; i < NumDims; ++i) {
       m_inputStrides[i] = m_unshuffledInputStrides[static_cast<std::size_t>(m_shuffle[i])];
     }

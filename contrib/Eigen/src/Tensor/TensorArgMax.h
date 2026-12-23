@@ -182,7 +182,6 @@ struct TensorEvaluator<const TensorPairReducerOp<ReduceOp, Dims, ArgType>, Devic
                                               Device>::Dimensions;
   using InputDimensions = typename TensorEvaluator<const TensorIndexPairOp<ArgType>, Device>::Dimensions;
   static constexpr int NumDims = internal::array_size<InputDimensions>::value;
-  using StrideDims = array<Index, NumDims>;
   using Storage = StorageMemory<CoeffReturnType, Device>;
   using EvaluatorPointerType = typename Storage::Type;
 
@@ -203,18 +202,18 @@ struct TensorEvaluator<const TensorPairReducerOp<ReduceOp, Dims, ArgType>, Devic
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_orig_impl(op.expression(), device),
         m_impl(op.expression().index_pairs().reduce(op.reduce_dims(), op.reduce_op()), device),
-        m_return_dim(op.return_dim()) {
-    gen_strides(m_orig_impl.dimensions(), m_strides);
-    EIGEN_IF_CONSTEXPR (Layout == static_cast<int>(ColMajor)) {
-      const Index total_size = internal::array_prod(m_orig_impl.dimensions());
-      m_stride_mod = (m_return_dim < NumDims - 1) ? m_strides[static_cast<std::size_t>(m_return_dim + 1)] : total_size;
-    } else {
-      const Index total_size = internal::array_prod(m_orig_impl.dimensions());
-      m_stride_mod = (m_return_dim > 0) ? m_strides[static_cast<std::size_t>(m_return_dim - 1)] : total_size;
+        m_flat_index(op.return_dim() == static_cast<Index>(-1)) {
+    const auto dim = static_cast<std::size_t>(op.return_dim());
+    eigen_assert((m_flat_index || dim < NumDims) && "Asking to convert index to a dimension outside of the rank");
+    const auto& dims = m_orig_impl.dimensions();
+    // An empty reduction keeps the initial index zero and has no coordinate to decode.
+    if (m_flat_index || dim >= NumDims || internal::dimension_at(dims, dim) == 0) {
+      m_stride_div = m_stride_mod = 1;
+      return;
     }
-    // If m_return_dim is not a valid index, returns 1 or this can crash on Windows.
-    m_stride_div =
-        (m_return_dim >= 0 && m_return_dim < NumDims) ? m_strides[static_cast<std::size_t>(m_return_dim)] : 1;
+    const auto strides = internal::strides_impl<Layout, Index, NumDims>(dims);
+    m_stride_div = strides[dim];
+    m_stride_mod = m_stride_div * static_cast<Index>(internal::dimension_at(dims, dim));
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_impl.dimensions(); }
@@ -234,45 +233,21 @@ struct TensorEvaluator<const TensorPairReducerOp<ReduceOp, Dims, ArgType>, Devic
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType coeff(Index index) const {
     const PairType v = m_impl.coeff(index);
-    return (m_return_dim < 0) ? v.first : (v.first % m_stride_mod) / m_stride_div;
+    return m_flat_index ? v.first : (v.first % m_stride_mod) / m_stride_div;
   }
 
   EIGEN_DEVICE_FUNC EvaluatorPointerType data() const { return nullptr; }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorOpCost costPerCoeff(bool vectorized) const {
     const double compute_cost =
-        1.0 + (m_return_dim < 0 ? 0.0 : (TensorOpCost::ModCost<Index>() + TensorOpCost::DivCost<Index>()));
+        1.0 + (m_flat_index ? 0.0 : (TensorOpCost::ModCost<Index>() + TensorOpCost::DivCost<Index>()));
     return m_orig_impl.costPerCoeff(vectorized) + m_impl.costPerCoeff(vectorized) + TensorOpCost(0, 0, compute_cost);
-  }
-
- private:
-  EIGEN_DEVICE_FUNC void gen_strides(const InputDimensions& dims, StrideDims& strides) {
-    if (m_return_dim < 0) {
-      return;  // Won't be using the strides.
-    }
-    eigen_assert(m_return_dim < NumDims && "Asking to convert index to a dimension outside of the rank");
-
-    // Calculate m_stride_div and m_stride_mod, which are used to
-    // calculate the value of an index w.r.t. the m_return_dim.
-    EIGEN_IF_CONSTEXPR (Layout == static_cast<int>(ColMajor)) {
-      strides[0] = 1;
-      for (std::size_t i = 1; i < NumDims; ++i) {
-        strides[i] = strides[i - 1] * dims[i - 1];
-      }
-    } else {
-      strides[NumDims - 1] = 1;
-      for (std::size_t i = NumDims; i > 1;) {
-        --i;
-        strides[i - 1] = strides[i] * dims[i];
-      }
-    }
   }
 
  protected:
   TensorEvaluator<const TensorIndexPairOp<ArgType>, Device> m_orig_impl;
   TensorEvaluator<const TensorReductionOp<ReduceOp, Dims, const TensorIndexPairOp<ArgType>>, Device> m_impl;
-  const Index m_return_dim;
-  StrideDims m_strides;
+  const bool m_flat_index;
   Index m_stride_mod;
   Index m_stride_div;
 };

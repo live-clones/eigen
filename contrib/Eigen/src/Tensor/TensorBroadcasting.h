@@ -147,22 +147,8 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       return;
     }
 
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_inputStrides[0] = 1;
-      m_outputStrides[0] = 1;
-      for (std::size_t i = 1; i < NumDims; ++i) {
-        m_inputStrides[i] = m_inputStrides[i - 1] * static_cast<Index>(internal::dimension_at(input_dims, i - 1));
-        m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
-      }
-    } else {
-      m_inputStrides[NumDims - 1] = 1;
-      m_outputStrides[NumDims - 1] = 1;
-      for (std::size_t i = NumDims; i > 1;) {
-        --i;
-        m_inputStrides[i - 1] = m_inputStrides[i] * static_cast<Index>(internal::dimension_at(input_dims, i));
-        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
-      }
-    }
+    m_inputStrides = internal::strides_impl<Layout, Index, NumDims>(input_dims);
+    m_outputStrides = internal::strides<Layout>(m_dimensions);
 
     if (input_dims[0] == 1) {
       oneByN = true;

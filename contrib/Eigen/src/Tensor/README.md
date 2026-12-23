@@ -1791,6 +1791,7 @@ short-circuiting, so may be significantly inefficient.
 Reduce a tensor using the `argmax()` operator.
 
 The resulting values are the indices of the largest elements along the specified dimension.
+If the reduced dimension has size zero, both `argmax` and `argmin` return zero for each output coefficient.
 
 Only a single `reduction_dim` is supported.
 

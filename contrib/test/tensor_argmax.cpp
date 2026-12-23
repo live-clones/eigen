@@ -253,7 +253,38 @@ static void test_argmin_dim() {
   }
 }
 
+template <int Layout>
+static void test_empty_reduction_axis() {
+  for (Index axis : {0, 1}) {
+    const Tensor<float, 2, Layout> input(axis == 0 ? 0 : 3, axis == 0 ? 3 : 0);
+    const Tensor<Index, 1, Layout> maximum = input.argmax(axis);
+    const Tensor<Index, 1, Layout> minimum = input.argmin(axis);
+    VERIFY_IS_EQUAL(maximum.size(), 3);
+    VERIFY_IS_EQUAL(minimum.size(), 3);
+    for (Index i = 0; i < 3; ++i) {
+      VERIFY_IS_EQUAL(maximum(i), 0);
+      VERIFY_IS_EQUAL(minimum(i), 0);
+    }
+  }
+}
+
+template <int Layout>
+static void test_unsigned_flat_index() {
+  Tensor<float, 2, Layout, unsigned> input(2, 2);
+  input.setZero();
+  input.data()[2] = -2;
+  input.data()[3] = 3;
+  const Tensor<unsigned, 0, Layout, unsigned> maximum = input.argmax();
+  const Tensor<unsigned, 0, Layout, unsigned> minimum = input.argmin();
+  VERIFY_IS_EQUAL(maximum(), 3u);
+  VERIFY_IS_EQUAL(minimum(), 2u);
+}
+
 EIGEN_DECLARE_TEST(tensor_argmax) {
+  CALL_SUBTEST(test_empty_reduction_axis<ColMajor>());
+  CALL_SUBTEST(test_empty_reduction_axis<RowMajor>());
+  CALL_SUBTEST(test_unsigned_flat_index<ColMajor>());
+  CALL_SUBTEST(test_unsigned_flat_index<RowMajor>());
   CALL_SUBTEST(test_simple_index_pairs<RowMajor>());
   CALL_SUBTEST(test_simple_index_pairs<ColMajor>());
   CALL_SUBTEST(test_argmax_pair_reducer<RowMajor>());

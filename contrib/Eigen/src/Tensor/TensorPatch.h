@@ -17,6 +17,21 @@
 namespace Eigen {
 
 namespace internal {
+
+// Compute the output extent and leading padding for one image or volume patch axis.
+template <typename Index>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index checked_patch_axis(PaddingType type, Index input, Index patch, Index stride,
+                                                               DenseIndex before, DenseIndex after, Index& padding) {
+  const bool same = type == PADDING_SAME;
+  eigen_assert(same || type == PADDING_VALID);
+  // SAME has ceil(input / stride) positions. Automatic padding has zero explicit margins.
+  const Index count = checked_window_count<Index>(input, same ? Index(1) : patch, stride, before, after);
+  // Validate the last window even when the padding is explicit.
+  const Index overhang = checked_window_overhang(count, stride, patch, input);
+  padding = same ? overhang / 2 : static_cast<Index>(before);
+  return count;
+}
+
 template <typename PatchDim, typename XprType>
 struct traits<TensorPatchOp<PatchDim, XprType> > : traits<XprType> {
   using Scalar = typename XprType::Scalar;
@@ -126,31 +141,9 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
       return;
     }
 
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_inputStrides[0] = 1;
-      m_patchStrides[0] = 1;
-      for (std::size_t i = 1; i + 1 < NumDims; ++i) {
-        m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
-        m_patchStrides[i] = m_patchStrides[i - 1] * patch_counts[i - 1];
-      }
-      m_outputStrides[0] = 1;
-      for (std::size_t i = 1; i < NumDims; ++i) {
-        m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
-      }
-    } else {
-      m_inputStrides[NumDims - 2] = 1;
-      m_patchStrides[NumDims - 2] = 1;
-      for (std::size_t i = NumDims - 1; i > 1;) {
-        --i;
-        m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
-        m_patchStrides[i - 1] = m_patchStrides[i] * patch_counts[i];
-      }
-      m_outputStrides[NumDims - 1] = 1;
-      for (std::size_t i = NumDims; i > 1;) {
-        --i;
-        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
-      }
-    }
+    m_inputStrides = internal::strides_impl<Layout, Index, NumDims - 1>(input_dims);
+    m_patchStrides = internal::strides<Layout>(patch_counts);
+    m_outputStrides = internal::strides<Layout>(m_dimensions);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }

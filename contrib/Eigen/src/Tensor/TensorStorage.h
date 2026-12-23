@@ -137,8 +137,7 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
 
  private:
   EIGEN_DEVICE_FUNC static T* allocate(Index count) {
-    // The allocator checks the byte count only after conversion to size_t.
-    const std::size_t size = internal::checked_extent_product<std::size_t>(1, count);
+    const auto size = internal::checked_tensor_dimension<std::size_t>(count);
     return internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(size);
   }
 
