@@ -321,20 +321,37 @@ struct TransposeWord {
   unsigned char bytes[kBytes];
 };
 
-// A tile only moves bits, so the element width selects the packets; void selects none. The packets of the scalar must
-// specialize ptranspose(PacketBlock<Packet, N>&): the generic fallback in GenericPacketMath.h is a no-op.
+// The scalar of the packets that move a Scalar in a tile; void for none. The packets must specialize
+// ptranspose(PacketBlock<Packet, N>&): the generic fallback in GenericPacketMath.h is a no-op. A tile only moves bits,
+// so the element width selects the packets where ploadu and pstoreu may alias any type and take any byte address.
+// Elsewhere a Scalar needs packets of its own.
 template <typename Scalar, size_t kBytes = sizeof(Scalar)>
 struct transpose_packet_scalar {
   using type = void;
 };
+#if defined(EIGEN_VECTORIZE_SSE2)
 template <typename Scalar>
 struct transpose_packet_scalar<Scalar, 4> {
   using type = float;
 };
-#if defined(EIGEN_VECTORIZE_NEON) || defined(EIGEN_VECTORIZE_SME)
+template <typename Scalar>
+struct transpose_packet_scalar<Scalar, 8> {
+  using type = double;
+};
+#if defined(EIGEN_VECTORIZE_AVX)
+template <typename Scalar>
+struct transpose_packet_scalar<Scalar, 16> {
+  using type = std::complex<double>;
+};
+#endif
+#elif EIGEN_ARCH_ARM64 && (defined(EIGEN_VECTORIZE_NEON) || defined(EIGEN_VECTORIZE_SME))
 template <typename Scalar>
 struct transpose_packet_scalar<Scalar, 2> {
   using type = numext::uint16_t;
+};
+template <typename Scalar>
+struct transpose_packet_scalar<Scalar, 4> {
+  using type = float;
 };
 // Tiles of two-lane packets do not beat the staged tile of a compiler that vectorizes it.
 template <typename Scalar>
@@ -342,15 +359,17 @@ struct transpose_packet_scalar<Scalar, 8> {
   using type = std::conditional_t<std::is_same<Scalar, double>::value, double, void>;
 };
 #else
-template <typename Scalar>
-struct transpose_packet_scalar<Scalar, 8> {
+template <>
+struct transpose_packet_scalar<float> {
+  using type = float;
+};
+template <>
+struct transpose_packet_scalar<double> {
   using type = double;
 };
-#endif
-#if defined(EIGEN_VECTORIZE_AVX)
-template <typename Scalar>
-struct transpose_packet_scalar<Scalar, 16> {
-  using type = std::complex<double>;
+template <>
+struct transpose_packet_scalar<numext::int32_t> {
+  using type = numext::int32_t;
 };
 #endif
 
