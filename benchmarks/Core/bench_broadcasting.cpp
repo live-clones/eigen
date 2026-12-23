@@ -229,13 +229,14 @@ static void BM_RowBroadcastSubExp(benchmark::State& state) {
 }
 
 // Inner-axis replication of a run-time sized tile: a broadcast (1), packets that mostly wrap around (3, 4, 7) and
-// packets that are slices of the tile (16, 32).
-template <typename Scalar>
+// packets that are slices of the tile (16, 32). A tile of a compile-time size is assigned copy by copy.
+template <typename Tile>
 static void BM_InnerReplicate(benchmark::State& state) {
+  using Scalar = typename Tile::Scalar;
   const Index tile = state.range(0);
   const Index reps = (4096 + tile - 1) / tile;
   const Index total = tile * reps;
-  Array<Scalar, Dynamic, 1> tile_arr = Array<Scalar, Dynamic, 1>::Random(tile);
+  Tile tile_arr = Tile::Random(tile);
   Array<Scalar, Dynamic, 1> out = tile_arr.replicate(reps, 1);
   for (Index i = 0; i < total; ++i) {
     if (out(i) != tile_arr(i % tile)) {
@@ -252,7 +253,8 @@ static void BM_InnerReplicate(benchmark::State& state) {
   state.SetBytesProcessed(state.iterations() * total * sizeof(Scalar));
 }
 
-// The same for a compile-time sized tile, which the evaluator leaves to the compiler.
+// Four copies of a compile-time sized tile. The assignment is unrolled for small results, and it goes copy by copy for
+// larger vectors.
 template <typename Scalar, int Rows, int Cols>
 static void BM_InnerReplicateFixed(benchmark::State& state) {
   Matrix<Scalar, Rows, Cols, ColMajor> tile = Matrix<Scalar, Rows, Cols, ColMajor>::Random();
@@ -296,7 +298,11 @@ BENCHMARK(BM_ColwiseBroadcastSubExp<float>) BROADCAST_SIZES ->Name("ColwiseBroad
 BENCHMARK(BM_PerColBroadcastSubExp<float>) BROADCAST_SIZES ->Name("PerColBroadcastSubExp_float");
 BENCHMARK(BM_RowBroadcastSubExp<Matrix<float, 1, Dynamic>>) BROADCAST_SIZES ->Name("RowwiseBroadcastSubExp_float");
 BENCHMARK(BM_RowBroadcastSubExp<Matrix<float, Dynamic, Dynamic, ColMajor>>) BROADCAST_SIZES ->Name("InnerBroadcastSubExp_float");
-BENCHMARK(BM_InnerReplicate<float>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_float");
+BENCHMARK(BM_InnerReplicate<Array<float, Dynamic, 1>>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 3, 1>>) ->Arg(3) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 4, 1>>) ->Arg(4) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 7, 1>>) ->Arg(7) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 16, 1>>) ->Arg(16) ->Name("InnerReplicateTile_float");
 BENCHMARK(BM_InnerReplicateFixed<float, 3, 1>) ->Name("InnerReplicateFixed_float_3x1");
 BENCHMARK(BM_InnerReplicateFixed<float, 4, 1>) ->Name("InnerReplicateFixed_float_4x1");
 BENCHMARK(BM_InnerReplicateFixed<float, 2, 8>) ->Name("InnerReplicateFixed_float_2x8");
@@ -319,7 +325,11 @@ BENCHMARK(BM_ColwiseBroadcastSubExp<double>) BROADCAST_SIZES ->Name("ColwiseBroa
 BENCHMARK(BM_PerColBroadcastSubExp<double>) BROADCAST_SIZES ->Name("PerColBroadcastSubExp_double");
 BENCHMARK(BM_RowBroadcastSubExp<Matrix<double, 1, Dynamic>>) BROADCAST_SIZES ->Name("RowwiseBroadcastSubExp_double");
 BENCHMARK(BM_RowBroadcastSubExp<Matrix<double, Dynamic, Dynamic, ColMajor>>) BROADCAST_SIZES ->Name("InnerBroadcastSubExp_double");
-BENCHMARK(BM_InnerReplicate<double>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_double");
+BENCHMARK(BM_InnerReplicate<Array<double, Dynamic, 1>>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 3, 1>>) ->Arg(3) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 4, 1>>) ->Arg(4) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 7, 1>>) ->Arg(7) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 16, 1>>) ->Arg(16) ->Name("InnerReplicateTile_double");
 BENCHMARK(BM_InnerReplicateFixed<double, 3, 1>) ->Name("InnerReplicateFixed_double_3x1");
 BENCHMARK(BM_InnerReplicateFixed<double, 4, 1>) ->Name("InnerReplicateFixed_double_4x1");
 BENCHMARK(BM_InnerReplicateFixed<double, 2, 8>) ->Name("InnerReplicateFixed_double_2x8");
