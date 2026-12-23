@@ -34,7 +34,7 @@ void matrixRedux(const MatrixType& m) {
   Matrix<Scalar, MatrixType::RowsAtCompileTime, MatrixType::RowsAtCompileTime> m2(rows, rows);
   m2.setRandom();
   // Prevent overflows for integer types.
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     Scalar kMaxVal = Scalar(8);
     m1.array() = m1.array() - kMaxVal * (m1.array() / kMaxVal);
     m2.array() = m2.array() - kMaxVal * (m2.array() / kMaxVal);
@@ -127,7 +127,7 @@ void vectorRedux(const VectorType& w) {
   VectorType v = VectorType::Random(size);
   // Vectors have at most 100 entries, so a fixed spread around 1 keeps their products normal.
   VectorType v_for_prod = VectorType::Ones(size) + Scalar(0.2) * v;
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     Scalar kMaxVal = Scalar(8);
     v.array() = v.array() - kMaxVal * (v.array() / kMaxVal);
     v_for_prod = VectorType::Ones(size) + Scalar(0.2) * v;

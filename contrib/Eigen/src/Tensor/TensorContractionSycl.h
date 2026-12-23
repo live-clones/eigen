@@ -1154,7 +1154,7 @@ struct GeneralVectorTensor {
         }
         // moving to next 16 by 16 block to get the next 16 reduced elements
         out_scratch_ptr += (Properties::LocalThreadSizeNC * Properties::LocalThreadSizeC);
-        if (!(is_internal_block)) global_final_offset += Properties::LocalThreadSizeNC;
+        EIGEN_IF_CONSTEXPR (!(is_internal_block)) global_final_offset += Properties::LocalThreadSizeNC;
       }
     }
   }

@@ -262,7 +262,7 @@ void bdcsvd_small_input_full_unitary(Index rows, Index cols) {
   BDCSVD<MatrixType, Options> svd(rows, cols);
   // Preallocated, compute() does not allocate. JacobiSVD does for an input with a fixed number of rows.
   const bool preallocates = MatrixType::RowsAtCompileTime == Dynamic;
-  if (preallocates) internal::set_is_malloc_allowed(false);
+  EIGEN_IF_CONSTEXPR (preallocates) internal::set_is_malloc_allowed(false);
   svd.compute(a);
   internal::set_is_malloc_allowed(true);
   verify(svd, a);

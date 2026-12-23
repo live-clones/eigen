@@ -11,9 +11,13 @@ enum Operation { All, Any, Count };
 
 template <Operation Op, typename Derived>
 Index reduce(const DenseBase<Derived>& input) {
-  if (Op == All) return input.all();
-  if (Op == Any) return input.any();
-  return input.count();
+  EIGEN_IF_CONSTEXPR (Op == All) {
+    return input.all();
+  } else EIGEN_IF_CONSTEXPR (Op == Any) {
+    return input.any();
+  } else {
+    return input.count();
+  }
 }
 
 template <Operation Op, typename Derived>
@@ -41,7 +45,7 @@ void BM_Visitor(benchmark::State& state) {
   MatrixType input(rows, cols);
   for (Index i = 0; i < input.size(); ++i) input(i) = Scalar(Op == All || (Op == Count && i % 3 != 0));
   if (state.range(2) != 0) input(state.range(2) == 1 ? 0 : input.size() - 1) = Scalar(Op != All);
-  if (Strided) {
+  EIGEN_IF_CONSTEXPR (Strided) {
     MatrixType storage = MatrixType::Zero(rows + 2, cols + 2);
     auto block = storage.block(1, 1, rows, cols);
     block = input;

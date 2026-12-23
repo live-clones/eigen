@@ -272,7 +272,7 @@ void cholesky(const MatrixType& m) {
     VERIFY_IS_APPROX(MatrixType(ldltup.matrixL().transpose().conjugate()), MatrixType(ldltup.matrixU()));
     VERIFY_IS_APPROX(MatrixType(ldltup.matrixU().transpose().conjugate()), MatrixType(ldltup.matrixL()));
 
-    if (MatrixType::RowsAtCompileTime == Dynamic) {
+    EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic) {
       // note : each inplace permutation requires a small temporary vector (mask)
 
       // check inplace solve

@@ -43,8 +43,8 @@ static void BM_BDCSVDBidiagonal(benchmark::State& state) {
   for (auto _ : state) {
     svd.compute(diagonal, superdiagonal);
     benchmark::DoNotOptimize(svd.singularValues().data());
-    if (Options & Eigen::ComputeThinU) benchmark::DoNotOptimize(svd.matrixU().data());
-    if (Options & Eigen::ComputeThinV) benchmark::DoNotOptimize(svd.matrixV().data());
+    EIGEN_IF_CONSTEXPR (Options & Eigen::ComputeThinU) benchmark::DoNotOptimize(svd.matrixU().data());
+    EIGEN_IF_CONSTEXPR (Options & Eigen::ComputeThinV) benchmark::DoNotOptimize(svd.matrixV().data());
     benchmark::ClobberMemory();
   }
   state.SetItemsProcessed(state.iterations());

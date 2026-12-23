@@ -703,7 +703,7 @@ class gemm_class {
                                                                                              fetchA_idx, fetchB_idx);
 
     // Load A after pow-loop. Skip this at the end to prevent running over the buffer
-    if (preload_next_k) load_a<0, um_vecs, uk, a_unroll, ktail>(ao);
+    EIGEN_IF_CONSTEXPR (preload_next_k) load_a<0, um_vecs, uk, a_unroll, ktail>(ao);
   }
 
   /*  Inner kernel loop structure.
@@ -758,16 +758,15 @@ class gemm_class {
     static_assert(k_factor <= 4 && k_factor > 0, "innerkernel maximum k_factor supported is 4");
     static_assert(preload_next_k || k_factor == 1, "skipping next-k preload only allowed when k unroll is 1");
 
-    if (k_factor > 0)
-      innerkernel_1uk<0, max_b_unroll, a_unroll, b_unroll, ktail, fetch_x, c_fetch, preload_next_k>(
-          aa, ao, bo, co2, fetchA_idx, fetchB_idx);
-    if (k_factor > 1)
+    innerkernel_1uk<0, max_b_unroll, a_unroll, b_unroll, ktail, fetch_x, c_fetch, preload_next_k>(
+        aa, ao, bo, co2, fetchA_idx, fetchB_idx);
+    EIGEN_IF_CONSTEXPR (k_factor > 1)
       innerkernel_1uk<1, max_b_unroll, a_unroll, b_unroll, ktail, fetch_x, c_fetch, preload_next_k>(
           aa, ao, bo, co2, fetchA_idx, fetchB_idx);
-    if (k_factor > 2)
+    EIGEN_IF_CONSTEXPR (k_factor > 2)
       innerkernel_1uk<2, max_b_unroll, a_unroll, b_unroll, ktail, fetch_x, c_fetch, preload_next_k>(
           aa, ao, bo, co2, fetchA_idx, fetchB_idx);
-    if (k_factor > 3)
+    EIGEN_IF_CONSTEXPR (k_factor > 3)
       innerkernel_1uk<3, max_b_unroll, a_unroll, b_unroll, ktail, fetch_x, c_fetch, preload_next_k>(
           aa, ao, bo, co2, fetchA_idx, fetchB_idx);
 
@@ -870,7 +869,7 @@ class gemm_class {
 
     // Set C matrix pointers.
     co1 = c;
-    if (a_unroll >= max_a_unroll) co2 = c + 2 * ldc;
+    EIGEN_IF_CONSTEXPR (a_unroll >= max_a_unroll) co2 = c + 2 * ldc;
     EIGEN_IF_CONSTEXPR (is_unit_inc)
       c += a_unroll;
     else

@@ -700,7 +700,7 @@ class BartelsStewart : public SolverBase<BartelsStewart<KroneckerSumType>> {
   void _solve_impl_transposed(const RhsType& rhs, DstType& dst) const {
     constexpr bool ConjugateRhs = !Conjugate && NumTraits<Scalar>::IsComplex;
     solveImpl(rhs.template conjugateIf<ConjugateRhs>(), dst, /*adjoint=*/true);
-    if (ConjugateRhs) dst = dst.conjugate();
+    EIGEN_IF_CONSTEXPR (ConjugateRhs) dst = dst.conjugate();
   }
 #endif
 

@@ -340,7 +340,7 @@ EIGEN_ALWAYS_INLINE void storeMaddData(ResScalar* res, ResScalar& alpha, ResScal
 #ifdef USE_GEMV_MMA
 template <typename LhsPacket, typename RhsPacket, bool accumulate>
 EIGEN_ALWAYS_INLINE void pger_vecMMA_acc(__vector_quad* acc, const RhsPacket& a, const LhsPacket& b) {
-  if (accumulate) {
+  EIGEN_IF_CONSTEXPR (accumulate) {
     __builtin_mma_xvf32gerpp(acc, (__vector unsigned char)a, (__vector unsigned char)b);
   } else {
     __builtin_mma_xvf32ger(acc, (__vector unsigned char)a, (__vector unsigned char)b);
@@ -350,7 +350,7 @@ EIGEN_ALWAYS_INLINE void pger_vecMMA_acc(__vector_quad* acc, const RhsPacket& a,
 /** \internal perform a matrix multiply and accumulate of vector_pair a and packet b */
 template <typename LhsPacket, typename RhsPacket, bool accumulate>
 EIGEN_ALWAYS_INLINE void pger_vecMMA_acc(__vector_quad* acc, __vector_pair& a, const LhsPacket& b) {
-  if (accumulate) {
+  EIGEN_IF_CONSTEXPR (accumulate) {
     __builtin_mma_xvf64gerpp(acc, a, (__vector unsigned char)b);
   } else {
     __builtin_mma_xvf64ger(acc, a, (__vector unsigned char)b);
@@ -685,7 +685,7 @@ EIGEN_ALWAYS_INLINE void calcVSXVecColLoops(Index cend, Index xend, Index rows, 
 
 template <const Index size, bool inc, Index delta>
 EIGEN_ALWAYS_INLINE void storeBF16fromResult(bfloat16* dst, const Packet8bf& data, Index resInc, Index extra) {
-  if (inc) {
+  EIGEN_IF_CONSTEXPR (inc) {
     EIGEN_IF_CONSTEXPR (size < 8) {
       pscatter_partial(dst + delta * resInc, data, resInc, extra);
     } else {
@@ -813,7 +813,7 @@ EIGEN_ALWAYS_INLINE void outputVecResults(Packet4f (&acc)[num_acc][size], float*
     if (num_acc > (k + 3)) {
       pstoreu(result + k, d0);
     } else {
-      if (extra == 3) {
+      EIGEN_IF_CONSTEXPR (extra == 3) {
         pstoreu_partial(result + k, d0, extra);
       } else {
         memcpy((void*)(result + k), (void*)(&d0), sizeof(float) * extra);
@@ -875,7 +875,7 @@ EIGEN_ALWAYS_INLINE void multVSXVecLoop(Packet4f (&acc)[num_acc][2], const LhsMa
   const MapperIndex col = convert_index<MapperIndex>(j);
   const MapperIndex extraCols = convert_index<MapperIndex>(extra_cols);
 
-  if (extra) {
+  EIGEN_IF_CONSTEXPR (extra) {
     b1 = rhs.template loadPacketPartial<Packet8bf>(col, extraCols);
 #ifndef _ARCH_PWR9
     b1 = loadPacketPartialZero(b1.m_val, extra_cols);
@@ -888,7 +888,7 @@ EIGEN_ALWAYS_INLINE void multVSXVecLoop(Packet4f (&acc)[num_acc][2], const LhsMa
 
   const LhsMapper lhs2 = lhs.getSubMapper(0, col);
   for (int k = 0; k < num_acc; k++) {
-    if (extra) {
+    EIGEN_IF_CONSTEXPR (extra) {
       a1 = lhs2.template loadPacketPartial<Packet8bf>(k, 0, extraCols);
 #ifndef _ARCH_PWR9
       a1 = loadPacketPartialZero(a1.m_val, extra_cols);

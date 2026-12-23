@@ -938,26 +938,26 @@ static void test_eval_tensor_forced_eval() {
 
 template <typename T, int Layout>
 static void test_eval_tensor_chipping_of_bcast() {
-  if (Layout != static_cast<int>(RowMajor)) return;
+  EIGEN_IF_CONSTEXPR (Layout == static_cast<int>(RowMajor)) {
+    Index dim0 = internal::random<Index>(1, 10);
+    Index dim1 = internal::random<Index>(1, 10);
+    Index dim2 = internal::random<Index>(1, 10);
 
-  Index dim0 = internal::random<Index>(1, 10);
-  Index dim1 = internal::random<Index>(1, 10);
-  Index dim2 = internal::random<Index>(1, 10);
+    Tensor<T, 3, Layout> input(1, dim1, dim2);
+    input.setRandom();
 
-  Tensor<T, 3, Layout> input(1, dim1, dim2);
-  input.setRandom();
+    Eigen::array<Index, 3> bcast = {{dim0, 1, 1}};
+    DSizes<Index, 2> chipped_dims(dim0, dim2);
 
-  Eigen::array<Index, 3> bcast = {{dim0, 1, 1}};
-  DSizes<Index, 2> chipped_dims(dim0, dim2);
+    VerifyBlockEvaluator<T, 2, Layout>(input.broadcast(bcast).chip(0, 1),
+                                       [chipped_dims]() { return FixedSizeBlock(chipped_dims); });
 
-  VerifyBlockEvaluator<T, 2, Layout>(input.broadcast(bcast).chip(0, 1),
-                                     [chipped_dims]() { return FixedSizeBlock(chipped_dims); });
+    VerifyBlockEvaluator<T, 2, Layout>(input.broadcast(bcast).chip(0, 1),
+                                       [chipped_dims]() { return SkewedInnerBlock<Layout, 2>(chipped_dims); });
 
-  VerifyBlockEvaluator<T, 2, Layout>(input.broadcast(bcast).chip(0, 1),
-                                     [chipped_dims]() { return SkewedInnerBlock<Layout, 2>(chipped_dims); });
-
-  VerifyBlockEvaluator<T, 2, Layout>(input.broadcast(bcast).chip(0, 1),
-                                     [chipped_dims]() { return RandomBlock<Layout, 2>(chipped_dims, 1, 5); });
+    VerifyBlockEvaluator<T, 2, Layout>(input.broadcast(bcast).chip(0, 1),
+                                       [chipped_dims]() { return RandomBlock<Layout, 2>(chipped_dims, 1, 5); });
+  }
 }
 
 template <typename T, int Layout>
@@ -974,7 +974,7 @@ static void test_eval_tensor_patch() {
   }
 
   DSizes<Index, 4> out_dims;
-  if (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
+  EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
     out_dims = DSizes<Index, 4>(patch_dims[0], patch_dims[1], patch_dims[2], num_patches);
   } else {
     out_dims = DSizes<Index, 4>(num_patches, patch_dims[0], patch_dims[1], patch_dims[2]);
@@ -1008,7 +1008,7 @@ static void test_eval_tensor_patch() {
       strided_num_patches *= (strided_dims[i] - strided_patch_dims[i] + 1);
     }
     DSizes<Index, 4> strided_out_dims;
-    if (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
+    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       strided_out_dims =
           DSizes<Index, 4>(strided_patch_dims[0], strided_patch_dims[1], strided_patch_dims[2], strided_num_patches);
     } else {

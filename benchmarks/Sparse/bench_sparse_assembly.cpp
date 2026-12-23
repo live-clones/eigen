@@ -21,9 +21,9 @@ static void BM_SparseAssembly(benchmark::State& state) {
   SparseMatrix<double, Operation == SparseAssembly::OrderChange ? RowMajor : ColMajor> result(n, n);
   const VectorXd scale = VectorXd::Constant(n, 2.0);
   for (auto _ : state) {
-    if (Operation == SparseAssembly::OrderChange)
+    EIGEN_IF_CONSTEXPR (Operation == SparseAssembly::OrderChange)
       result = input;
-    else if (Operation == SparseAssembly::FromTriplets)
+    else EIGEN_IF_CONSTEXPR (Operation == SparseAssembly::FromTriplets)
       result.setFromTriplets(triplets.begin(), triplets.end());
     else
       result = input.selfadjointView<Lower>() * scale.asDiagonal();

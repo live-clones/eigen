@@ -61,7 +61,7 @@ void sparse_basic(const SparseMatrixType& ref) {
     // test coeff and coeffRef
     for (std::size_t i = 0; i < zeroCoords.size(); ++i) {
       VERIFY_IS_MUCH_SMALLER_THAN(m.coeff(zeroCoords[i].x(), zeroCoords[i].y()), eps);
-      if (std::is_same<SparseMatrixType, SparseMatrix<Scalar, Flags>>::value)
+      EIGEN_IF_CONSTEXPR (std::is_same<SparseMatrixType, SparseMatrix<Scalar, Flags>>::value)
         VERIFY_RAISES_ASSERT(m.coeffRef(zeroCoords[i].x(), zeroCoords[i].y()) = 5);
     }
     VERIFY_IS_APPROX(m, refMat);
@@ -185,7 +185,7 @@ void sparse_basic(const SparseMatrixType& ref) {
         CompatibleDenseMatrix m3(newRows, newCols);
         m3.setConstant(Scalar(NumTraits<RealScalar>::quiet_NaN()));
 
-        if (SparseMatrixType::IsRowMajor) {
+        EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor) {
           m3.topRows(start) = m1.topRows(start);
           m3.bottomRows(newRows - start) = m1.bottomRows(newRows - start);
         } else {
@@ -212,7 +212,7 @@ void sparse_basic(const SparseMatrixType& ref) {
         CompatibleDenseMatrix m3(newRows, newCols);
         m3.setConstant(Scalar(NumTraits<RealScalar>::quiet_NaN()));
 
-        if (SparseMatrixType::IsRowMajor) {
+        EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor) {
           m3.topRows(start) = m1.topRows(start);
           m3.middleRows(start, num).setZero();
           m3.bottomRows(rows - start) = m1.bottomRows(rows - start);
@@ -315,7 +315,7 @@ void sparse_basic(const SparseMatrixType& ref) {
     VERIFY_IS_APPROX(m4 = m1 / s1, refM1 / s1);
     VERIFY_IS_EQUAL(m4.nonZeros(), m1_nnz);
 
-    if (SparseMatrixType::IsRowMajor)
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor)
       VERIFY_IS_APPROX(m1.innerVector(0).dot(refM2.row(0)), refM1.row(0).dot(refM2.row(0)));
     else
       VERIFY_IS_APPROX(m1.innerVector(0).dot(refM2.col(0)), refM1.col(0).dot(refM2.col(0)));
@@ -829,7 +829,7 @@ void sparse_basic(const SparseMatrixType& ref) {
   }
 
   // test selfadjointView
-  if (!SparseMatrixType::IsRowMajor) {
+  EIGEN_IF_CONSTEXPR (!SparseMatrixType::IsRowMajor) {
     DenseMatrix refMat2(rows, rows), refMat3(rows, rows);
     SparseMatrixType m2(rows, rows), m3(rows, rows);
     initSparse<Scalar>(density, refMat2, m2);
@@ -2662,24 +2662,25 @@ void sparse_shift_copy_only() {
 template <int Options>
 void sparse_reserve_bad_alloc() {
 #ifdef EIGEN_EXCEPTIONS
-  if (sizeof(Index) < 8) return;
-  using SpMat = SparseMatrix<std::complex<double>, Options, long long>;
-  // 2^59 entries of 16 bytes each: 2^63 bytes. Written without a shift, which is invalid where Index has 32 bits.
-  const Index tooMany = NumTraits<Index>::highest() / Index(sizeof(std::complex<double>)) + 1;
-  for (int compressed = 0; compressed < 2; ++compressed) {
-    SpMat m(3, 3);
-    m.insert(1, 1) = 2.0;
-    if (compressed) m.makeCompressed();
-    VERIFY(throws_bad_alloc([&] { m.reserve(Matrix<Index, Dynamic, 1>::Constant(3, tooMany / 3 + 1)); }));
-    VERIFY_IS_EQUAL(m.isCompressed(), compressed == 1);
-    VERIFY_IS_EQUAL(m.nonZeros(), 1);
-    VERIFY_IS_EQUAL(m.coeff(1, 1), std::complex<double>(2.0));
-    m.reserve(Matrix<Index, Dynamic, 1>::Constant(3, 2));
-    m.coeffRef(0, 0) = 1.0;
-    m.coeffRef(2, 2) = 3.0;
-    VERIFY_IS_EQUAL(m.nonZeros(), 3);
-    VERIFY_IS_EQUAL(m.coeff(0, 0), std::complex<double>(1.0));
-    VERIFY_IS_EQUAL(m.coeff(2, 2), std::complex<double>(3.0));
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= 8) {
+    using SpMat = SparseMatrix<std::complex<double>, Options, long long>;
+    // 2^59 entries of 16 bytes each: 2^63 bytes. Written without a shift, which is invalid where Index has 32 bits.
+    const Index tooMany = NumTraits<Index>::highest() / Index(sizeof(std::complex<double>)) + 1;
+    for (int compressed = 0; compressed < 2; ++compressed) {
+      SpMat m(3, 3);
+      m.insert(1, 1) = 2.0;
+      if (compressed) m.makeCompressed();
+      VERIFY(throws_bad_alloc([&] { m.reserve(Matrix<Index, Dynamic, 1>::Constant(3, tooMany / 3 + 1)); }));
+      VERIFY_IS_EQUAL(m.isCompressed(), compressed == 1);
+      VERIFY_IS_EQUAL(m.nonZeros(), 1);
+      VERIFY_IS_EQUAL(m.coeff(1, 1), std::complex<double>(2.0));
+      m.reserve(Matrix<Index, Dynamic, 1>::Constant(3, 2));
+      m.coeffRef(0, 0) = 1.0;
+      m.coeffRef(2, 2) = 3.0;
+      VERIFY_IS_EQUAL(m.nonZeros(), 3);
+      VERIFY_IS_EQUAL(m.coeff(0, 0), std::complex<double>(1.0));
+      VERIFY_IS_EQUAL(m.coeff(2, 2), std::complex<double>(3.0));
+    }
   }
 #endif
 }
@@ -2773,7 +2774,8 @@ void sparse_resize_invalid_sizes() {
 #ifdef EIGEN_EXCEPTIONS
   // With a 32-bit Index, highest() / sizeof(int) + 1 ints fit PTRDIFF_MAX bytes and would really be allocated.
   std::vector<Index> outerSizes{NumTraits<Index>::highest()};
-  if (sizeof(Index) >= sizeof(std::ptrdiff_t)) outerSizes.push_back(NumTraits<Index>::highest() / Index(sizeof(int)));
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= sizeof(std::ptrdiff_t))
+    outerSizes.push_back(NumTraits<Index>::highest() / Index(sizeof(int)));
   for (bool compressed : {true, false}) {
     if (!compressed) m.uncompress();
     for (Index outer : outerSizes) {

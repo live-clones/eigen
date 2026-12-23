@@ -31,7 +31,7 @@ static void test_1d_scan() {
 
   float accum = 0;
   for (int i = 0; i < size; i++) {
-    if (Exclusive) {
+    EIGEN_IF_CONSTEXPR (Exclusive) {
       VERIFY_IS_EQUAL(result(i), accum);
       accum += tensor(i);
     } else {
@@ -43,7 +43,7 @@ static void test_1d_scan() {
   accum = 1;
   result = tensor.cumprod(0, Exclusive);
   for (int i = 0; i < size; i++) {
-    if (Exclusive) {
+    EIGEN_IF_CONSTEXPR (Exclusive) {
       VERIFY_IS_EQUAL(result(i), accum);
       accum *= tensor(i);
     } else {

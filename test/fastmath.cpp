@@ -487,7 +487,7 @@ void check_exp_family_accuracy() {
   // sinh and cosh scale exp(r) by 2^(n - 1) from the same reduction as expm1, and are finite up to ln(2 highest).
   std::vector<Scalar> hyperbolic_values = large_values;
   // sinhl and coshl overflow at 710.3 where long double has the range of double (MSVC, Apple arm64).
-  if (std::numeric_limits<long double>::max_exponent > std::numeric_limits<Scalar>::max_exponent) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::max_exponent > std::numeric_limits<Scalar>::max_exponent) {
     hyperbolic_values.push_back(is_float ? Scalar(89.2) : Scalar(710.3));
     hyperbolic_values.push_back(is_float ? Scalar(-89.2) : Scalar(-710.3));
   }

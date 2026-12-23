@@ -264,7 +264,7 @@ void polynomialsolver_refinement_accuracy(int deg) {
   for (Index i = 0; i < deg; ++i)
     VERIFY(root_backward_error<WideReal>(pols, solver.roots()[i]) <= WideReal(4 * deg) * eps);
 
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     for (Index i = 0; i < deg; ++i) {
       if (numext::imag(solver.roots()[i]) == RealScalar(0)) continue;
       bool paired = false;

@@ -318,13 +318,13 @@ class BDCSVD : public SVDBase<BDCSVD<MatrixType_, Options_> > {
   // An input with diagSize() below directJacobiSize() goes to JacobiSVD without bidiagonalization.
   static constexpr int defaultDirectJacobiSize(bool computesUnitary) {
     // The size the option was introduced with: it buys relative accuracy, not speed.
-    if ((Options & int(PreconditionSquareMatrix)) != 0) return 16;
+    EIGEN_IF_CONSTEXPR ((Options & int(PreconditionSquareMatrix)) != 0) return 16;
     // JacobiSVD stays in complex arithmetic, and the bidiagonal is real. At 4 columns only double precision gains
     // from that.
-    if (NumTraits<Scalar>::IsComplex) return internal::is_same<RealScalar, double>::value ? 4 : 5;
+    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) return internal::is_same<RealScalar, double>::value ? 4 : 5;
     // JacobiSVD's rotations vectorize, and the secular equation solver does not. U and V cost the divide-and-conquer
     // more than they cost JacobiSVD.
-    if (internal::is_same<Scalar, float>::value && internal::packet_traits<float>::size >= 8)
+    EIGEN_IF_CONSTEXPR (internal::is_same<Scalar, float>::value && internal::packet_traits<float>::size >= 8)
       return computesUnitary ? 13 : 11;
     return 9;
   }

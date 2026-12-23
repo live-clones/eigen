@@ -67,8 +67,8 @@ void basicStuff(const MatrixType& m) {
   VERIFY_IS_APPROX(v1(0u), v1(0));
   x = v1(static_cast<signed long>(r1));
   VERIFY_IS_APPROX(v1(0ul), v1(0));
-  if (sizeof(Index) >= sizeof(long long int)) x = v1(static_cast<long long int>(r1));
-  if (sizeof(Index) >= sizeof(unsigned long long int)) VERIFY_IS_APPROX(v1(0ull), v1(0));
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= sizeof(long long int)) x = v1(static_cast<long long int>(r1));
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= sizeof(unsigned long long int)) VERIFY_IS_APPROX(v1(0ull), v1(0));
 
   VERIFY_IS_APPROX(v1, v1);
   VERIFY_IS_NOT_APPROX(v1, 2 * v1);

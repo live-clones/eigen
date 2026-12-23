@@ -1013,10 +1013,11 @@ void triangular_solve_singular_zero_rhs_mode(const Tri& tri, bool all_bad, Index
   const Scalar nan((std::numeric_limits<RealScalar>::quiet_NaN)());
   const auto make_expected = [&](bool on_right) {
     Vec expected = Vec::Zero(n);
-    if ((Mode & UnitDiag) != 0) return expected;
-    const bool forward = ((Mode & Lower) == Lower) != on_right;
-    for (Index i = 0; i < n; ++i) {
-      if (all_bad || (forward ? i >= bad_index : i <= bad_index)) expected(i) = nan;
+    EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0) {
+      const bool forward = ((Mode & Lower) == Lower) != on_right;
+      for (Index i = 0; i < n; ++i) {
+        if (all_bad || (forward ? i >= bad_index : i <= bad_index)) expected(i) = nan;
+      }
     }
     return expected;
   };
@@ -1040,7 +1041,7 @@ void triangular_solve_nonzero_rhs_zero_quotient_mode(const Tri& tri, Index diag_
   rhs(diag_index) = rhs_val;
   Vec expected = Vec::Ones(n);
   expected(diag_index) = Scalar(0);
-  if ((Mode & Lower) == Lower)
+  EIGEN_IF_CONSTEXPR ((Mode & Lower) == Lower)
     expected.tail(n - diag_index - 1).setConstant(nan);
   else
     expected.head(diag_index).setConstant(nan);

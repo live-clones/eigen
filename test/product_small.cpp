@@ -362,7 +362,7 @@ void product_small_regressions() {
     static_assert(!internal::product_packet_cascade_traits<Prod3d, RowBlock3d, Add3d>::Enable,
                   "non-unit inner stride must not use the contiguous packet cascade");
 #if defined(EIGEN_VECTORIZE) && EIGEN_UNALIGNED_VECTORIZE
-    if (internal::unpacket_traits<internal::find_largest_packet<double, 3>::type>::size == 2) {
+    EIGEN_IF_CONSTEXPR (internal::unpacket_traits<internal::find_largest_packet<double, 3>::type>::size == 2) {
       VERIFY((internal::product_packet_cascade_traits<Prod3d, Matrix3d, Add3d>::Enable));
     }
 #else

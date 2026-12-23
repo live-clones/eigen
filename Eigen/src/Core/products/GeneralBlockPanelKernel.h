@@ -2314,7 +2314,7 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
             blB += SwappedTraits::LhsProgress;
             blA += spk;
           }
-          if (SwappedTraits::LhsProgress == 8) {
+          EIGEN_IF_CONSTEXPR (SwappedTraits::LhsProgress == 8) {
             // Special case where we have to first reduce the accumulation register C0
             using SResPacketHalf = std::conditional_t<SwappedTraits::LhsProgress >= 8,
                                                       typename unpacket_traits<SResPacket>::half, SResPacket>;
@@ -2341,7 +2341,7 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
               straits.acc(predux_half(C0), alphav, R);
             }
             res.scatterPacket(i, j2, R);
-          } else if (SwappedTraits::LhsProgress == 16) {
+          } else EIGEN_IF_CONSTEXPR (SwappedTraits::LhsProgress == 16) {
             // Special case where we have to first reduce the
             // accumulation register C0. We specialize the block in
             // template form, so that LhsProgress < 16 paths don't

@@ -272,7 +272,7 @@ void qr_invertible() {
   MatrixType m1(size, size), m2(size, size), m3(size, size);
   m1 = MatrixType::Random(size, size);
 
-  if (std::is_same<RealScalar, float>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) {
     // let's build a matrix more stable to inverse
     MatrixType a = MatrixType::Random(size, size * 2);
     m1 += a * a.adjoint();

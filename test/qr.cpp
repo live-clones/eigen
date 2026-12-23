@@ -35,7 +35,7 @@ void qr_fixedsize() {
   enum { Rows = MatrixType::RowsAtCompileTime, Cols = MatrixType::ColsAtCompileTime };
   using Scalar = typename MatrixType::Scalar;
   Matrix<Scalar, Rows, Cols> m1 = Matrix<Scalar, Rows, Cols>::Random();
-  if (Rows < Cols) {
+  EIGEN_IF_CONSTEXPR (Rows < Cols) {
     // Transposed solves depend on R_11, which has the singular values of the leading square block.
     static constexpr int Size = (Rows < Cols) ? Rows : Cols;
     using RealScalar = typename MatrixType::RealScalar;
@@ -71,7 +71,7 @@ void qr_invertible() {
   MatrixType m1(size, size), m2(size, size), m3(size, size);
   m1 = MatrixType::Random(size, size);
 
-  if (std::is_same<RealScalar, float>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) {
     // let's build a matrix more stable to inverse
     MatrixType a = MatrixType::Random(size, size * 4);
     m1 += a * a.adjoint();
@@ -121,7 +121,7 @@ void qr_blocking_shapes() {
   VERIFY_IS_EQUAL(internal::householder_qr_panel_width<double>(64, 64), Index(64));
   VERIFY_IS_EQUAL(internal::householder_qr_panel_width<double>(1024, 16), Index(16));
   // A packet wider than every candidate width falls back to one packet per panel.
-  if (internal::packet_traits<double>::size <= 48) {
+  EIGEN_IF_CONSTEXPR (internal::packet_traits<double>::size <= 48) {
     VERIFY(internal::householder_qr_panel_width<double>(65, 64) < 64);
     VERIFY(internal::householder_qr_panel_width<double>(64, 65) < 64);
   }

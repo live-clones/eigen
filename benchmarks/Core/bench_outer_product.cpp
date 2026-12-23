@@ -8,9 +8,9 @@ using namespace Eigen;
 
 template <int Operation, typename Dst, typename Lhs, typename Rhs>
 static void outer_product(Dst& dst, const Lhs& lhs, const Rhs& rhs) {
-  if (Operation == 0) dst.noalias() = lhs * rhs;
-  if (Operation == 1) dst.noalias() += lhs * rhs;
-  if (Operation == 2) dst.noalias() -= lhs * rhs;
+  EIGEN_IF_CONSTEXPR (Operation == 0) dst.noalias() = lhs * rhs;
+  EIGEN_IF_CONSTEXPR (Operation == 1) dst.noalias() += lhs * rhs;
+  EIGEN_IF_CONSTEXPR (Operation == 2) dst.noalias() -= lhs * rhs;
 }
 
 template <typename LhsScalar, typename RhsScalar, int Order, int Operation>

@@ -17,7 +17,7 @@
 template <typename MatrixType>
 MatrixType random_operand() {
   using Scalar = typename MatrixType::Scalar;
-  if (NumTraits<Scalar>::IsInteger)
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger)
     return RandomIntegerMatrix<MatrixType>(MatrixType::RowsAtCompileTime, MatrixType::ColsAtCompileTime, -8, 8);
   return MatrixType::NullaryExpr([] { return internal::random<Scalar>(); });
 }

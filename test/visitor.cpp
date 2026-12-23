@@ -235,7 +235,7 @@ struct TrackedVisitor {
     internal::pstoreu(values, p);
     for (int k = 0; k < PacketSize; k++) {
       VERIFY_IS_EQUAL(values[k], matrix.coeff(RowMajor ? i : i + k, RowMajor ? j + k : j));
-      if (RowMajor)
+      EIGEN_IF_CONSTEXPR (RowMajor)
         visited.emplace_back(i, j + k);
       else
         visited.emplace_back(i + k, j);

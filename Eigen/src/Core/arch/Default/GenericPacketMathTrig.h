@@ -194,7 +194,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet psincos_float(const P
                                                 : preinterpret<Packet>(plogical_shift_left<30>(padd(y_int, csti_1)));
   sign_bit = pand(sign_bit, cst_sign_mask);  // clear all but left most bit
 
-  if ((Func == TrigFunction::SinCos) || (Func == TrigFunction::Tan)) {
+  EIGEN_IF_CONSTEXPR ((Func == TrigFunction::SinCos) || (Func == TrigFunction::Tan)) {
     Packet peven = peven_mask(x);
     Packet ysin = pselect(poly_mask, y2, y1);
     Packet ycos = pselect(poly_mask, y1, y2);
@@ -387,16 +387,16 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet psincos_double(const 
   Packet sign_sin = pxor(x, preinterpret<Packet>(plogical_shift_left<62>(q_int)));
   Packet sign_cos = preinterpret<Packet>(plogical_shift_left<62>(padd(q_int, cst_one)));
   Packet sign_bit, sFinalRes;
-  if (Func == TrigFunction::Sin) {
+  EIGEN_IF_CONSTEXPR (Func == TrigFunction::Sin) {
     sign_bit = sign_sin;
     sFinalRes = pselect(poly_mask, ssin, scos);
-  } else if (Func == TrigFunction::Cos) {
+  } else EIGEN_IF_CONSTEXPR (Func == TrigFunction::Cos) {
     sign_bit = sign_cos;
     sFinalRes = pselect(poly_mask, scos, ssin);
-  } else if (Func == TrigFunction::Tan) {
+  } else EIGEN_IF_CONSTEXPR (Func == TrigFunction::Tan) {
     sign_bit = pxor(sign_sin, sign_cos);
     sFinalRes = pdiv(pselect(poly_mask, ssin, scos), pselect(poly_mask, scos, ssin));
-  } else if (Func == TrigFunction::SinCos) {
+  } else EIGEN_IF_CONSTEXPR (Func == TrigFunction::SinCos) {
     Packet peven = peven_mask(x);
     sign_bit = pselect(peven, sign_sin, sign_cos);
     sFinalRes = pselect(pxor(peven, poly_mask), scos, ssin);
@@ -416,13 +416,13 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet psincos_double(const 
     for (int k = 0; k < PacketSize; ++k) {
       double val = x_cpy[k];
       if (numext::abs(val) > huge_th && (numext::isfinite)(val)) {
-        if (Func == TrigFunction::Sin) {
+        EIGEN_IF_CONSTEXPR (Func == TrigFunction::Sin) {
           sincos_vals[k] = numext::sin(val);
-        } else if (Func == TrigFunction::Cos) {
+        } else EIGEN_IF_CONSTEXPR (Func == TrigFunction::Cos) {
           sincos_vals[k] = numext::cos(val);
-        } else if (Func == TrigFunction::Tan) {
+        } else EIGEN_IF_CONSTEXPR (Func == TrigFunction::Tan) {
           sincos_vals[k] = numext::tan(val);
-        } else if (Func == TrigFunction::SinCos) {
+        } else EIGEN_IF_CONSTEXPR (Func == TrigFunction::SinCos) {
           sincos_vals[k] = k % 2 == 0 ? numext::sin(val) : numext::cos(val);
         }
       }

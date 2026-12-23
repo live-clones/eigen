@@ -24,8 +24,11 @@ namespace internal {
  */
 template <typename MatrixType>
 Index generalized_schur_block_size(const MatrixType& S, Index k) {
-  if (NumTraits<typename MatrixType::Scalar>::IsComplex) return 1;
-  return (k + 1 < S.rows() && !numext::is_exactly_zero(S.coeff(k + 1, k))) ? 2 : 1;
+  EIGEN_IF_CONSTEXPR (NumTraits<typename MatrixType::Scalar>::IsComplex) {
+    return 1;
+  } else {
+    return (k + 1 < S.rows() && !numext::is_exactly_zero(S.coeff(k + 1, k))) ? 2 : 1;
+  }
 }
 
 /** \internal
@@ -222,7 +225,7 @@ template <typename MatrixType>
 void clean_generalized_schur_form(MatrixType& S, MatrixType& T) {
   const Index n = S.rows();
   T.template triangularView<StrictlyLower>().setZero();
-  if (NumTraits<typename MatrixType::Scalar>::IsComplex)
+  EIGEN_IF_CONSTEXPR (NumTraits<typename MatrixType::Scalar>::IsComplex)
     S.template triangularView<StrictlyLower>().setZero();
   else if (n > 2)
     S.bottomLeftCorner(n - 2, n - 2).template triangularView<Lower>().setZero();

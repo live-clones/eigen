@@ -182,7 +182,7 @@ static void throw_from_calling_thread(bool split) {
   };
   // This cost spreads 4 coefficients over the 4 threads; a zero cost keeps them on the calling thread.
   const float cost = split ? 1e6f : 0.0f;
-  if (Binary) {
+  EIGEN_IF_CONSTEXPR (Binary) {
     auto f = [&](Index outer, Index) { check(outer); };
     device.parallelFor<decltype(f), 1>(0, 4, 0, 1, f, cost);
   } else {

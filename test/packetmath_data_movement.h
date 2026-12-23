@@ -159,7 +159,7 @@ void packetmath_data_movement(const Buffer<typename packet_layout<Packet>::Scala
     run(ploadt_ro_kernel<Packet, Aligned>{0}, n, in, out);
     VERIFY(areEqualBits(in.data(), out.data(), int(in.size()), nan_is_nan) && "ploadt_ro<Aligned>");
     Buffer<Scalar> expected(in.size());
-    if (kSize > 1) {
+    EIGEN_IF_CONSTEXPR (kSize > 1) {
       for (int offset = 0; offset < 4; ++offset) {
         run(ploaddup_kernel<Packet>{offset}, n, in, out);
         for (Index k = 0; k < in.size(); ++k) expected[k] = in[(k / kSize) * (kSize / 2) + (k % kSize) / 2 + offset];

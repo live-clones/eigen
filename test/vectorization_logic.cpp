@@ -177,7 +177,7 @@ struct vectorization_logic {
     VERIFY(test_assign(Matrix44r().row(2), Matrix44r().row(1) + Matrix44r().row(1), InnerVectorizedTraversal,
                        CompleteUnrolling));
 
-    if (PacketSize > 1) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
       using Matrix33c = Matrix<Scalar, 3, 3, ColMajor>;
       using Vector3 = Matrix<Scalar, 3, 1, ColMajor>;
       VERIFY(
@@ -244,7 +244,7 @@ struct vectorization_logic {
 
     VERIFY(test_redux(Matrix44(), LinearVectorizedTraversal, NoUnrolling));
 
-    if (PacketSize > 1) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
       VERIFY(test_redux(Matrix44().template block < (Matrix1::Flags & RowMajorBit) ? 4 : PacketSize,
                         (Matrix1::Flags & RowMajorBit) ? PacketSize : 4 > (1, 2), SliceVectorizedTraversal,
                         CompleteUnrolling));
@@ -254,7 +254,7 @@ struct vectorization_logic {
     }
 
     // the actual packet type used by the assignment evaluator is not necessarily PacketType for small fixed-size arrays
-    if (internal::unpacket_traits<typename internal::find_best_packet<Scalar, 2>::type>::size > 2) {
+    EIGEN_IF_CONSTEXPR (internal::unpacket_traits<typename internal::find_best_packet<Scalar, 2>::type>::size > 2) {
       // the expression should not be vectorized if the size is too small
       using Vector2 = Matrix<Scalar, 2, 1, ColMajor>;
       using VectorMax3 = Matrix<Scalar, Dynamic, 1, ColMajor, 3, 1>;
@@ -264,7 +264,7 @@ struct vectorization_logic {
       VERIFY(test_assign(VectorMax3(), VectorMax3(), LinearTraversal, NoUnrolling));
     }
 
-    if (PacketSize > 1 && PacketSize < 8) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1 && PacketSize < 8) {
       // the size of the expression should be deduced at compile time by considering both the lhs and rhs
       using Lhs = Matrix<Scalar, 7, Dynamic, ColMajor>;
       using Rhs = Matrix<Scalar, Dynamic, 7, ColMajor>;
@@ -291,7 +291,7 @@ struct vectorization_logic {
                             Matrix<Scalar, internal::plain_enum_min(2, PacketSize), PacketSize>(),
                         InnerVectorizedTraversal, CompleteUnrolling)));
 
-    if (PacketSize > 1) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
       // Matrix22 is column-major here, since EIGEN_DEFAULT_TO_ROW_MAJOR is #undef'd above; Matrix22r
       // is its row-major twin, so the pair below isolates the effect of storage order alone.
       using Matrix22r = Matrix<Scalar, 2 * PacketSize, 8, RowMajor>;
@@ -407,7 +407,7 @@ struct vectorization_logic_half {
                            : LinearTraversal,
                        CompleteUnrolling));
 
-    if (PacketSize > 1) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
       // Unrolling depends on read costs and unroll limits, which vary - ignore.
       VERIFY(test_assign(Matrix3(), Matrix3().cwiseQuotient(Matrix3()),
                          PacketTraits::HasDiv ? LinearVectorizedTraversal : LinearTraversal, -1));
@@ -444,7 +444,7 @@ struct vectorization_logic_half {
     VERIFY(test_redux(Matrix57().template block < PacketSize == 1 ? 2 : PacketSize, 3 > (1, 0),
                       SliceVectorizedTraversal, CompleteUnrolling));
 
-    if (PacketSize > 1) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
       VERIFY(test_redux(Matrix57().template block<PacketSize, 2>(1, 0), DefaultTraversal, CompleteUnrolling));
     }
 
@@ -559,7 +559,7 @@ EIGEN_DECLARE_TEST(vectorization_logic) {
   // find_best_packet may return a packet larger than the matrix, making
   // MayLinearVectorize false in the assignment path (which requires
   // SizeAtCompileTime >= PacketSize). The redux path has no such constraint.
-  if (internal::packet_traits<float>::Vectorizable) {
+  EIGEN_IF_CONSTEXPR (internal::packet_traits<float>::Vectorizable) {
     constexpr int kFloatBestPacketSize3x3 =
         internal::unpacket_traits<typename internal::find_best_packet<float, 9>::type>::size;
     VERIFY(test_assign(
@@ -571,7 +571,7 @@ EIGEN_DECLARE_TEST(vectorization_logic) {
                       CompleteUnrolling));
   }
 
-  if (internal::packet_traits<double>::Vectorizable) {
+  EIGEN_IF_CONSTEXPR (internal::packet_traits<double>::Vectorizable) {
     constexpr int kDoubleBestPacketSize3x3 =
         internal::unpacket_traits<typename internal::find_best_packet<double, 9>::type>::size;
     VERIFY(test_assign(

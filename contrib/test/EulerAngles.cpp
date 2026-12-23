@@ -44,11 +44,11 @@ void verify_euler(const EulerAngles<Scalar, EulerSystem>& e) {
   Scalar precision = test_precision<Scalar>() / longitudeRadius;
 
   Scalar betaRangeStart, betaRangeEnd;
-  if (EulerSystem::IsTaitBryan) {
+  EIGEN_IF_CONSTEXPR (EulerSystem::IsTaitBryan) {
     betaRangeStart = -HALF_PI;
     betaRangeEnd = HALF_PI;
   } else {
-    if (!EulerSystem::IsBetaOpposite) {
+    EIGEN_IF_CONSTEXPR (!EulerSystem::IsBetaOpposite) {
       betaRangeStart = 0;
       betaRangeEnd = PI;
     } else {

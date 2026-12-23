@@ -257,7 +257,7 @@ static void test_slice_raw_data() {
   VERIFY_IS_EQUAL(slice1.dimensions().TotalSize(), 1);
   VERIFY_IS_EQUAL(slice1.data()[0], tensor(1, 2, 3, 4));
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     extents = Eigen::DSizes<ptrdiff_t, 4>(2, 1, 1, 1);
     auto slice2 = SliceEvaluator(tensor.slice(offsets, extents), DefaultDevice());
     VERIFY_IS_EQUAL(slice2.dimensions().TotalSize(), 2);
@@ -276,7 +276,7 @@ static void test_slice_raw_data() {
   VERIFY_IS_EQUAL(slice3.dimensions().TotalSize(), 2);
   VERIFY_IS_EQUAL(slice3.data(), static_cast<T*>(0));
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     offsets = Eigen::DSizes<ptrdiff_t, 4>(0, 2, 3, 4);
     extents = Eigen::DSizes<ptrdiff_t, 4>(3, 2, 1, 1);
     auto slice4 = SliceEvaluator(tensor.slice(offsets, extents), DefaultDevice());
@@ -298,7 +298,7 @@ static void test_slice_raw_data() {
     }
   }
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     offsets = Eigen::DSizes<ptrdiff_t, 4>(0, 0, 0, 4);
     extents = Eigen::DSizes<ptrdiff_t, 4>(3, 5, 7, 2);
     auto slice5 = SliceEvaluator(tensor.slice(offsets, extents), DefaultDevice());

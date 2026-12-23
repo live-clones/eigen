@@ -451,7 +451,7 @@ template <typename Scalar, int Layout>
 void test_chip_packet_boundary_for_stride(Index inner_dim) {
   const Index chip_axis = (Layout == ColMajor) ? 1 : 2;
   DSizes<Index, 4> dims;
-  if (Layout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (Layout == ColMajor) {
     dims = DSizes<Index, 4>(inner_dim, 3, 5, 7);
   } else {
     dims = DSizes<Index, 4>(7, 5, 3, inner_dim);
@@ -628,7 +628,7 @@ struct PartialPacketVisitor {
   template <typename EvalT>
   void raw(const EvalT& eval) const {
     verify_partial_packets_for_eval<EvalT, Packet>(eval);
-    if (!std::is_same<HalfPacket, Packet>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<HalfPacket, Packet>::value) {
       verify_partial_packets_for_eval<EvalT, HalfPacket>(eval);
     }
   }
@@ -722,16 +722,16 @@ struct SubpacketVisitor {
   template <typename EvalT>
   void raw(const EvalT& eval) const {
     verify_subpackets_for_eval<EvalT, Packet>(eval);
-    if (!std::is_same<HalfPacket, Packet>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<HalfPacket, Packet>::value) {
       verify_subpackets_for_eval<EvalT, HalfPacket>(eval);
     }
-    if (!std::is_same<QuarterPacket, HalfPacket>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<QuarterPacket, HalfPacket>::value) {
       verify_subpackets_for_eval<EvalT, QuarterPacket>(eval);
     }
   }
   template <typename EvalT>
   void expr(const EvalT& eval) const {
-    if (!std::is_same<HalfPacket, Packet>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<HalfPacket, Packet>::value) {
       verify_subpackets_for_eval<EvalT, HalfPacket>(eval);
     }
   }

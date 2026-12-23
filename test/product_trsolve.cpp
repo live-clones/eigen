@@ -180,7 +180,7 @@ void trsolve(int size = Size, int cols = Cols) {
     VERIFY_TRSM_ONTHERIGHT(cmLhs.template triangularView<Upper>(), map4);
   }
 
-  if (Size == Dynamic) {
+  EIGEN_IF_CONSTEXPR (Size == Dynamic) {
     cmLhs.resize(0, 0);
     cmRhs.resize(0, cmRhs.cols());
     Matrix<Scalar, Size, Cols, colmajor> res = cmLhs.template triangularView<Lower>().solve(cmRhs);
@@ -949,7 +949,7 @@ void trsolve_is_finite_values() {
     VERIFY(internal::trsv_is_finite(Complex(Real(1), v)));
   }
 #if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
-  if (std::numeric_limits<Real>::has_infinity) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_infinity) {
     const Real inf = (std::numeric_limits<Real>::infinity)();
     VERIFY(!internal::trsv_is_finite(inf));
     VERIFY(!internal::trsv_is_finite(-inf));
@@ -957,7 +957,7 @@ void trsolve_is_finite_values() {
     VERIFY(!internal::trsv_is_finite(Complex(Real(0), inf)));
     VERIFY(!internal::trsv_is_finite(Complex(inf, -inf)));
   }
-  if (std::numeric_limits<Real>::has_quiet_NaN) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_quiet_NaN) {
     const Real nan = (std::numeric_limits<Real>::quiet_NaN)();
     VERIFY(!internal::trsv_is_finite(nan));
     VERIFY(!internal::trsv_is_finite(Complex(nan, Real(1))));
@@ -977,14 +977,14 @@ void trsolve_safe_reciprocal_scalars() {
   VERIFY(internal::has_safe_reciprocal(Real(1) / smallest));
   VERIFY(!internal::has_safe_reciprocal(Real(0)));
   VERIFY(!internal::has_safe_reciprocal(largest));
-  if (std::numeric_limits<Real>::has_denorm != std::denorm_absent) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_denorm != std::denorm_absent) {
     VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::denorm_min)()));
   }
 #if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
-  if (std::numeric_limits<Real>::has_infinity) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_infinity) {
     VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::infinity)()));
   }
-  if (std::numeric_limits<Real>::has_quiet_NaN) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_quiet_NaN) {
     VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::quiet_NaN)()));
   }
 #endif

@@ -259,7 +259,7 @@ template <typename T>
 void BM_PrimOverlapStoreReload(benchmark::State& state) {
   using Packet = typename internal::packet_traits<T>::type;
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-  if (PacketSize <= 1) {
+  EIGEN_IF_CONSTEXPR (PacketSize <= 1) {
     state.SkipWithError("type not vectorized");
     return;
   }
@@ -349,7 +349,7 @@ template <typename T, int Count>
 void BM_PrimSegmentStoreCT(benchmark::State& state) {
   using Packet = typename internal::packet_traits<T>::type;
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-  if (PacketSize <= 1 || Count > PacketSize) {
+  EIGEN_IF_CONSTEXPR (PacketSize <= 1 || Count > PacketSize) {
     state.SkipWithError("count exceeds packet size");
     return;
   }
@@ -368,7 +368,7 @@ template <typename T, int Count>
 void BM_PrimScalarStoreCT(benchmark::State& state) {
   using Packet = typename internal::packet_traits<T>::type;
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-  if (PacketSize <= 1 || Count > PacketSize) {
+  EIGEN_IF_CONSTEXPR (PacketSize <= 1 || Count > PacketSize) {
     state.SkipWithError("count exceeds packet size");
     return;
   }

@@ -49,23 +49,23 @@ void test_ilp64_upper_word_sensitivity() {
 
   g_last_xerbla_info = 0;
   BLASFUNC(dgemm)("N", "N", &bad, &one, &one, &alpha, &a, &one, &b, &one, &beta, &c, &one);
-  if (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(3));
+  EIGEN_IF_CONSTEXPR (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(3));
   VERIFY_IS_EQUAL(c, -999.0);
 
   g_last_xerbla_info = 0;
   BLASFUNC(dgemv)("N", &bad, &one, &alpha, &a, &one, &b, &one, &beta, &c, &one);
-  if (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(2));
+  EIGEN_IF_CONSTEXPR (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(2));
   VERIFY_IS_EQUAL(c, -999.0);
 
   g_last_xerbla_info = 0;
   char uplo = 'U';
   BLASFUNC(dsymv)(&uplo, &bad, &alpha, &a, &one, &b, &one, &beta, &c, &one);
-  if (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(2));
+  EIGEN_IF_CONSTEXPR (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(2));
   VERIFY_IS_EQUAL(c, -999.0);
 
   g_last_xerbla_info = 0;
   BLASFUNC(dsyrk)(&uplo, "N", &bad, &one, &alpha, &a, &one, &beta, &c, &one);
-  if (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(3));
+  EIGEN_IF_CONSTEXPR (kXerblaOverridable) VERIFY_IS_EQUAL(g_last_xerbla_info, EIGEN_BLAS_INT(3));
   VERIFY_IS_EQUAL(c, -999.0);
 }
 

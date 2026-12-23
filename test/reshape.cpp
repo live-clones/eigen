@@ -76,7 +76,7 @@ void reshape4x4(const MatType& m0) {
   internal::VariableAndFixedInt<MatType::SizeAtCompileTime == Dynamic ? -1 : 8> v8(8);
   internal::VariableAndFixedInt<MatType::SizeAtCompileTime == Dynamic ? -1 : 16> v16(16);
 
-  if ((MatType::Flags & RowMajorBit) == 0) {
+  EIGEN_IF_CONSTEXPR ((MatType::Flags & RowMajorBit) == 0) {
     using MapMat = Map<MatrixXi>;
     // dynamic
     VERIFY_IS_EQUAL((m.reshaped(1, 16)), MapMat(m.data(), 1, 16));
@@ -137,7 +137,7 @@ void reshape4x4(const MatType& m0) {
 
   check_direct_access_reshape4x4(m, fix<MatType::Flags & RowMajorBit>);
 
-  if ((MatType::Flags & RowMajorBit) == 0) {
+  EIGEN_IF_CONSTEXPR ((MatType::Flags & RowMajorBit) == 0) {
     VERIFY_IS_EQUAL(m.template reshaped<ColMajor>(2, 8), m.reshaped(2, 8));
     VERIFY_IS_EQUAL(m.template reshaped<ColMajor>(2, 8), m.template reshaped<AutoOrder>(2, 8));
     VERIFY_IS_EQUAL(m.transpose().template reshaped<RowMajor>(2, 8), m.transpose().template reshaped<AutoOrder>(2, 8));
@@ -325,7 +325,7 @@ void reshape_vector_order(RowsType rows, ColsType cols) {
   VERIFY_IS_EQUAL(RowMatrix(view), expected);
   VERIFY_IS_EQUAL(ColMatrix(view.transpose()), expected.transpose());
   VERIFY_IS_EQUAL(RowMatrix(view.transpose()), expected.transpose());
-  if (Order != AutoOrder) {
+  EIGEN_IF_CONSTEXPR (Order != AutoOrder) {
     VERIFY_IS_EQUAL(ColMatrix(source.transpose().template reshaped<Order>(rows, cols).transpose()),
                     expected.transpose());
     VERIFY_IS_EQUAL(RowMatrix(source.transpose().template reshaped<Order>(rows, cols).transpose()),
@@ -335,7 +335,8 @@ void reshape_vector_order(RowsType rows, ColsType cols) {
   VERIFY_IS_EQUAL(RowMatrix((source + source).template reshaped<Order>(rows, cols)), 2 * expected);
   for (Index j = 0; j < ncols; ++j)
     for (Index i = 0; i < nrows; ++i) VERIFY_IS_EQUAL(view.coeff(i, j), expected(i, j));
-  if (Order == ColMajor) VERIFY_IS_EQUAL(ColMatrix(source.reshaped(rows, cols).transpose()), expected.transpose());
+  EIGEN_IF_CONSTEXPR (Order == ColMajor)
+    VERIFY_IS_EQUAL(ColMatrix(source.reshaped(rows, cols).transpose()), expected.transpose());
 
   VectorType destination(vector.size());
   destination.template reshaped<Order>(rows, cols) = expected;
@@ -405,7 +406,8 @@ void reshape_reversed_swap() {
       internal::copy_using_evaluator_traits<internal::evaluator<decltype(view)>, internal::evaluator<MatrixType>,
                                             internal::assign_op<double, double>>;
   VERIFY(!AssignTraits::Vectorized);
-  if (internal::packet_traits<double>::Vectorizable && EIGEN_UNALIGNED_VECTORIZE) VERIFY(SwapTraits::Vectorized);
+  EIGEN_IF_CONSTEXPR (internal::packet_traits<double>::Vectorizable && EIGEN_UNALIGNED_VECTORIZE)
+    VERIFY(SwapTraits::Vectorized);
   view.swap(source);
   for (Index i = 0; i < destination.size(); ++i) {
     VERIFY_IS_EQUAL(destination(i), originalSource.data()[destination.size() - 1 - i]);

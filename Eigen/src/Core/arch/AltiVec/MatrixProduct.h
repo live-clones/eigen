@@ -384,7 +384,7 @@ struct dhs_cpack {
   template <bool transpose>
   EIGEN_ALWAYS_INLINE void dhs_cblock(PacketBlock<PacketC, 8>& cblock, PacketBlock<Packet, 4>& block,
                                       const Packet16uc& permute) {
-    if (transpose) {
+    EIGEN_IF_CONSTEXPR (transpose) {
       block.packet[0] = vec_perm(cblock.packet[0].v, cblock.packet[1].v, permute);
       block.packet[1] = vec_perm(cblock.packet[2].v, cblock.packet[3].v, permute);
       block.packet[2] = vec_perm(cblock.packet[4].v, cblock.packet[5].v, permute);

@@ -147,7 +147,7 @@ struct triangular_solver_unroller<Lhs, Rhs, Mode, LoopIndex, Size, false> {
     StartIndex = IsLower ? 0 : DiagIndex + 1
   };
   static EIGEN_DEVICE_FUNC void run(const Lhs& lhs, Rhs& rhs) {
-    if (LoopIndex > 0)
+    EIGEN_IF_CONSTEXPR (LoopIndex > 0)
       rhs.coeffRef(DiagIndex) -= lhs.row(DiagIndex)
                                      .template segment<LoopIndex>(StartIndex)
                                      .transpose()

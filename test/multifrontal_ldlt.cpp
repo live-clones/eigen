@@ -558,7 +558,7 @@ void test_determinant() {
   MultifrontalLDLT<Mat, Lower> lowerSolver;
   MultifrontalLDLT<Mat, Upper> upperSolver;
   // The SPD problems' determinants can be past float's range: one drawn with n = 27 was 9e44.
-  if (std::numeric_limits<RealScalar>::max_exponent10 > 44) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<RealScalar>::max_exponent10 > 44) {
     check_sparse_spd_determinant(lowerSolver);
     check_sparse_spd_determinant(upperSolver);
     check_sparse_spd_log_abs_determinant(lowerSolver);

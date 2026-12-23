@@ -145,7 +145,7 @@ void check_sparse_kronecker_product_entry_count() {
 
   // One inner vector of 65280 * 65792 == 2^32 - 65536 entries, which is -65536 as an int. The inner size of this
   // product needs a 64-bit Index.
-  if (sizeof(Index) > sizeof(int)) {
+  EIGEN_IF_CONSTEXPR (sizeof(Index) > sizeof(int)) {
     a = full(65280, 1);
     b = full(65792, 1);
     sparse_a = a.sparseView();

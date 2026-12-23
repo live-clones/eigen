@@ -240,7 +240,7 @@ void two_dimensional_vector_resize() {
     } else if (i % 3 == 1) {
       v.conservativeResize(Vector::RowsAtCompileTime == 1 ? 1 : i + 1, Vector::RowsAtCompileTime == 1 ? i + 1 : 1);
     } else {
-      if (Vector::RowsAtCompileTime == 1)
+      EIGEN_IF_CONSTEXPR (Vector::RowsAtCompileTime == 1)
         v.conservativeResize(NoChange, i + 1);
       else
         v.conservativeResize(i + 1, NoChange);
@@ -310,7 +310,7 @@ void heap_vector_resize() {
       const Index common_size = (std::min)(size, v.size());
       if (!no_change) {
         v.conservativeResize(Vector::RowsAtCompileTime == 1 ? 1 : size, Vector::RowsAtCompileTime == 1 ? size : 1);
-      } else if (Vector::RowsAtCompileTime == 1) {
+      } else EIGEN_IF_CONSTEXPR (Vector::RowsAtCompileTime == 1) {
         v.conservativeResize(NoChange, size);
       } else {
         v.conservativeResize(size, NoChange);
@@ -321,7 +321,7 @@ void heap_vector_resize() {
       for (Index i = common_size; i < size; ++i) v(i) = typename Vector::Scalar(i + 1);
     }
     // A zero fixed dimension used to free the buffer without changing the vector's length.
-    if (Vector::RowsAtCompileTime == 1) {
+    EIGEN_IF_CONSTEXPR (Vector::RowsAtCompileTime == 1) {
       VERIFY_RAISES_ASSERT(v.conservativeResize(0, v.cols()));
       VERIFY_RAISES_ASSERT(v.conservativeResize(0, NoChange));
     } else {

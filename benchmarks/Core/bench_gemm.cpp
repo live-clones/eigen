@@ -65,7 +65,7 @@ static void eigen_gemm(benchmark::State& state) {
   b.setRandom();
   // Validated through the timed operation, assignment from a nonzero c so that a coefficient it misses shows.
   Mat c = Mat::Constant(m, n, Scalar(Mode == Assign ? 7 : 0));
-  if (Mode == Assign)
+  EIGEN_IF_CONSTEXPR (Mode == Assign)
     gemm_assign(a, b, c);
   else
     gemm(a, b, c);
@@ -74,10 +74,10 @@ static void eigen_gemm(benchmark::State& state) {
     return;
   }
   for (auto _ : state) {
-    if (Mode == Assign) {
+    EIGEN_IF_CONSTEXPR (Mode == Assign) {
       gemm_assign(a, b, c);
     } else {
-      if (Mode == ZeroThenAdd) c.setZero();
+      EIGEN_IF_CONSTEXPR (Mode == ZeroThenAdd) c.setZero();
       gemm(a, b, c);
     }
     benchmark::DoNotOptimize(c.data());

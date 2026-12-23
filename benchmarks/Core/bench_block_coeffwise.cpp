@@ -12,7 +12,7 @@ static void BM_BlockCoefficientProduct(benchmark::State& state) {
   const Mat packed = big.topRows(rows), rhs = Mat::Random(rows, cols);
   Mat out(rows, cols);
   auto evaluate = [&] {
-    if (UseBlock)
+    EIGEN_IF_CONSTEXPR (UseBlock)
       out = big.block(0, 0, rows, cols).array() * rhs.array();
     else
       out = packed.array() * rhs.array();

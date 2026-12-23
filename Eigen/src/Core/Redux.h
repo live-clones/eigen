@@ -646,10 +646,10 @@ struct redux_impl<Func, Evaluator, LinearVectorizedTraversal, CompleteUnrolling>
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Scalar run(const Evaluator& eval, const Func& func, const XprType& xpr) {
     EIGEN_ONLY_USED_FOR_DEBUG(xpr);
     EIGEN_INTERNAL_ASSERT_NONEMPTY(xpr);
-    if (VectorizedSize > 0) {
+    EIGEN_IF_CONSTEXPR (VectorizedSize > 0) {
       Scalar res = func.predux(
           redux_vec_linear_unroller<Func, Evaluator, 0, Size / PacketSize>::template run<PacketType>(eval, func));
-      if (VectorizedSize != Size)
+      EIGEN_IF_CONSTEXPR (VectorizedSize != Size)
         res = func(
             res, redux_novec_linear_unroller<Func, Evaluator, VectorizedSize, Size - VectorizedSize>::run(eval, func));
       return res;

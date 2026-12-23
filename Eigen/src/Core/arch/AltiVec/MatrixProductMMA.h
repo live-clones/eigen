@@ -47,7 +47,7 @@ EIGEN_ALWAYS_INLINE void storeAccumulator(Index i, const DataMapper& data, const
   __builtin_mma_disassemble_acc(&result.packet, acc);
 
   PacketBlock<Packet, 4> tRes;
-  if (full) {
+  EIGEN_IF_CONSTEXPR (full) {
     EIGEN_UNUSED_VARIABLE(elements);
     bload<DataMapper, Packet, 0, ColMajor, false, 4>(tRes, data, i, 0);
     bscale<Packet, 4>(tRes, result, alpha);
@@ -98,7 +98,7 @@ EIGEN_ALWAYS_INLINE void storeComplexAccumulator(Index i, const DataMapper& data
 
 template <typename LhsPacket, typename RhsPacket, bool NegativeAccumulate>
 EIGEN_ALWAYS_INLINE void pgerMMA(__vector_quad* acc, const RhsPacket& a, const LhsPacket& b) {
-  if (NegativeAccumulate) {
+  EIGEN_IF_CONSTEXPR (NegativeAccumulate) {
     __builtin_mma_xvf32gernp(acc, (__vector unsigned char)a, (__vector unsigned char)b);
   } else {
     __builtin_mma_xvf32gerpp(acc, (__vector unsigned char)a, (__vector unsigned char)b);
@@ -107,7 +107,7 @@ EIGEN_ALWAYS_INLINE void pgerMMA(__vector_quad* acc, const RhsPacket& a, const L
 
 template <typename LhsPacket, typename RhsPacket, bool NegativeAccumulate>
 EIGEN_ALWAYS_INLINE void pgerMMA(__vector_quad* acc, const __vector_pair& a, const Packet2d& b) {
-  if (NegativeAccumulate) {
+  EIGEN_IF_CONSTEXPR (NegativeAccumulate) {
     __builtin_mma_xvf64gernp(acc, (__vector_pair)a, (__vector unsigned char)b);
   } else {
     __builtin_mma_xvf64gerpp(acc, (__vector_pair)a, (__vector unsigned char)b);
@@ -118,11 +118,11 @@ template <typename Packet, typename RhsPacket, bool ConjugateLhs, bool Conjugate
 EIGEN_ALWAYS_INLINE void pgercMMA(__vector_quad* accReal, __vector_quad* accImag, const Packet& lhsV,
                                   const Packet& lhsVi, const RhsPacket& rhsV, const RhsPacket& rhsVi) {
   pgerMMA<Packet, RhsPacket, false>(accReal, rhsV, lhsV);
-  if (LhsIsReal) {
+  EIGEN_IF_CONSTEXPR (LhsIsReal) {
     pgerMMA<Packet, RhsPacket, ConjugateRhs>(accImag, rhsVi, lhsV);
     EIGEN_UNUSED_VARIABLE(lhsVi);
   } else {
-    if (!RhsIsReal) {
+    EIGEN_IF_CONSTEXPR (!RhsIsReal) {
       pgerMMA<Packet, RhsPacket, ConjugateLhs == ConjugateRhs>(accReal, rhsVi, lhsVi);
       pgerMMA<Packet, RhsPacket, ConjugateRhs>(accImag, rhsVi, lhsV);
     } else {
@@ -360,14 +360,14 @@ EIGEN_ALWAYS_INLINE void gemm_unrolled_MMA_iteration(const DataMapper& res0, con
                *lhs_ptr5 = nullptr, *lhs_ptr6 = nullptr, *lhs_ptr7 = nullptr;
   __vector_quad accZero0, accZero1, accZero2, accZero3, accZero4, accZero5, accZero6, accZero7;
 
-  if (accItr > 1) {
+  EIGEN_IF_CONSTEXPR (accItr > 1) {
     rhs_ptr1 = rhs_base + (accRows * strideB);
   } else {
     EIGEN_UNUSED_VARIABLE(strideB);
     EIGEN_UNUSED_VARIABLE(rhs_ptr1);
     EIGEN_UNUSED_VARIABLE(res1);
   }
-  if (accItr > 2) {
+  EIGEN_IF_CONSTEXPR (accItr > 2) {
     rhs_ptr2 = rhs_base + (2 * accRows * strideB);
     rhs_ptr3 = rhs_base + (3 * accRows * strideB);
   } else {
@@ -430,12 +430,12 @@ EIGEN_ALWAYS_INLINE void gemmMMA_cols(const DataMapper& res, const Scalar* block
 #if MAX_MMA_UNROLL < 2
   if (1) {
 #elif MAX_MMA_UNROLL < 4
-  if (accItr <= 2) {
+  EIGEN_IF_CONSTEXPR (accItr <= 2) {
 #else
-  if (accItr == 1) {
+  EIGEN_IF_CONSTEXPR (accItr == 1) {
 #endif
     MICRO_MMA_ROWS(MAX_MMA_UNROLL);
-  } else if (accItr == 2) {
+  } else EIGEN_IF_CONSTEXPR (accItr == 2) {
     MICRO_MMA_ROWS(4);
   } else {
     MICRO_MMA_ROWS(2);
@@ -443,42 +443,42 @@ EIGEN_ALWAYS_INLINE void gemmMMA_cols(const DataMapper& res, const Scalar* block
   switch ((rows - row) / accCols) {
 #if MAX_MMA_UNROLL > 7
     case 7:
-      if (accItr == 1) {
+      EIGEN_IF_CONSTEXPR (accItr == 1) {
         MICRO_UNROLL_ITER(MICRO_MMA_UNROLL_ITER2, 7)
       }
       break;
 #endif
 #if MAX_MMA_UNROLL > 6
     case 6:
-      if (accItr == 1) {
+      EIGEN_IF_CONSTEXPR (accItr == 1) {
         MICRO_UNROLL_ITER(MICRO_MMA_UNROLL_ITER2, 6)
       }
       break;
 #endif
 #if MAX_MMA_UNROLL > 5
     case 5:
-      if (accItr == 1) {
+      EIGEN_IF_CONSTEXPR (accItr == 1) {
         MICRO_UNROLL_ITER(MICRO_MMA_UNROLL_ITER2, 5)
       }
       break;
 #endif
 #if MAX_MMA_UNROLL > 4
     case 4:
-      if (accItr == 1) {
+      EIGEN_IF_CONSTEXPR (accItr == 1) {
         MICRO_UNROLL_ITER(MICRO_MMA_UNROLL_ITER2, 4)
       }
       break;
 #endif
 #if MAX_MMA_UNROLL > 3
     case 3:
-      if (accItr <= 2) {
+      EIGEN_IF_CONSTEXPR (accItr <= 2) {
         MICRO_UNROLL_ITER(MICRO_MMA_UNROLL_ITER2, 3)
       }
       break;
 #endif
 #if MAX_MMA_UNROLL > 2
     case 2:
-      if (accItr <= 2) {
+      EIGEN_IF_CONSTEXPR (accItr <= 2) {
         MICRO_UNROLL_ITER(MICRO_MMA_UNROLL_ITER2, 2)
       }
       break;
@@ -739,13 +739,13 @@ EIGEN_ALWAYS_INLINE void gemm_complex_unrolled_MMA_iteration(const DataMapper& r
   const Index imag_delta = accCols * strideA;
   const Index imag_delta2 = accCols2 * strideA;
 
-  if (!RhsIsReal) {
+  EIGEN_IF_CONSTEXPR (!RhsIsReal) {
     rhs_ptr_imag0 = rhs_base + accRows * strideB;
   } else {
     EIGEN_UNUSED_VARIABLE(rhs_ptr_imag0);
   }
-  if (accItr > 1) {
-    if (!RhsIsReal) {
+  EIGEN_IF_CONSTEXPR (accItr > 1) {
+    EIGEN_IF_CONSTEXPR (!RhsIsReal) {
       rhs_ptr_real1 = rhs_base + (2 * accRows * strideB);
       rhs_ptr_imag1 = rhs_base + (3 * accRows * strideB);
     } else {
@@ -757,8 +757,8 @@ EIGEN_ALWAYS_INLINE void gemm_complex_unrolled_MMA_iteration(const DataMapper& r
     EIGEN_UNUSED_VARIABLE(rhs_ptr_imag1);
     EIGEN_UNUSED_VARIABLE(res1);
   }
-  if (accItr > 2) {
-    if (!RhsIsReal) {
+  EIGEN_IF_CONSTEXPR (accItr > 2) {
+    EIGEN_IF_CONSTEXPR (!RhsIsReal) {
       rhs_ptr_real2 = rhs_base + (4 * accRows * strideB);
       rhs_ptr_imag2 = rhs_base + (5 * accRows * strideB);
       rhs_ptr_real3 = rhs_base + (6 * accRows * strideB);
@@ -788,7 +788,7 @@ EIGEN_ALWAYS_INLINE void gemm_complex_unrolled_MMA_iteration(const DataMapper& r
   Index k = 0, depth2 = peel_depth - PEEL_COMPLEX_MMA;
   for (; k <= depth2; k += PEEL_COMPLEX_MMA) {
     EIGEN_POWER_PREFETCH(rhs_ptr_real);
-    if (!RhsIsReal) {
+    EIGEN_IF_CONSTEXPR (!RhsIsReal) {
       EIGEN_POWER_PREFETCH(rhs_ptr_imag);
     }
     MICRO_COMPLEX_MMA_PREFETCH
@@ -840,12 +840,12 @@ EIGEN_ALWAYS_INLINE void gemmMMA_complex_cols(const DataMapper& res, const Scala
 #if MAX_COMPLEX_MMA_UNROLL < 2
   if (1) {
 #elif MAX_COMPLEX_MMA_UNROLL < 4
-  if (accItr <= 2) {
+  EIGEN_IF_CONSTEXPR (accItr <= 2) {
 #else
-  if (accItr == 1) {
+  EIGEN_IF_CONSTEXPR (accItr == 1) {
 #endif
     MICRO_COMPLEX_MMA_ROWS(MAX_COMPLEX_MMA_UNROLL);
-  } else if (accItr == 2) {
+  } else EIGEN_IF_CONSTEXPR (accItr == 2) {
     MICRO_COMPLEX_MMA_ROWS(2);
   } else {
     MICRO_COMPLEX_MMA_ROWS(1);
@@ -853,21 +853,21 @@ EIGEN_ALWAYS_INLINE void gemmMMA_complex_cols(const DataMapper& res, const Scala
   switch ((rows - row) / accCols) {
 #if MAX_COMPLEX_MMA_UNROLL > 3
     case 3:
-      if (accItr == 1) {
+      EIGEN_IF_CONSTEXPR (accItr == 1) {
         MICRO_COMPLEX_UNROLL_ITER(MICRO_COMPLEX_MMA_UNROLL_ITER2, 3)
       }
       break;
 #endif
 #if MAX_COMPLEX_MMA_UNROLL > 2
     case 2:
-      if (accItr == 1) {
+      EIGEN_IF_CONSTEXPR (accItr == 1) {
         MICRO_COMPLEX_UNROLL_ITER(MICRO_COMPLEX_MMA_UNROLL_ITER2, 2)
       }
       break;
 #endif
 #if MAX_COMPLEX_MMA_UNROLL > 1
     case 1:
-      if (accItr <= 2) {
+      EIGEN_IF_CONSTEXPR (accItr <= 2) {
         MICRO_COMPLEX_UNROLL_ITER(MICRO_COMPLEX_MMA_UNROLL_ITER2, 1)
       }
       break;

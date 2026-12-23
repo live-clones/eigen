@@ -97,7 +97,7 @@ class MyClassA {
 template <typename T>
 void check_dynaligned() {
   // TODO have to be updated once we support multiple alignment values
-  if (T::SizeAtCompileTime % ALIGNMENT == 0) {
+  EIGEN_IF_CONSTEXPR (T::SizeAtCompileTime % ALIGNMENT == 0) {
     T *obj = new T;
     VERIFY(T::NeedsToAlign == 1);
     VERIFY(std::uintptr_t(obj) % ALIGNMENT == 0);

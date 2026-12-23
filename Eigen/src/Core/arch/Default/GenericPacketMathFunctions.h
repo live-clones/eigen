@@ -119,7 +119,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet plog_impl_float(const
 
   // Add the logarithm of the exponent back to the result.
   Packet x;
-  if (base2) {
+  EIGEN_IF_CONSTEXPR (base2) {
     const Packet cst_log2e = pset1<Packet>(static_cast<float>(EIGEN_LOG2E));
     x = pmadd(log_mantissa, cst_log2e, e);
   } else {
@@ -313,7 +313,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet plog_impl_double(cons
 
   // Combine: log(x) = e * ln2 + log(mantissa), or log2(x) = log(mantissa)*log2e + e.
   Packet x;
-  if (base2) {
+  EIGEN_IF_CONSTEXPR (base2) {
     const Packet cst_log2e = pset1<Packet>(static_cast<double>(EIGEN_LOG2E));
     x = pmadd(log_mantissa, cst_log2e, e);
   } else {

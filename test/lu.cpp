@@ -21,12 +21,12 @@ void lu_non_invertible() {
      LU.h
   */
   Index rows, cols, cols2;
-  if (MatrixType::RowsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic) {
     rows = internal::random<Index>(2, EIGEN_TEST_MAX_SIZE);
   } else {
     rows = MatrixType::RowsAtCompileTime;
   }
-  if (MatrixType::ColsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::ColsAtCompileTime == Dynamic) {
     cols = internal::random<Index>(2, EIGEN_TEST_MAX_SIZE);
     cols2 = internal::random<int>(2, EIGEN_TEST_MAX_SIZE);
   } else {

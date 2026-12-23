@@ -324,7 +324,7 @@ struct PartialReductionKernel {
     accumulator = OpDef::finalise_op(op.finalize(accumulator), num_coeffs_to_reduce);
     scratchPtr[pLocalThreadId + rLocalThreadId * (PannelParameters::LocalThreadSizeP + PannelParameters::BC)] =
         accumulator;
-    if (rt == reduction_dim::inner_most) {
+    EIGEN_IF_CONSTEXPR (rt == reduction_dim::inner_most) {
       pLocalThreadId = linearLocalThreadId % PannelParameters::LocalThreadSizeP;
       rLocalThreadId = linearLocalThreadId / PannelParameters::LocalThreadSizeP;
       globalPId = pGroupId * PannelParameters::LocalThreadSizeP + pLocalThreadId;
@@ -335,7 +335,7 @@ struct PartialReductionKernel {
     auto out_scratch_ptr =
         scratchPtr + (pLocalThreadId + (rLocalThreadId * (PannelParameters::LocalThreadSizeP + PannelParameters::BC)));
     itemID.barrier(cl::sycl::access::fence_space::local_space);
-    if (rt == reduction_dim::inner_most) {
+    EIGEN_IF_CONSTEXPR (rt == reduction_dim::inner_most) {
       accumulator = *out_scratch_ptr;
     }
     // The Local LocalThreadSizeR is always power of 2

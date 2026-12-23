@@ -115,7 +115,7 @@ void inverse(const MatrixType& m) {
   inverse_for_fixed_size(m1);
 
   // check in-place inversion
-  if (MatrixType::RowsAtCompileTime >= 2 && MatrixType::RowsAtCompileTime <= 4) {
+  EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime >= 2 && MatrixType::RowsAtCompileTime <= 4) {
     // in-place is forbidden
     VERIFY_RAISES_ASSERT(m1 = m1.inverse());
   } else {

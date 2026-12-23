@@ -50,20 +50,20 @@ static void BM_GemmHandoff(benchmark::State& state) {
     return;
   }
   for (auto _ : state) {
-    if (Mode == Repeated) {
+    EIGEN_IF_CONSTEXPR (Mode == Repeated) {
       c.noalias() = a * b;
       benchmark::DoNotOptimize(c.data());
       benchmark::ClobberMemory();
       continue;
     }
-    if (Mode == Handoff) {
+    EIGEN_IF_CONSTEXPR (Mode == Handoff) {
       a = a0;
       b = b0;
     }
     c = c0;
     benchmark::ClobberMemory();
     const auto t0 = Clock::now();
-    if (Mode == Handoff) c.noalias() = a * b;
+    EIGEN_IF_CONSTEXPR (Mode == Handoff) c.noalias() = a * b;
     Scalar s = c.sum();
     benchmark::DoNotOptimize(s);
     const auto t1 = Clock::now();

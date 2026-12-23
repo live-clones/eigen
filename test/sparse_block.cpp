@@ -224,7 +224,7 @@ void check_inner_panel_assignment_from_uncompressed() {
       return IsRowMajor ? MatrixXd(D.middleRows(start, n)) : MatrixXd(D.middleCols(start, n));
     };
     auto set_panel = [&](MatrixXd& D, Index start, const MatrixXd& P) {
-      if (IsRowMajor)
+      EIGEN_IF_CONSTEXPR (IsRowMajor)
         D.middleRows(start, n) = P;
       else
         D.middleCols(start, n) = P;
@@ -252,7 +252,7 @@ void check_inner_panel_assignment_from_uncompressed() {
     MatrixXd Dc;
     const Index c_start = internal::random<Index>(0, n);
     init_gapped_sparse(C, Dc, IsRowMajor ? rows + n : rows, IsRowMajor ? cols : cols + n, dest_compressed);
-    if (IsRowMajor)
+    EIGEN_IF_CONSTEXPR (IsRowMajor)
       Dc.middleRows(c_start, rows) = Da;
     else
       Dc.middleCols(c_start, cols) = Da;
@@ -430,7 +430,7 @@ void check_blocks_past_narrow_index_range() {
     VERIFY_IS_APPROX(outervec(m, 0).cwiseProduct(outervec(m, 3)), outervec(ref, 0).cwiseProduct(outervec(ref, 3)));
     VERIFY_IS_EQUAL(outervec(m, 0).cwiseProduct(outervec(m, 3)).dot(weights),
                     outervec(ref, 0).cwiseProduct(outervec(ref, 3)).dot(weights));
-    if (SpMat::IsRowMajor) {
+    EIGEN_IF_CONSTEXPR (SpMat::IsRowMajor) {
       VERIFY_IS_APPROX(weights.asDiagonal() * m.col(2), weights.asDiagonal() * ref.col(2));
     } else {
       VERIFY_IS_APPROX(m.row(2) * weights.asDiagonal(), ref.row(2) * weights.asDiagonal());
@@ -615,11 +615,11 @@ void sparse_block(const SparseMatrixType& ref) {
     Index j0 = internal::random<Index>(0, outer - 2);
     Index j1 = internal::random<Index>(0, outer - 2);
     Index n0 = internal::random<Index>(1, outer - (std::max)(j0, j1));
-    if (SparseMatrixType::IsRowMajor)
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor)
       VERIFY_IS_APPROX(m2.innerVectors(j0, n0), refMat2.block(j0, 0, n0, cols));
     else
       VERIFY_IS_APPROX(m2.innerVectors(j0, n0), refMat2.block(0, j0, rows, n0));
-    if (SparseMatrixType::IsRowMajor)
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor)
       VERIFY_IS_APPROX(m2.innerVectors(j0, n0) + m2.innerVectors(j1, n0),
                        refMat2.middleRows(j0, n0) + refMat2.middleRows(j1, n0));
     else
@@ -631,7 +631,7 @@ void sparse_block(const SparseMatrixType& ref) {
     VERIFY(m2.innerVectors(j0, n0).nonZeros() == m2.transpose().innerVectors(j0, n0).nonZeros());
 
     m2.innerVectors(j0, n0) = m2.innerVectors(j0, n0) + m2.innerVectors(j1, n0);
-    if (SparseMatrixType::IsRowMajor)
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor)
       refMat2.middleRows(j0, n0) = (refMat2.middleRows(j0, n0) + refMat2.middleRows(j1, n0)).eval();
     else
       refMat2.middleCols(j0, n0) = (refMat2.middleCols(j0, n0) + refMat2.middleCols(j1, n0)).eval();
@@ -647,12 +647,12 @@ void sparse_block(const SparseMatrixType& ref) {
     Index j0 = internal::random<Index>(0, outer - 2);
     Index j1 = internal::random<Index>(0, outer - 2);
     Index n0 = internal::random<Index>(1, outer - (std::max)(j0, j1));
-    if (SparseMatrixType::IsRowMajor)
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor)
       VERIFY_IS_APPROX(m2.block(j0, 0, n0, cols), refMat2.block(j0, 0, n0, cols));
     else
       VERIFY_IS_APPROX(m2.block(0, j0, rows, n0), refMat2.block(0, j0, rows, n0));
 
-    if (SparseMatrixType::IsRowMajor)
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor)
       VERIFY_IS_APPROX(m2.block(j0, 0, n0, cols) + m2.block(j1, 0, n0, cols),
                        refMat2.block(j0, 0, n0, cols) + refMat2.block(j1, 0, n0, cols));
     else
@@ -660,7 +660,7 @@ void sparse_block(const SparseMatrixType& ref) {
                        refMat2.block(0, j0, rows, n0) + refMat2.block(0, j1, rows, n0));
 
     Index i = internal::random<Index>(0, m2.outerSize() - 1);
-    if (SparseMatrixType::IsRowMajor) {
+    EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor) {
       m2.innerVector(i) = m2.innerVector(i) * s1;
       refMat2.row(i) = refMat2.row(i) * s1;
       VERIFY_IS_APPROX(m2, refMat2);
@@ -693,7 +693,7 @@ void sparse_block(const SparseMatrixType& ref) {
       for (Index k = 0; k < n; ++k) {
         Index o1 = internal::random<Index>(0, outer - 1);
         Index o2 = internal::random<Index>(0, outer - 1);
-        if (SparseMatrixType::IsRowMajor) {
+        EIGEN_IF_CONSTEXPR (SparseMatrixType::IsRowMajor) {
           m3.innerVector(o1) = m2.row(o2);
           refMat3.row(o1) = refMat2.row(o2);
         } else {

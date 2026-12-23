@@ -1066,7 +1066,7 @@ void array_real(const ArrayType& m) {
 
   // sin and cos must reduce large arguments accurately. A Cody-Waite reduction in Scalar loses every bit of the
   // reduced argument long before |x| reaches 2^digits.
-  if (std::is_same<Scalar, float>::value || std::is_same<Scalar, double>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<Scalar, float>::value || std::is_same<Scalar, double>::value) {
     Array<Scalar, Dynamic, 1> x(2 * NumTraits<Scalar>::digits());
     for (Index i = 0; i < x.size(); ++i) x(i) = Scalar(std::ldexp(1.0 + 0.37 * double(i % 3), int(i)));
     const Array<Scalar, Dynamic, 1> s = x.sin(), c = x.cos();
@@ -1189,7 +1189,7 @@ void array_real(const ArrayType& m) {
 
   VERIFY_IS_APPROX(numext::abs2(numext::real(m1)) + numext::abs2(numext::imag(m1)), numext::abs2(m1));
   VERIFY_IS_APPROX(numext::abs2(Eigen::real(m1)) + numext::abs2(Eigen::imag(m1)), numext::abs2(m1));
-  if (!NumTraits<Scalar>::IsComplex) VERIFY_IS_APPROX(numext::real(m1), m1);
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) VERIFY_IS_APPROX(numext::real(m1), m1);
 
   // shift argument of logarithm so that it is not zero
   Scalar smallNumber = NumTraits<Scalar>::dummy_precision();
@@ -1758,7 +1758,7 @@ void int64_to_float_midpoint_cast_test() {
     }
   }
   const size_t count = values.size();
-  if (std::is_signed<T>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_signed<T>::value) {
     for (size_t i = 0; i < count; ++i) values.push_back(T(-values[i]));
     values.push_back(NumTraits<T>::lowest());
   }
@@ -1873,7 +1873,7 @@ void modulus_test_impl() {
 
   // Agreement with the scalar operator, including negative dividends where the
   // sign of the result follows the dividend (C++11 onwards).
-  if (NumTraits<Scalar>::IsSigned) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsSigned) {
     Array<Scalar, 4, 1> neg(Scalar(-7), Scalar(-1), Scalar(7), Scalar(0));
     Array<Scalar, 4, 1> div(Scalar(3), Scalar(3), Scalar(-3), Scalar(3));
     for (Index i = 0; i < neg.size(); ++i) {

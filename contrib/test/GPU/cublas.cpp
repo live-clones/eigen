@@ -676,7 +676,7 @@ void test_trsm(Index n, Index nrhs) {
   // Build a well-conditioned triangular matrix.
   Mat A = Mat::Random(n, n);
   A.diagonal().array() += static_cast<Scalar>(n);  // ensure non-singular
-  if (UpLo == Lower)
+  EIGEN_IF_CONSTEXPR (UpLo == Lower)
     A = A.template triangularView<Lower>();
   else
     A = A.template triangularView<Upper>();

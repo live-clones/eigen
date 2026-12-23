@@ -42,7 +42,7 @@ static void run_scenario(bool single_block) {
   const Eigen::TensorOpCost cost(0, 0, 1e6);
   std::function<Index(Index)> block_align;
   if (single_block) block_align = [](Index) { return Index(4); };
-  if (Async) {
+  EIGEN_IF_CONSTEXPR (Async) {
     device.parallelForAsync(4, cost, block_align, block, []() {});
   } else {
     device.parallelFor(4, cost, block_align, block);

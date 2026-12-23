@@ -93,13 +93,13 @@ struct gebp_traits<float, float, false, false, Architecture::NEON, GEBPPacketFul
     // 1. workaround gcc issue https://gcc.gnu.org/bugzilla/show_bug.cgi?id=89101
     //    vfmaq_laneq_f32 is implemented through a costly dup, which was fixed in gcc9
     // 2. workaround the gcc register split problem on arm64-neon
-    if (LaneID == 0)
+    EIGEN_IF_CONSTEXPR (LaneID == 0)
       asm("fmla %0.4s, %1.4s, %2.s[0]\n" : "+w"(c) : "w"(a), "w"(b) :);
-    else if (LaneID == 1)
+    else EIGEN_IF_CONSTEXPR (LaneID == 1)
       asm("fmla %0.4s, %1.4s, %2.s[1]\n" : "+w"(c) : "w"(a), "w"(b) :);
-    else if (LaneID == 2)
+    else EIGEN_IF_CONSTEXPR (LaneID == 2)
       asm("fmla %0.4s, %1.4s, %2.s[2]\n" : "+w"(c) : "w"(a), "w"(b) :);
-    else if (LaneID == 3)
+    else EIGEN_IF_CONSTEXPR (LaneID == 3)
       asm("fmla %0.4s, %1.4s, %2.s[3]\n" : "+w"(c) : "w"(a), "w"(b) :);
 #else
     c = vfmaq_laneq_f32(c, a, b, LaneID);
@@ -156,22 +156,22 @@ struct gebp_traits<double, double, false, false, Architecture::NEON>
     // 1. workaround gcc issue https://gcc.gnu.org/bugzilla/show_bug.cgi?id=89101
     //    vfmaq_laneq_f64 is implemented through a costly dup, which was fixed in gcc9
     // 2. workaround the gcc register split problem on arm64-neon
-    if (LaneID == 0)
+    EIGEN_IF_CONSTEXPR (LaneID == 0)
       asm("fmla %0.2d, %1.2d, %2.d[0]\n" : "+w"(c) : "w"(a), "w"(b.B_0) :);
-    else if (LaneID == 1)
+    else EIGEN_IF_CONSTEXPR (LaneID == 1)
       asm("fmla %0.2d, %1.2d, %2.d[1]\n" : "+w"(c) : "w"(a), "w"(b.B_0) :);
-    else if (LaneID == 2)
+    else EIGEN_IF_CONSTEXPR (LaneID == 2)
       asm("fmla %0.2d, %1.2d, %2.d[0]\n" : "+w"(c) : "w"(a), "w"(b.B_1) :);
-    else if (LaneID == 3)
+    else EIGEN_IF_CONSTEXPR (LaneID == 3)
       asm("fmla %0.2d, %1.2d, %2.d[1]\n" : "+w"(c) : "w"(a), "w"(b.B_1) :);
 #else
-    if (LaneID == 0)
+    EIGEN_IF_CONSTEXPR (LaneID == 0)
       c = vfmaq_laneq_f64(c, a, b.B_0, 0);
-    else if (LaneID == 1)
+    else EIGEN_IF_CONSTEXPR (LaneID == 1)
       c = vfmaq_laneq_f64(c, a, b.B_0, 1);
-    else if (LaneID == 2)
+    else EIGEN_IF_CONSTEXPR (LaneID == 2)
       c = vfmaq_laneq_f64(c, a, b.B_1, 0);
-    else if (LaneID == 3)
+    else EIGEN_IF_CONSTEXPR (LaneID == 3)
       c = vfmaq_laneq_f64(c, a, b.B_1, 1);
 #endif
   }

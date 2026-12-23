@@ -45,7 +45,7 @@ std::vector<T> special_values() {
     Unsigned p = static_cast<Unsigned>(Unsigned(1) << e);
     for (Unsigned v : {p, static_cast<Unsigned>(p - 1), static_cast<Unsigned>(p + 1)}) {
       values.push_back(static_cast<T>(v));
-      if (std::is_signed<T>::value) values.push_back(static_cast<T>(Unsigned(0) - v));
+      EIGEN_IF_CONSTEXPR (std::is_signed<T>::value) values.push_back(static_cast<T>(Unsigned(0) - v));
     }
   }
   values.insert(values.end(),
@@ -163,26 +163,27 @@ template <typename Scalar, typename Packet>
 void test_packet_kernel() {
   // Without a packet type the "packet" is a plain Scalar: packetOp is unreachable, since PacketAccess needs a kernel,
   // and pabs(lowest()) would overflow where a real packet wraps.
-  if (std::is_same<Packet, Scalar>::value) return;
-  for (Scalar d : special_values<Scalar>()) {
-    if (d == 0) continue;
-    verify_packet_kernel<Scalar, Packet>(d);
-  }
-  for (int repeat = 0; repeat < 10 * g_repeat; ++repeat) {
-    Scalar d = random_magnitude<Scalar>();
-    if (d == 0) d = 1;
-    verify_packet_kernel<Scalar, Packet>(d);
-  }
-  // Divisors whose magnitude exceeds the numerators, where every quotient is 0.
-  if (sizeof(Scalar) < 8) {
-    for (uint64_t d : {uint64_t(1) << 32, (uint64_t(1) << 32) + 1, ~uint64_t(0), uint64_t(1) << 63}) {
+  EIGEN_IF_CONSTEXPR (!std::is_same<Packet, Scalar>::value) {
+    for (Scalar d : special_values<Scalar>()) {
+      if (d == 0) continue;
       verify_packet_kernel<Scalar, Packet>(d);
     }
-  }
-  if (sizeof(Scalar) < 4) {
-    // Clamped so the shift stays in range where this branch is dead (sizeof(Scalar) >= 4).
-    const int bits = sizeof(Scalar) < 4 ? CHAR_BIT * int(sizeof(Scalar)) : 0;
-    verify_packet_kernel<Scalar, Packet>(uint32_t(1) << bits);
+    for (int repeat = 0; repeat < 10 * g_repeat; ++repeat) {
+      Scalar d = random_magnitude<Scalar>();
+      if (d == 0) d = 1;
+      verify_packet_kernel<Scalar, Packet>(d);
+    }
+    // Divisors whose magnitude exceeds the numerators, where every quotient is 0.
+    EIGEN_IF_CONSTEXPR (sizeof(Scalar) < 8) {
+      for (uint64_t d : {uint64_t(1) << 32, (uint64_t(1) << 32) + 1, ~uint64_t(0), uint64_t(1) << 63}) {
+        verify_packet_kernel<Scalar, Packet>(d);
+      }
+    }
+    EIGEN_IF_CONSTEXPR (sizeof(Scalar) < 4) {
+      // Clamped so the shift stays in range where this branch is dead (sizeof(Scalar) >= 4).
+      const int bits = sizeof(Scalar) < 4 ? CHAR_BIT * int(sizeof(Scalar)) : 0;
+      verify_packet_kernel<Scalar, Packet>(uint32_t(1) << bits);
+    }
   }
 }
 
@@ -270,7 +271,7 @@ void test_compute() {
     VERIFY_IS_EQUAL(a(0) / by, reference_quotient(a(0), d));
   }
   // A divisor of a wider type, beyond the range of Scalar.
-  if (sizeof(Scalar) < 8) {
+  EIGEN_IF_CONSTEXPR (sizeof(Scalar) < 8) {
     by.compute(uint64_t(1) << 40);
     VERIFY(Vector(a / by) == Vector::Zero(a.size()));
   }

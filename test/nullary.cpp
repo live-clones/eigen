@@ -84,7 +84,7 @@ void testVectorType(const VectorType& base) {
   m.setLinSpaced(size, low, high);
   o.setEqualSpaced(size, low, step);
 
-  if (!NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) {
     VectorType n(size);
     for (int i = 0; i < size; ++i) n(i) = low + RealScalar(i) * step;
     VERIFY_IS_APPROX(m, n);
@@ -109,7 +109,7 @@ void testVectorType(const VectorType& base) {
     m = VectorType::LinSpaced(size, low, high);
     VERIFY_IS_APPROX(m, n);
     VERIFY_IS_EQUAL(m(m.size() - 1), high);
-    if (!NumTraits<Scalar>::IsInteger) CALL_SUBTEST(check_extremity_accuracy(m, low, high));
+    EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) CALL_SUBTEST(check_extremity_accuracy(m, low, high));
   }
 
   VERIFY((m.array().real() <= numext::real(high)).all());
@@ -150,7 +150,7 @@ void testVectorType(const VectorType& base) {
     m = VectorType::LinSpaced(n0, low, low - RealScalar(1));
     VERIFY(m.size() == n0);
 
-    if (VectorType::SizeAtCompileTime == Dynamic) {
+    EIGEN_IF_CONSTEXPR (VectorType::SizeAtCompileTime == Dynamic) {
       VERIFY_IS_EQUAL(VectorType::LinSpaced(n0, 0, Scalar(RealScalar(n0 - 1))).sum(), Scalar(0));
       VERIFY_IS_EQUAL(VectorType::LinSpaced(n0, low, low - RealScalar(1)).sum(), Scalar(0));
     }
@@ -165,11 +165,11 @@ void testVectorType(const VectorType& base) {
     m.setLinSpaced(size, low, low);
     VERIFY_IS_APPROX(m, VectorType::Constant(size, low));
 
-    if (NumTraits<Scalar>::IsInteger) {
+    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger) {
       VERIFY_IS_APPROX(VectorType::LinSpaced(size, low, low + Scalar(RealScalar(size - 1))),
                        VectorType::LinSpaced(size, low + Scalar(RealScalar(size - 1)), low).reverse());
 
-      if (VectorType::SizeAtCompileTime == Dynamic) {
+      EIGEN_IF_CONSTEXPR (VectorType::SizeAtCompileTime == Dynamic) {
         // Check negative multiplicator path:
         for (Index k = 1; k < 5; ++k)
           VERIFY_IS_APPROX(VectorType::LinSpaced(size, low, low + Scalar(RealScalar((size - 1) * k))),
@@ -189,7 +189,7 @@ void testVectorType(const VectorType& base) {
       m.setUnit(i);
       VERIFY_IS_APPROX(m, VectorType::Unit(m.size(), i));
     }
-    if (VectorType::SizeAtCompileTime == Dynamic) {
+    EIGEN_IF_CONSTEXPR (VectorType::SizeAtCompileTime == Dynamic) {
       Index i = internal::random<Index>(0, 2 * m.size() - 1);
       m.setUnit(2 * m.size(), i);
       VERIFY_IS_APPROX(m, VectorType::Unit(m.size(), i));

@@ -190,7 +190,7 @@ void inplace_selfadjoint_eigensolver(Index size) {
   VERIFY((A1 * A - A * es.eigenvalues().asDiagonal()).norm() <= tolerance * A1.norm());
   VERIFY(A.isUnitary(tolerance));
 
-  if (MatrixType::RowsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic) {
     MatrixType big = MatrixType::Random(size + 3, size + 2);
     Ref<MatrixType> B = big.block(2, 1, size, size);
     B = random_selfadjoint<MatrixType>(size);

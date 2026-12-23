@@ -66,7 +66,7 @@ static void check_tensor_workspace_sizes() {
   const Index maxIndex = NumTraits<Index>::highest();
   VERIFY(throws_bad_alloc([&] { Allocator::allocate(device, maxIndex, 2, 1, &lhs, &rhs); }));
   // Each panel fits separately but the pair exceeds the pointer difference limit.
-  if (sizeof(Index) >= sizeof(std::ptrdiff_t)) {
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= sizeof(std::ptrdiff_t)) {
     const Index panel = static_cast<Index>(limit / (2 * sizeof(float)) + 1);
     VERIFY(throws_bad_alloc([&] { Allocator::allocate(device, panel, 1, panel, &lhs, &rhs); }));
   }
@@ -129,7 +129,7 @@ EIGEN_DECLARE_TEST(tensor_size_overflow_no_debug) {
   VERIFY_IS_EQUAL(narrow.size(), 1);
 
   // A wide tensor index can hold a count that would wrap to one element at the allocator boundary.
-  if (sizeof(std::size_t) < sizeof(long long)) {
+  EIGEN_IF_CONSTEXPR (sizeof(std::size_t) < sizeof(long long)) {
     using WideTensor = Tensor<float, 2, ColMajor, long long>;
     const long long rows = (1LL << 32) + 1;
     VERIFY(throws_bad_alloc([&] { WideTensor wide(rows, 1); }));

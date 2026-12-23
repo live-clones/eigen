@@ -373,7 +373,7 @@ void check_rotg(Pair<F> f) {
   using R = Real<T>;
   const R big = (std::numeric_limits<R>::max)() / R(4), small = (std::numeric_limits<R>::min)() * R(4);
   std::vector<T> values = {T(0), T(1), T(-2), T(R(0.5)), T(big), T(-big), T(small)};
-  if (NumTraits<T>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (NumTraits<T>::IsComplex) {
     values.push_back(numext::sqrt(T(-1)) * T(big));
     values.push_back(numext::sqrt(T(-1)) * T(R(-3)));
   }
@@ -388,7 +388,7 @@ void check_rotg(Pair<F> f) {
       verify_same(ae, ar, 4, "rotg(r)", args, R(0));
       verify_same(ce, cr, 4, "rotg(c)", args, R(0));
       verify_same(se, sr, 4, "rotg(s)", args, R(0));
-      if (!NumTraits<T>::IsComplex) verify_same(be, br, 4, "rotg(z)", args, R(0));
+      EIGEN_IF_CONSTEXPR (!NumTraits<T>::IsComplex) verify_same(be, br, 4, "rotg(z)", args, R(0));
     }
 }
 
@@ -766,7 +766,7 @@ void check_rank_k(Pair<Frk> rk, Pair<Fr2k> r2k, bool hermitian) {
   std::vector<char> transes = {'N', 'T', 'C'};
   if (hermitian)
     transes = {'N', 'C'};
-  else if (NumTraits<T>::IsComplex)
+  else EIGEN_IF_CONSTEXPR (NumTraits<T>::IsComplex)
     transes = {'N', 'T'};
   for (Index n : kSizes3)
     for (Index k : {0, 1, 9})

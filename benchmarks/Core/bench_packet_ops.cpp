@@ -226,7 +226,7 @@ void fill_redux_mul_input(Scalar (&in)[packet_traits<Scalar>::size], Scalar& exp
     for (int i = 0; i < N; ++i) in[i] = Scalar(1);
     in[0] = Scalar(-3);
     expected = Scalar(-3);
-    if (N > 1) {
+    EIGEN_IF_CONSTEXPR (N > 1) {
       in[N - 1] = Scalar(2);
       expected = Scalar(-6);
     }

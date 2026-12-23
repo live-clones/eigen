@@ -1094,7 +1094,7 @@ BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::toS
   SparseMatrix<Scalar_, Options_, StorageIndex_> result(rows(), cols());
   result.reserve(nonZeroBlocks() * BlockSize);
 
-  if (!IsRowMajor) {
+  EIGEN_IF_CONSTEXPR (!IsRowMajor) {
     // ColMajor: outer = block-column j.  Emit scalar columns j*BlockCols+c
     // in order c = 0..BlockCols-1.  Within each scalar column, blocks are
     // sorted by bi (block-row), so scalar rows bi*BlockRows+r are increasing.
@@ -1256,7 +1256,7 @@ BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::ope
   for (Index out = 0; out < cOuterSize; ++out) {
     result.m_outerIndex(out) = StorageIndex_(nnz);
 
-    if (!IsRowMajor) {
+    EIGEN_IF_CONSTEXPR (!IsRowMajor) {
       // ColMajor: out is block-column j of the result.
       // For each block B(k,j) and each block A(bi,k): C(bi,j) += A(bi,k)*B(k,j).
       Index j = out;
@@ -1532,8 +1532,11 @@ class BlockSparseTriangularView {
       const StorageIndex* beg = innerPtr + outerPtr[k];
       const StorageIndex* end = innerPtr + outerPtr[k + 1];
       // A general stored matrix also holds blocks of the opposite triangle; skip them.
-      if (diagFirst) beg = std::lower_bound(beg, end, StorageIndex(k));
-      if (!diagFirst) end = std::upper_bound(beg, end, StorageIndex(k));
+      EIGEN_IF_CONSTEXPR (diagFirst) {
+        beg = std::lower_bound(beg, end, StorageIndex(k));
+      } else {
+        end = std::upper_bound(beg, end, StorageIndex(k));
+      }
       eigen_assert(beg != end && "solveInPlace: missing diagonal block");
       if (beg == end) continue;
       const StorageIndex* diag_ptr = diagFirst ? beg : end - 1;
@@ -1582,8 +1585,11 @@ class BlockSparseTriangularView {
       const StorageIndex* beg = innerPtr + outerPtr[k];
       const StorageIndex* end = innerPtr + outerPtr[k + 1];
       // A general stored matrix also holds blocks of the opposite triangle; skip them.
-      if (diagFirst) beg = std::lower_bound(beg, end, StorageIndex(k));
-      if (!diagFirst) end = std::upper_bound(beg, end, StorageIndex(k));
+      EIGEN_IF_CONSTEXPR (diagFirst) {
+        beg = std::lower_bound(beg, end, StorageIndex(k));
+      } else {
+        end = std::upper_bound(beg, end, StorageIndex(k));
+      }
       eigen_assert(beg != end && "solveInPlace: missing diagonal block");
       if (beg == end) continue;
       const StorageIndex* diag_ptr = diagFirst ? beg : end - 1;

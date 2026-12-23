@@ -39,7 +39,7 @@ static void test_fft_2D_golden() {
 
   std::complex<float> c_offset = std::complex<float>(1.0, 1.0);
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     VERIFY_IS_APPROX(output(0) + c_offset, output_golden[0] + c_offset);
     VERIFY_IS_APPROX(output(1) + c_offset, output_golden[1] + c_offset);
     VERIFY_IS_APPROX(output(2) + c_offset, output_golden[2] + c_offset);
@@ -213,7 +213,7 @@ static void test_fft_real_input_energy() {
     energy_after_fft += numext::abs2(output(i));
   }
 
-  if (FFTDirection == FFT_FORWARD) {
+  EIGEN_IF_CONSTEXPR (FFTDirection == FFT_FORWARD) {
     VERIFY_IS_APPROX(energy_original, energy_after_fft / RealScalar(total_size));
   } else {
     VERIFY_IS_APPROX(energy_original, energy_after_fft * RealScalar(total_size));
@@ -388,7 +388,7 @@ static void test_fft_non_power_of_2_accuracy(int n) {
     for (int j = 0; j < n; ++j) {
       expected += WideComplex(input(j)) * twiddles[static_cast<std::size_t>((static_cast<long long>(j) * k) % n)];
     }
-    if (FFTDirection == FFT_REVERSE) expected /= n;
+    EIGEN_IF_CONSTEXPR (FFTDirection == FFT_REVERSE) expected /= n;
     max_error = (std::max)(max_error, std::abs(WideComplex(output(k)) - expected));
     max_value = (std::max)(max_value, std::abs(expected));
   }

@@ -311,7 +311,7 @@ void sparse_permutations_narrow_index() {
 
   // Viewed as Upper | Lower, the full copy keeps the entry in its outer vector, so with matching storage orders its
   // inner index still fits.
-  if (int(SrcOrder) == int(DstOrder)) {
+  EIGEN_IF_CONSTEXPR (int(SrcOrder) == int(DstOrder)) {
     const DstMatrix farFull = far.template selfadjointView<Upper | Lower>();
     VERIFY_IS_EQUAL(farFull.nonZeros(), 1);
     VERIFY_IS_EQUAL(coeff_by_outer(farFull, last, 1), 2.0);
@@ -680,7 +680,7 @@ void sparse_selfadjoint_to_full_index_limit() {
   };
   const auto far = [](Index j) {
     Src m(300, 300);
-    if (SrcOrder == ColMajor)
+    EIGEN_IF_CONSTEXPR (SrcOrder == ColMajor)
       m.insert(5, j) = 2.0;
     else
       m.insert(j, 5) = 2.0;
@@ -986,7 +986,7 @@ void sparse_permutation_narrow_destination() {
   insert_by_outer(far, 0, 256) = 2.0;
   far.makeCompressed();
 #ifdef EIGEN_EXCEPTIONS
-  if (Order == ColMajor)
+  EIGEN_IF_CONSTEXPR (Order == ColMajor)
     verify_sparse_assignment<Narrow>(true, far * identity1, DenseMat(far));
   else
     verify_sparse_assignment<Narrow>(true, identity1 * far, DenseMat(far));
@@ -1003,7 +1003,7 @@ void sparse_permutation_narrow_destination() {
   insert_by_outer(low, 0, 0) = 5.0;
   low.makeCompressed();
 #ifdef EIGEN_EXCEPTIONS
-  if (Order == ColMajor)
+  EIGEN_IF_CONSTEXPR (Order == ColMajor)
     verify_sparse_assignment<Narrow>(true, swap * low, DenseMat(low));
   else
     verify_sparse_assignment<Narrow>(true, low * swap, DenseMat(low));

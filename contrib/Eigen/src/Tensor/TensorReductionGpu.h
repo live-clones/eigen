@@ -907,7 +907,7 @@ struct OuterReducer<Self, Op, GpuDevice> {
 #else
     constexpr bool has_native_double_sum = false;
 #endif
-    if (std::is_same<OutputType, double>::value && !has_native_double_sum) {
+    EIGEN_IF_CONSTEXPR (std::is_same<OutputType, double>::value && !has_native_double_sum) {
       const Index multi_processors = device.getNumGpuMultiProcessors();
       if (num_coeffs_to_reduce < 64 || num_preserved_vals < 8 * multi_processors ||
           num_preserved_vals > 64 * multi_processors) {

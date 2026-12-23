@@ -376,7 +376,9 @@ namespace internal {
  * Can be overridden (mainly for testing the panel logic at small sizes) by defining EIGEN_LDLT_BLOCKSIZE. */
 template <typename MatrixType>
 inline Index ldlt_blocksize(Index size) {
-  if (int(MatrixType::MaxRowsAtCompileTime) != Dynamic || int(MatrixType::MaxColsAtCompileTime) != Dynamic) return 0;
+  EIGEN_IF_CONSTEXPR (int(MatrixType::MaxRowsAtCompileTime) != Dynamic ||
+                      int(MatrixType::MaxColsAtCompileTime) != Dynamic)
+    return 0;
 #ifdef EIGEN_LDLT_BLOCKSIZE
   const Index nb = Index(EIGEN_LDLT_BLOCKSIZE);
 #else

@@ -70,7 +70,7 @@ void check_convolution_grid_stride(Index output_size = 0) {
     expected.data()[i] = float(sum);
     if (i + 1 < output_size) sum += Index(input.data()[i + kernel_size]) - Index(input.data()[i]);
   }
-  if (std::is_same<TensorIndex, Index>::value) VERIFY(output_size > grid_stride);
+  EIGEN_IF_CONSTEXPR (std::is_same<TensorIndex, Index>::value) VERIFY(output_size > grid_stride);
   verify_gpu_convolution(input, kernel, axes, expected);
 }
 

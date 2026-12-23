@@ -330,7 +330,7 @@ void compressed_storage_allocation_failure() {
         };
         VERIFY(throws_bad_alloc_after(successful_allocations, update));
         VERIFY_IS_EQUAL(storage.size(), 3);
-        if (Traits::kTracked) {
+        EIGEN_IF_CONSTEXPR (Traits::kTracked) {
           VERIFY_IS_EQUAL(storage.allocatedSize(), capacity);
           VERIFY(storage.valuePtr() == values);
           VERIFY(storage.indexPtr() == indices);

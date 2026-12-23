@@ -18,7 +18,7 @@ static void BM_SVDSecular(benchmark::State& state) {
   std::srand(5489);
   Mat matrix = Mat::Random(rows, cols);
   Vec diagonal, superdiagonal;
-  if (Bidiagonal) {
+  EIGEN_IF_CONSTEXPR (Bidiagonal) {
     diagonal = matrix.diagonal();
     superdiagonal = matrix.template diagonal<1>();
     matrix.setZero();
@@ -37,7 +37,7 @@ static void BM_SVDSecular(benchmark::State& state) {
   }
   Eigen::BDCSVD<Mat, Options> svd(rows, cols);
   auto compute = [&] {
-    if (Bidiagonal)
+    EIGEN_IF_CONSTEXPR (Bidiagonal)
       svd.compute(diagonal, superdiagonal);
     else
       svd.compute(matrix);
@@ -48,7 +48,7 @@ static void BM_SVDSecular(benchmark::State& state) {
     state.SkipWithError("SVD failed singular-value check");
     return;
   }
-  if (Options != 0) {
+  EIGEN_IF_CONSTEXPR (Options != 0) {
     const Mat result = svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixV().transpose();
     if (!((matrix - result).norm() <= bound * matrix.norm()) ||
         !((svd.matrixU().transpose() * svd.matrixU() - Mat::Identity(cols, cols)).norm() <= bound) ||
@@ -60,7 +60,7 @@ static void BM_SVDSecular(benchmark::State& state) {
   for (auto _ : state) {
     compute();
     benchmark::DoNotOptimize(svd.singularValues().data());
-    if (Options != 0) {
+    EIGEN_IF_CONSTEXPR (Options != 0) {
       benchmark::DoNotOptimize(svd.matrixU().data());
       benchmark::DoNotOptimize(svd.matrixV().data());
     }

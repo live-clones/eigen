@@ -110,7 +110,7 @@ typename Decomposition::RealScalar rcond_invmatrix_L1_norm_estimate(const Decomp
       // No improvement from the gradient step.
       break;
     }
-    if (!is_complex) {
+    EIGEN_IF_CONSTEXPR (!is_complex) {
       old_sign_vector = sign_vector;
     }
     old_v_max_abs_index = v_max_abs_index;

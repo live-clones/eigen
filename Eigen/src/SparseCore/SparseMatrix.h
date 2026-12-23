@@ -976,7 +976,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
         (std::is_same<Scalar, typename OtherDerived::Scalar>::value),
         YOU_MIXED_DIFFERENT_NUMERIC_TYPES__YOU_NEED_TO_USE_THE_CAST_METHOD_OF_MATRIXBASE_TO_CAST_NUMERIC_TYPES_EXPLICITLY)
     const bool needToTranspose = (Flags & RowMajorBit) != (internal::evaluator<OtherDerived>::Flags & RowMajorBit);
-    if (needToTranspose)
+    EIGEN_IF_CONSTEXPR (needToTranspose)
       *this = other.derived();
     else {
 #ifdef EIGEN_SPARSE_CREATE_TEMPORARY_PLUGIN
@@ -2057,7 +2057,7 @@ SparseMatrix<Scalar, Options_, StorageIndex_>::operator=(const SparseMatrixBase<
 #endif
 
   const bool needToTranspose = (Flags & RowMajorBit) != (internal::evaluator<OtherDerived>::Flags & RowMajorBit);
-  if (needToTranspose) {
+  EIGEN_IF_CONSTEXPR (needToTranspose) {
 #ifdef EIGEN_SPARSE_TRANSPOSED_COPY_PLUGIN
     EIGEN_SPARSE_TRANSPOSED_COPY_PLUGIN
 #endif

@@ -285,7 +285,7 @@ void test_dense_quaternion_gemv_scales() {
   MatrixType matrix = MatrixType::Constant(Left ? depth : size, Left ? size : depth, Q(1, 2, 3, 4));
   Vector vector = Vector::Constant(depth, Q(2, 1, 0, 1));
   Result result(Left ? 1 : size, Left ? size : 1);
-  if (Left)
+  EIGEN_IF_CONSTEXPR (Left)
     result.noalias() = alpha * ((p * vector.transpose()) * matrix);
   else
     result.noalias() = alpha * ((p * matrix) * vector);
@@ -296,7 +296,7 @@ void test_dense_quaternion_gemv_scales() {
     const double scale = large ? 1e200 : 1e-200;
     matrix.setConstant(Q(1 / scale));
     vector.setConstant(Q(1));
-    if (Left)
+    EIGEN_IF_CONSTEXPR (Left)
       result.noalias() = Q(scale) * ((Q(scale) * vector.transpose()) * matrix);
     else
       result.noalias() = Q(scale) * ((Q(scale) * matrix) * vector);
@@ -1541,7 +1541,7 @@ void ordered_gemv_scale_cost() {
   Result result(Left ? 1 : size, Left ? size : 1);
   internal::set_is_malloc_allowed(false);
   unannotated_product::multiplications = 0;
-  if (Left)
+  EIGEN_IF_CONSTEXPR (Left)
     result.noalias() = Scalar(0.5) * (vector.transpose() * matrix);
   else
     result.noalias() = Scalar(0.5) * (matrix * vector);
@@ -1564,7 +1564,7 @@ void ordered_gemv_stack_buffer_in_loop() {
   const Vector vector = Vector::Constant(depth, Q(2, 1, 0, 1));
   Result result = Result::Zero(Left ? 1 : size, Left ? size : 1);
   for (Index iteration = 0; iteration < iterations; ++iteration) {
-    if (Left) {
+    EIGEN_IF_CONSTEXPR (Left) {
       result.noalias() -= vector.transpose() * matrix;
       result.noalias() -= (p * vector.transpose()) * matrix;
     } else {

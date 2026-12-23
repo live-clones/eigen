@@ -45,23 +45,24 @@ void check_doubleword_product(const Scalar (&data)[7], bool fast = false) {
 template <typename Scalar, typename Packet>
 void check_fast_twoprod_scalar_matches_packet(const Scalar (&data)[7]) {
 #ifdef EIGEN_VECTORIZE_FMA
-  if (!internal::is_fused_madd<Packet>::value) return;
-  constexpr Index size = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_MAX Scalar hi[size], lo[size];
-  // Keep the operands runtime so constant folding cannot replace the arithmetic under test.
-  volatile Scalar operands[4] = {data[0], data[1], data[2], data[3]};
-  const Scalar x_hi = operands[0], x_lo = operands[1], y_hi = operands[2], y_lo = operands[3];
-  Scalar s_hi, s_lo;
-  internal::fast_twoprod<Scalar>(x_hi, x_lo, y_hi, y_lo, s_hi, s_lo);
-  const Packet px_hi = internal::pset1<Packet>(x_hi), px_lo = internal::pset1<Packet>(x_lo);
-  const Packet py_hi = internal::pset1<Packet>(y_hi), py_lo = internal::pset1<Packet>(y_lo);
-  Packet p_hi, p_lo;
-  internal::fast_twoprod(px_hi, px_lo, py_hi, py_lo, p_hi, p_lo);
-  internal::pstore(hi, p_hi);
-  internal::pstore(lo, p_lo);
-  for (Index i = 0; i < size; ++i) {
-    VERIFY_IS_EQUAL(hi[i], s_hi);
-    VERIFY_IS_EQUAL(lo[i], s_lo);
+  EIGEN_IF_CONSTEXPR (internal::is_fused_madd<Packet>::value) {
+    constexpr Index size = internal::unpacket_traits<Packet>::size;
+    EIGEN_ALIGN_MAX Scalar hi[size], lo[size];
+    // Keep the operands runtime so constant folding cannot replace the arithmetic under test.
+    volatile Scalar operands[4] = {data[0], data[1], data[2], data[3]};
+    const Scalar x_hi = operands[0], x_lo = operands[1], y_hi = operands[2], y_lo = operands[3];
+    Scalar s_hi, s_lo;
+    internal::fast_twoprod<Scalar>(x_hi, x_lo, y_hi, y_lo, s_hi, s_lo);
+    const Packet px_hi = internal::pset1<Packet>(x_hi), px_lo = internal::pset1<Packet>(x_lo);
+    const Packet py_hi = internal::pset1<Packet>(y_hi), py_lo = internal::pset1<Packet>(y_lo);
+    Packet p_hi, p_lo;
+    internal::fast_twoprod(px_hi, px_lo, py_hi, py_lo, p_hi, p_lo);
+    internal::pstore(hi, p_hi);
+    internal::pstore(lo, p_lo);
+    for (Index i = 0; i < size; ++i) {
+      VERIFY_IS_EQUAL(hi[i], s_hi);
+      VERIFY_IS_EQUAL(lo[i], s_lo);
+    }
   }
 #else
   EIGEN_UNUSED_VARIABLE(data);

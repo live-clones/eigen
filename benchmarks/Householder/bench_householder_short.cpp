@@ -24,7 +24,7 @@ static void BM_ShortHouseholder(benchmark::State& state) {
   auto block = storage.block(1, 1, Side == OnTheLeft ? Size : n - 1, Side == OnTheLeft ? n - 1 : Size);
   const Mat original = block;
   Mat expected;
-  if (Side == OnTheLeft) {
+  EIGEN_IF_CONSTEXPR (Side == OnTheLeft) {
     expected = h * original;
     block.applyHouseholderOnTheLeft(essential, tau, workspace.data());
   } else {
@@ -36,7 +36,7 @@ static void BM_ShortHouseholder(benchmark::State& state) {
     return;
   }
   for (auto _ : state) {
-    if (Side == OnTheLeft)
+    EIGEN_IF_CONSTEXPR (Side == OnTheLeft)
       block.applyHouseholderOnTheLeft(essential, tau, workspace.data());
     else
       block.applyHouseholderOnTheRight(essential, tau, workspace.data());

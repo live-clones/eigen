@@ -107,7 +107,7 @@ class AlignedBox {
 
   /** Default constructor initializing a null box. */
   EIGEN_DEVICE_FUNC inline AlignedBox() {
-    if (EIGEN_CONST_CONDITIONAL(AmbientDimAtCompileTime != Dynamic)) setEmpty();
+    EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(AmbientDimAtCompileTime != Dynamic)) setEmpty();
   }
 
   /** Constructs a null box with \a _dim the dimension of the ambient space. */

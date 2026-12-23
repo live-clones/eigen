@@ -72,7 +72,7 @@ void bfloat16_packet_classification() {
   using Packet = internal::packet_traits<bfloat16>::type;
   using HalfPacket = internal::unpacket_traits<Packet>::half;
   packet_classification<Packet>::run();
-  if (!std::is_same<Packet, HalfPacket>::value) packet_classification<HalfPacket>::run();
+  EIGEN_IF_CONSTEXPR (!std::is_same<Packet, HalfPacket>::value) packet_classification<HalfPacket>::run();
 }
 
 using ArrayType = Array<bfloat16, Dynamic, 1>;

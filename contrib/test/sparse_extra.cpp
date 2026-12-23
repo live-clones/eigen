@@ -186,16 +186,16 @@ void check_marketio_vector() {
 template <typename DenseMatrixType>
 void check_marketio_dense() {
   Index rows = DenseMatrixType::MaxRowsAtCompileTime;
-  if (DenseMatrixType::MaxRowsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (DenseMatrixType::MaxRowsAtCompileTime == Dynamic) {
     rows = internal::random<Index>(1, 100);
-  } else if (DenseMatrixType::RowsAtCompileTime == Dynamic) {
+  } else EIGEN_IF_CONSTEXPR (DenseMatrixType::RowsAtCompileTime == Dynamic) {
     rows = internal::random<Index>(1, DenseMatrixType::MaxRowsAtCompileTime);
   }
 
   Index cols = DenseMatrixType::MaxColsAtCompileTime;
-  if (DenseMatrixType::MaxColsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (DenseMatrixType::MaxColsAtCompileTime == Dynamic) {
     cols = internal::random<Index>(1, 100);
-  } else if (DenseMatrixType::ColsAtCompileTime == Dynamic) {
+  } else EIGEN_IF_CONSTEXPR (DenseMatrixType::ColsAtCompileTime == Dynamic) {
     cols = internal::random<Index>(1, DenseMatrixType::MaxColsAtCompileTime);
   }
 
@@ -517,7 +517,7 @@ void check_arpack_workspaces() {
 
   // With a 32-bit Index the guard is reached through compute(), before anything is allocated: 2147484 * 2000
   // exceeds 2^31 - 1. With a 64-bit Index the same request would need 34 GB, so it is not made.
-  if (sizeof(Index) == 4) {
+  EIGEN_IF_CONSTEXPR (sizeof(Index) == 4) {
     arpack_calls = 0;
     eigs.compute(SparseMatrixType(2147484, 2147484), 1000, "LM", EigenvaluesOnly);
     VERIFY_IS_EQUAL(arpack_calls, 0);

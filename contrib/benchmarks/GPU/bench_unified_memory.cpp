@@ -87,7 +87,7 @@ Blas& blas() {
 void gemm(Index n, const Scalar* a, const Scalar* b, Scalar* c) {
   const Scalar alpha = 1, beta = 0;
   const int m = gpu::internal::to_blas_int(n);
-  if (std::is_same<Scalar, double>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<Scalar, double>::value) {
     cublasDgemm(blas().handle, CUBLAS_OP_N, CUBLAS_OP_N, m, m, m, reinterpret_cast<const double*>(&alpha),
                 reinterpret_cast<const double*>(a), m, reinterpret_cast<const double*>(b), m,
                 reinterpret_cast<const double*>(&beta), reinterpret_cast<double*>(c), m);

@@ -528,20 +528,21 @@ template <typename MatrixType, int QRPreconditioner>
 void jacobisvd_failed_reallocation() {
 #ifdef EIGEN_EXCEPTIONS
   // The allocation of huge x 4 coefficients must fail in any environment: their byte size overflows std::size_t.
-  if (sizeof(Index) < sizeof(std::size_t)) return;
-  const Index huge = NumTraits<Index>::highest() / 4;
-  using SVDType = JacobiSVD<MatrixType, QRPreconditioner>;
-  const MatrixType tall = MatrixType::Random(6, 4), wide = MatrixType::Random(4, 6);
-  const typename SVDType::SingularValuesType tallValues = SVDType(tall).singularValues();
-  const typename SVDType::SingularValuesType wideValues = SVDType(wide).singularValues();
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= sizeof(std::size_t)) {
+    const Index huge = NumTraits<Index>::highest() / 4;
+    using SVDType = JacobiSVD<MatrixType, QRPreconditioner>;
+    const MatrixType tall = MatrixType::Random(6, 4), wide = MatrixType::Random(4, 6);
+    const typename SVDType::SingularValuesType tallValues = SVDType(tall).singularValues();
+    const typename SVDType::SingularValuesType wideValues = SVDType(wide).singularValues();
 
-  SVDType svd(tall);
-  VERIFY(throws_bad_alloc([&] { svd.compute(MatrixType::Zero(huge, 4)); }));
-  VERIFY_IS_APPROX(svd.compute(tall).singularValues(), tallValues);
+    SVDType svd(tall);
+    VERIFY(throws_bad_alloc([&] { svd.compute(MatrixType::Zero(huge, 4)); }));
+    VERIFY_IS_APPROX(svd.compute(tall).singularValues(), tallValues);
 
-  svd.compute(wide);
-  VERIFY(throws_bad_alloc([&] { svd.compute(MatrixType::Zero(4, huge)); }));
-  VERIFY_IS_APPROX(svd.compute(wide).singularValues(), wideValues);
+    svd.compute(wide);
+    VERIFY(throws_bad_alloc([&] { svd.compute(MatrixType::Zero(4, huge)); }));
+    VERIFY_IS_APPROX(svd.compute(wide).singularValues(), wideValues);
+  }
 #endif
 }
 

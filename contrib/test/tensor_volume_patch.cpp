@@ -128,7 +128,7 @@ static void test_patch_count_beyond_float_precision() {
 
 // Window counts are exact beyond 2^53, where a double is not.
 static void test_patch_count_beyond_double_precision() {
-  if (sizeof(Index) < 8) return;
+  EIGEN_IF_CONSTEXPR (sizeof(Index) < 8) return;
   using Map = TensorMap<Tensor<float, 5, ColMajor>>;
   const Index k = Index(1) << 53;
   float dummy = 0.0f;  // Only the dimensions are queried, nothing is read.

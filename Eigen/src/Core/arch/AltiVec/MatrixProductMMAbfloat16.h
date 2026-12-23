@@ -18,7 +18,7 @@ namespace internal {
 template <bool zero>
 EIGEN_ALWAYS_INLINE Packet8bf loadBfloat16(const bfloat16* indexA, Index count) {
   Packet8bf lhs1 = (count < 8) ? ploadu_partial<Packet8bf>(indexA, count) : ploadu<Packet8bf>(indexA);
-  if (zero) {
+  EIGEN_IF_CONSTEXPR (zero) {
     Packet8bf lhs2 = pset1<Packet8bf>(Eigen::bfloat16(0));
     return vec_mergeh(lhs1.m_val, lhs2.m_val);
   } else {
@@ -41,21 +41,21 @@ EIGEN_ALWAYS_INLINE void KLoop(const bfloat16* indexA, const bfloat16* indexB, _
   for (Index i = 0; i < (num_rhs - (rhsExtraCols ? 1 : 0)); i++) {
     rhs[i] = loadRhsBfloat16<zero>(indexB + k * 4, strideB, i, zero ? 4 : 8);
   }
-  if (rhsExtraCols) {
+  EIGEN_IF_CONSTEXPR (rhsExtraCols) {
     // The extra columns' panel starts extra_cols * offsetB past the panel start, and indexB is 4 * offsetB past it.
     rhs[num_rhs - 1] = loadRhsBfloat16<zero>(indexB + k * extra_cols - (4 - extra_cols) * offsetB, strideB, num_rhs - 1,
                                              zero ? extra_cols : 2 * extra_cols);
   }
 
   indexA += k * (lhsExtraRows ? extra_rows : num_packets);
-  if (num_lhs == 1) {
+  EIGEN_IF_CONSTEXPR (num_lhs == 1) {
     const Index lhs_rows = lhsExtraRows ? extra_rows : 4;
     lhs[0] = loadBfloat16<zero>(indexA, zero ? lhs_rows : 2 * lhs_rows);
   } else {
     BFLOAT16_UNROLL
     for (Index j = 0; j < num_lhs; j += 2) {
       Packet8bf lhs1 = ploadu<Packet8bf>(indexA + (j + 0) * (zero ? 4 : 8));
-      if (zero) {
+      EIGEN_IF_CONSTEXPR (zero) {
         Packet8bf lhs2 = pset1<Packet8bf>(Eigen::bfloat16(0));
         lhs[j + 0] = vec_mergeh(lhs1.m_val, lhs2.m_val);
         lhs[j + 1] = vec_mergel(lhs1.m_val, lhs2.m_val);
@@ -98,7 +98,7 @@ EIGEN_ALWAYS_INLINE void outputResults(Packet4f (&acc)[num_acc][4], Index rows, 
       storeResults<false, lhsExtraRows>(acc[k], rows, pAlpha, result + j * 4, extra_cols, extra_rows);
     }
   }
-  if (rhsExtraCols) {
+  EIGEN_IF_CONSTEXPR (rhsExtraCols) {
     storeResults<rhsExtraCols, lhsExtraRows>(acc[num_acc - 1], rows, pAlpha, result, extra_cols, extra_rows);
   }
 }
@@ -158,7 +158,7 @@ template <const Index num_acc, const Index num_packets, bool rhsExtraCols, bool 
 EIGEN_ALWAYS_INLINE void colLoopBodyExtraN(Index col, Index depth, Index cols, Index rows, const Packet4f& pAlpha,
                                            const bfloat16* indexA, const bfloat16* blockB, Index strideB, Index offsetB,
                                            float* result) {
-  if (MAX_BFLOAT16_ACC > num_acc) {
+  EIGEN_IF_CONSTEXPR (MAX_BFLOAT16_ACC > num_acc) {
     colLoopBody<num_acc + (rhsExtraCols ? 1 : 0), num_packets, rhsExtraCols, lhsExtraRows>(
         col, depth, cols, rows, pAlpha, indexA, blockB, strideB, offsetB, result);
   }
@@ -197,7 +197,7 @@ void colLoopBodyExtra(Index col, Index depth, Index cols, Index rows, const Pack
                                                                     strideB, offsetB, result);
       break;
     default:
-      if (rhsExtraCols) {
+      EIGEN_IF_CONSTEXPR (rhsExtraCols) {
         colLoopBody<1, num_packets, true, lhsExtraRows>(col, depth, cols, rows, pAlpha, indexA, blockB, strideB,
                                                         offsetB, result);
       }
@@ -265,24 +265,24 @@ EIGEN_ALWAYS_INLINE void convertPointerF32toBF16(Index& i, float* result, Index 
   while (i + size <= rows) {
     PacketBlock<Packet8bf, (size + 7) / 8> r32;
     r32.packet[0] = convertF32toBF16(result + i + 0);
-    if (size >= 16) {
+    EIGEN_IF_CONSTEXPR (size >= 16) {
       r32.packet[1] = convertF32toBF16(result + i + 8);
     }
-    if (size >= 32) {
+    EIGEN_IF_CONSTEXPR (size >= 32) {
       r32.packet[2] = convertF32toBF16(result + i + 16);
       r32.packet[3] = convertF32toBF16(result + i + 24);
     }
     storeBF16fromResult<size, non_unit_stride, 0>(dst, r32.packet[0], resInc, rows & 7);
-    if (size >= 16) {
+    EIGEN_IF_CONSTEXPR (size >= 16) {
       storeBF16fromResult<size, non_unit_stride, 8>(dst, r32.packet[1], resInc);
     }
-    if (size >= 32) {
+    EIGEN_IF_CONSTEXPR (size >= 32) {
       storeBF16fromResult<size, non_unit_stride, 16>(dst, r32.packet[2], resInc);
       storeBF16fromResult<size, non_unit_stride, 24>(dst, r32.packet[3], resInc);
     }
     i += extra;
     dst += extra * resInc;
-    if (size != 32) break;
+    EIGEN_IF_CONSTEXPR (size != 32) break;
   }
 }
 
@@ -380,7 +380,7 @@ EIGEN_ALWAYS_INLINE void loadVecLoop(Index k, LhsMapper& lhs, Packet8bf (&a0)[nu
   const auto row = convert_index<mapper_index_t<LhsMapper>>(k * 4);
   const Index rows_left = valid_rows - k * 4;
   a0[k + 0] = loadColRows(lhs, row, 0, rows_left);
-  if (!zero) {
+  EIGEN_IF_CONSTEXPR (!zero) {
     b1 = loadColRows(lhs, row, 1, rows_left);
   }
   if (num_acc > (k + 1)) {
@@ -408,7 +408,7 @@ EIGEN_ALWAYS_INLINE void vecColLoop(Index j, Index xend, LhsMapper& lhs, RhsMapp
   Packet8bf b0 = loadColData<RhsMapper, linear>(rhs, col, convert_index<mapper_index_t<LhsMapper>>(zero ? 1 : 2),
                                                 convert_index<mapper_index_t<LhsMapper>>(xend - j));
 
-  if (zero) {
+  EIGEN_IF_CONSTEXPR (zero) {
     b0 = vec_mergeh(b0.m_val, b1.m_val);
   }
 
@@ -461,7 +461,7 @@ void colVecColLoopBody(Index& row, Index cend, Index xend, Index rows, LhsMapper
 template <const Index num_acc, typename LhsMapper, typename RhsMapper, bool extraRows, bool linear>
 EIGEN_ALWAYS_INLINE void colVecColLoopBodyExtraN(Index& row, Index cend, Index xend, Index rows, LhsMapper& lhs,
                                                  RhsMapper& rhs, const Packet4f& pAlpha, float* result) {
-  if (MAX_BFLOAT16_VEC_ACC > num_acc) {
+  EIGEN_IF_CONSTEXPR (MAX_BFLOAT16_VEC_ACC > num_acc) {
     colVecColLoopBody<num_acc + (extraRows ? 1 : 0), LhsMapper, RhsMapper, extraRows, linear>(row, cend, xend, rows,
                                                                                               lhs, rhs, pAlpha, result);
   }
@@ -500,7 +500,7 @@ EIGEN_ALWAYS_INLINE void colVecColLoopBodyExtra(Index& row, Index cend, Index xe
                                                                           result);
       break;
     default:
-      if (extraRows) {
+      EIGEN_IF_CONSTEXPR (extraRows) {
         colVecColLoopBody<1, LhsMapper, RhsMapper, true, linear>(row, cend, xend, rows, lhs, rhs, pAlpha, result);
       }
       break;
@@ -632,7 +632,7 @@ EIGEN_ALWAYS_INLINE void multVecLoop(__vector_quad (&quad_acc)[num_acc], const L
   const MapperIndex col = convert_index<MapperIndex>(j);
   const MapperIndex extraCols = convert_index<MapperIndex>(extra_cols);
 
-  if (extra) {
+  EIGEN_IF_CONSTEXPR (extra) {
     b0 = rhs.template loadPacketPartial<Packet8bf>(col, extraCols);
   } else {
     b0 = rhs.template loadPacket<Packet8bf>(col);
@@ -641,7 +641,7 @@ EIGEN_ALWAYS_INLINE void multVecLoop(__vector_quad (&quad_acc)[num_acc], const L
   const LhsMapper lhs2 = lhs.getSubMapper(0, col);
   BFLOAT16_UNROLL
   for (int k = 0; k < num_acc; k++) {
-    if (extra) {
+    EIGEN_IF_CONSTEXPR (extra) {
       a0[k] = lhs2.template loadPacketPartial<Packet8bf>(k, 0, extraCols);
     } else {
       a0[k] = lhs2.template loadPacket<Packet8bf>(k, 0);
@@ -692,7 +692,7 @@ void colVecLoopBody(Index& row, Index cols, Index rows, LhsMapper& lhs, RhsMappe
 template <const Index num_acc, typename LhsMapper, typename RhsMapper>
 EIGEN_ALWAYS_INLINE void colVecLoopBodyExtraN(Index& row, Index cols, Index rows, LhsMapper& lhs, RhsMapper& rhs,
                                               const Packet4f& pAlpha, float* result) {
-  if (MAX_BFLOAT16_VEC_ACC > num_acc) {
+  EIGEN_IF_CONSTEXPR (MAX_BFLOAT16_VEC_ACC > num_acc) {
     colVecLoopBody<num_acc, LhsMapper, RhsMapper>(row, cols, rows, lhs, rhs, pAlpha, result);
   }
 }

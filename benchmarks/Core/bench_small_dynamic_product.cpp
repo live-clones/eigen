@@ -13,7 +13,7 @@ using namespace Eigen;
 
 template <bool Accumulate, typename Mat>
 EIGEN_DONT_INLINE void product(Mat& dst, const Mat& lhs, const Mat& rhs) {
-  if (Accumulate)
+  EIGEN_IF_CONSTEXPR (Accumulate)
     dst.noalias() += lhs * rhs;
   else
     dst.noalias() = lhs * rhs;
@@ -30,7 +30,7 @@ static void BM_SmallDynamicProduct(benchmark::State& state) {
 
   Mat expected = Mat::Zero(n, n);
   RealMat bound = lhs.cwiseAbs() * rhs.cwiseAbs();
-  if (Accumulate) {
+  EIGEN_IF_CONSTEXPR (Accumulate) {
     expected = dst;
     bound += dst.cwiseAbs();
   }

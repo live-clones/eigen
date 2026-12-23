@@ -115,7 +115,7 @@ void verify_xerbla(const std::string& name, Int info) {
 template <typename Scalar>
 std::string xerbla_name(const char* real_name, const char* complex_name) {
   const bool single = sizeof(RealOf<Scalar>) == sizeof(float);
-  if (NumTraits<Scalar>::IsComplex) return std::string(single ? "C" : "Z") + complex_name;
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) return std::string(single ? "C" : "Z") + complex_name;
   return std::string(single ? "S" : "D") + real_name;
 }
 
@@ -570,31 +570,33 @@ void test_bunch_kaufman_shared_array() {
 template <typename Scalar>
 void test_hetrf_ignores_imaginary_diagonal() {
   using Real = RealOf<Scalar>;
-  if (!NumTraits<Scalar>::IsComplex) return;
-  for (char uplo : {'L', 'U'}) {
-    for (Int n : {2, 5, 129}) {
-      const Mat<Scalar> A0 = random_hermitian<Scalar>(n);
-      Mat<Scalar> clean = A0;
-      poison_opposite(clean, uplo);
-      std::vector<Int> clean_ipiv;
-      VERIFY_IS_EQUAL(call_bktrf(uplo, clean, clean_ipiv), 0);
-      for (const Real imag : {Real(7), std::numeric_limits<Real>::quiet_NaN(), std::numeric_limits<Real>::infinity()}) {
-        Mat<Scalar> dirty = A0;
-        for (Int i = 0; i < n; ++i) set_imag(dirty(i, i), imag);
-        poison_opposite(dirty, uplo);
-        std::vector<Int> dirty_ipiv;
-        VERIFY_IS_EQUAL(call_bktrf(uplo, dirty, dirty_ipiv), 0);
-        VERIFY(dirty_ipiv == clean_ipiv);
-        for (Int j = 0; j < n; ++j) {
-          for (Int i = 0; i < n; ++i) {
-            if (i == j)
-              VERIFY(numext::real(dirty(i, j)) == numext::real(clean(i, j)));
-            else
-              VERIFY(same_bits(dirty(i, j), clean(i, j)));
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+    for (char uplo : {'L', 'U'}) {
+      for (Int n : {2, 5, 129}) {
+        const Mat<Scalar> A0 = random_hermitian<Scalar>(n);
+        Mat<Scalar> clean = A0;
+        poison_opposite(clean, uplo);
+        std::vector<Int> clean_ipiv;
+        VERIFY_IS_EQUAL(call_bktrf(uplo, clean, clean_ipiv), 0);
+        for (const Real imag :
+             {Real(7), std::numeric_limits<Real>::quiet_NaN(), std::numeric_limits<Real>::infinity()}) {
+          Mat<Scalar> dirty = A0;
+          for (Int i = 0; i < n; ++i) set_imag(dirty(i, i), imag);
+          poison_opposite(dirty, uplo);
+          std::vector<Int> dirty_ipiv;
+          VERIFY_IS_EQUAL(call_bktrf(uplo, dirty, dirty_ipiv), 0);
+          VERIFY(dirty_ipiv == clean_ipiv);
+          for (Int j = 0; j < n; ++j) {
+            for (Int i = 0; i < n; ++i) {
+              if (i == j)
+                VERIFY(numext::real(dirty(i, j)) == numext::real(clean(i, j)));
+              else
+                VERIFY(same_bits(dirty(i, j), clean(i, j)));
+            }
           }
+          check_bk_factor(uplo, A0, dirty, dirty_ipiv);
+          check_bktrs(uplo, A0, dirty, dirty_ipiv);
         }
-        check_bk_factor(uplo, A0, dirty, dirty_ipiv);
-        check_bktrs(uplo, A0, dirty, dirty_ipiv);
       }
     }
   }
@@ -611,7 +613,7 @@ void test_bunch_kaufman_reference_pivots() {
   for (char uplo : {'L', 'U'}) {
     Mat<Scalar> A0(3, 3);
     std::vector<Int> expected;
-    if (!NumTraits<Scalar>::IsComplex) {
+    EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
       A0 << Scalar(0), Scalar(1), Scalar(1), Scalar(1), Scalar(0), Scalar(1), Scalar(1), Scalar(1), Scalar(0);
       expected = uplo == 'L' ? std::vector<Int>{-2, -2, 3} : std::vector<Int>{1, -1, -1};
     } else if (uplo == 'L') {  // column 1 below the diagonal: 3, 2+2i
@@ -961,25 +963,26 @@ void test_ev() {
 template <typename Scalar>
 void test_heev_imaginary_diagonal() {
   using Real = RealOf<Scalar>;
-  if (!NumTraits<Scalar>::IsComplex) return;
-  const Real eps = NumTraits<Real>::epsilon();
-  for (const Real imag : {std::numeric_limits<Real>::quiet_NaN(), std::numeric_limits<Real>::infinity(),
-                          (std::numeric_limits<Real>::max)()}) {
-    for (char uplo : {'L', 'U'}) {
-      for (char jobz : {'N', 'V'}) {
-        Mat<Scalar> M(2, 2);
-        M << Scalar(1), Scalar(Real(0.5)), Scalar(Real(0.5)), Scalar(1);
-        Mat<Scalar> A = M;
-        set_imag(A(0, 0), imag);
-        poison_opposite(A, uplo);
-        Vec<Real> w(2);
-        VERIFY_IS_EQUAL(call_ev(jobz, uplo, A, w.data()), 0);
-        // Eigenvalues 1/2 and 3/2 of [1 1/2; 1/2 1], each to c eps ||M||_2.
-        const Real error = (w - (Vec<Real>(2) << Real(0.5), Real(1.5)).finished()).norm();
-        VERIFY(error <= 8 * eps);
-        if (jobz == 'V') {
-          const Real residual = (M * A - A * w.template cast<Scalar>().asDiagonal()).norm();
-          VERIFY(residual <= 8 * eps);
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+    const Real eps = NumTraits<Real>::epsilon();
+    for (const Real imag : {std::numeric_limits<Real>::quiet_NaN(), std::numeric_limits<Real>::infinity(),
+                            (std::numeric_limits<Real>::max)()}) {
+      for (char uplo : {'L', 'U'}) {
+        for (char jobz : {'N', 'V'}) {
+          Mat<Scalar> M(2, 2);
+          M << Scalar(1), Scalar(Real(0.5)), Scalar(Real(0.5)), Scalar(1);
+          Mat<Scalar> A = M;
+          set_imag(A(0, 0), imag);
+          poison_opposite(A, uplo);
+          Vec<Real> w(2);
+          VERIFY_IS_EQUAL(call_ev(jobz, uplo, A, w.data()), 0);
+          // Eigenvalues 1/2 and 3/2 of [1 1/2; 1/2 1], each to c eps ||M||_2.
+          const Real error = (w - (Vec<Real>(2) << Real(0.5), Real(1.5)).finished()).norm();
+          VERIFY(error <= 8 * eps);
+          if (jobz == 'V') {
+            const Real residual = (M * A - A * w.template cast<Scalar>().asDiagonal()).norm();
+            VERIFY(residual <= 8 * eps);
+          }
         }
       }
     }
@@ -1287,7 +1290,7 @@ void test_workspace_query_rounding() {
 // In the ILP64 build, arguments whose upper 32 bits matter: N = 1 - 2^32 is negative but has low word 1, and
 // LDA = 2^32 is valid for N = 1 but has low word 0.
 void test_ilp64_arguments() {
-  if (sizeof(Int) < 8) return;
+  EIGEN_IF_CONSTEXPR (sizeof(Int) < 8) return;
   const Int lda_high = Int(1) << (4 * sizeof(Int)), negative_low_one = 1 - lda_high;  // 2^32 when Int is 64-bit
   double a = 4, work = 0, tau = 0;
   Int n = negative_low_one, lda = 1, lwork = 1, info = -99, ipiv = 1;

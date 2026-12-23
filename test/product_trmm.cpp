@@ -73,7 +73,7 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
   VERIFY_IS_APPROX(ge_xs.noalias() = mat.template triangularView<Mode>() * ge_right, tri * ge_right);
   VERIFY_IS_APPROX(ge_sx.noalias() = ge_left * mat.template triangularView<Mode>(), ge_left * tri);
 
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(
         ge_xs.noalias() = (s1 * mat.adjoint()).template triangularView<Mode>() * (s2 * ge_left.transpose()),
         s1 * triTr.conjugate() * (s2 * ge_left.transpose()));
@@ -90,7 +90,7 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
                    ge_right.adjoint() * triTr.conjugate());
 
   ge_xs_save = ge_xs;
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(
         (ge_xs_save + s1 * triTr.conjugate() * (s2 * ge_left.adjoint())).eval(),
         ge_xs.noalias() += (s1 * mat.adjoint()).template triangularView<Mode>() * (s2 * ge_left.adjoint()));
@@ -100,12 +100,12 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
       ge_xs.noalias() += (s1 * mat.transpose()).template triangularView<Mode>() * (s2 * ge_left.adjoint()));
   ge_sx.setRandom();
   ge_sx_save = ge_sx;
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(
         ge_sx_save - (ge_right.adjoint() * (-s1 * triTr).conjugate()).eval(),
         ge_sx.noalias() -= (ge_right.adjoint() * (-s1 * mat).adjoint().template triangularView<Mode>()).eval());
 
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(ge_xs = (s1 * mat).adjoint().template triangularView<Mode>() * ge_left.adjoint(),
                      numext::conj(s1) * triTr.conjugate() * ge_left.adjoint());
   VERIFY_IS_APPROX(ge_xs = (s1 * mat).transpose().template triangularView<Mode>() * ge_left.adjoint(),
@@ -313,7 +313,7 @@ void trmm_blocks_up_to_largest_index() {
   using RightLower = internal::product_triangular_matrix_matrix<Scalar, Index, Lower, false, ColMajor, false, ColMajor,
                                                                 false, ColMajor, 1>;
   // Only a 32-bit Index on a 64-bit target leaves the address space room for n coefficients.
-  if (sizeof(void*) <= sizeof(Index)) return;
+  EIGEN_IF_CONSTEXPR (sizeof(void*) <= sizeof(Index)) return;
   // n + 1 + 1 fits Index, as the public products require; blocks of 2^20 leave a partial one at the end.
   const Index n = NumTraits<Index>::highest() - 2, block = Index(1) << 20;
   const Scalar one(1);

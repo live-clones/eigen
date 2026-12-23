@@ -1264,7 +1264,7 @@ struct sme_pack_lhs_colmajor {
 
   EIGEN_DONT_INLINE void operator()(Scalar* blockA, const DataMapper& lhs, Index depth, Index rows, Index stride = 0,
                                     Index offset = 0) {
-    if (PanelMode) {
+    EIGEN_IF_CONSTEXPR (PanelMode) {
       eigen_assert(stride >= depth && offset <= stride);
     }
     // Inner-strided ColMajor blas mappers' packets advance the row index, so
@@ -1325,7 +1325,7 @@ struct sme_pack_lhs_rowmajor {
 
   EIGEN_DONT_INLINE void operator()(Scalar* blockA, const DataMapper& lhs, Index depth, Index rows, Index stride = 0,
                                     Index offset = 0) {
-    if (PanelMode) {
+    EIGEN_IF_CONSTEXPR (PanelMode) {
       eigen_assert(stride >= depth && offset <= stride);
     }
     // Inner-strided RowMajor blas mappers' packets advance the depth index, not
@@ -1388,7 +1388,7 @@ struct sme_pack_rhs_colmajor {
 
   EIGEN_DONT_INLINE void operator()(Scalar* blockB, const DataMapper& rhs, Index depth, Index cols, Index stride = 0,
                                     Index offset = 0) {
-    if (PanelMode) {
+    EIGEN_IF_CONSTEXPR (PanelMode) {
       eigen_assert(stride >= depth && offset <= stride);
     }
     // Inner-strided ColMajor blas mappers' LinearMapper packets advance the
@@ -1435,7 +1435,7 @@ struct sme_pack_rhs_rowmajor {
 
   EIGEN_DONT_INLINE void operator()(Scalar* blockB, const DataMapper& rhs, Index depth, Index cols, Index stride = 0,
                                     Index offset = 0) {
-    if (PanelMode) {
+    EIGEN_IF_CONSTEXPR (PanelMode) {
       eigen_assert(stride >= depth && offset <= stride);
     }
     // Inner-strided RowMajor blas mappers' LinearMapper packets advance the
@@ -3678,8 +3678,8 @@ EIGEN_DONT_INLINE void sme_small_gemm(Index rows, Index cols, Index depth, const
                                                 kLhsInPlace ? 0 : std::size_t(rows) * std::size_t(depth), blockA_);
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB,
                                                 kRhsInPlace ? 0 : std::size_t(depth) * std::size_t(cols), blockB_);
-  if (!kLhsInPlace) PackLhs::pack_neon(blockA, lhs, lhsStride, depth, rows, 0, 0);
-  if (!kRhsInPlace) PackRhs::pack_neon(blockB, rhs, rhsStride, depth, cols, 0, 0);
+  EIGEN_IF_CONSTEXPR (!kLhsInPlace) PackLhs::pack_neon(blockA, lhs, lhsStride, depth, rows, 0, 0);
+  EIGEN_IF_CONSTEXPR (!kRhsInPlace) PackRhs::pack_neon(blockB, rhs, rhsStride, depth, cols, 0, 0);
   // A compile-time unit row stride, as the result mapper gives the kernel, keeps its contiguous column stores.
   const Index incr = ResInnerStride == Dynamic ? resIncr : Index(ResInnerStride);
   sme_small_gemm_kernel<ConjLhs, ConjRhs, kLhsInPlace, kRhsInPlace>(

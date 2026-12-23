@@ -365,7 +365,7 @@ static void test_consistency() {
   mat4 = mat2.contract(mat1, dims2);
 
   // check that these are equal except for ordering of dimensions
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     for (size_t i = 0; i < 5; i++) {
       for (size_t j = 0; j < 10; j++) {
         VERIFY_IS_APPROX(mat3.data()[i + 5 * j], mat4.data()[j + 10 * i]);

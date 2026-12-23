@@ -339,7 +339,7 @@ void test_malformed_sparse_matrix() {
   // With a 32-bit Index no shape reaches the 64-bit bound, so the largest inner size is accepted.
   {
     Index max_inner = NumTraits<Index>::highest();
-    if (sizeof(Index) == 8) {
+    EIGEN_IF_CONSTEXPR (sizeof(Index) == 8) {
       max_inner /= outer_size;
       verify_rejected(m, [max_inner](Header& h, uint8_t*) { (kRowMajor ? h.cols : h.rows) = max_inner + 1; });
     }

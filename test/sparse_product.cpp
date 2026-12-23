@@ -161,7 +161,7 @@ void sparse_product_add_assign_random() {
   VERIFY_IS_EQUAL(m4.innerIndicesAreSorted(), m4.outerSize());
 
 #ifndef EIGEN_SPARSE_PRODUCT_IGNORE_TEMPORARY_COUNT
-  if (!SparseMatrixType::IsRowMajor) {
+  EIGEN_IF_CONSTEXPR (!SparseMatrixType::IsRowMajor) {
     VERIFY_EVALUATION_COUNT(m4 += m2 * m3, 0);
     VERIFY_EVALUATION_COUNT(m4 -= m2 * m3, 0);
     VERIFY_EVALUATION_COUNT(m4 += s1 * (m2 * m3), 0);
@@ -241,7 +241,7 @@ void sparse_product() {
 
 #ifndef EIGEN_SPARSE_PRODUCT_IGNORE_TEMPORARY_COUNT
     // make sure the right product implementation is called:
-    if (!SparseMatrixType::IsRowMajor) {
+    EIGEN_IF_CONSTEXPR (!SparseMatrixType::IsRowMajor) {
       VERIFY_EVALUATION_COUNT(m4 = m2 * m3, 0);  // the product is sorted as computed, and moved into m4.
       // Pruned as computed, and moved into m4.
       VERIFY_EVALUATION_COUNT(m4 = (m2 * m3).pruned(0), 0);
@@ -888,7 +888,7 @@ void test_sparse_product_small_vectors() {
   // Row-major, the terms of a result row are rows of the right operand: multiply the transposes, b^T a^T.
   const bool rowMajor = Order == RowMajor;
   Dense ref = sparse_product_reference<Dense>(a, b);
-  if (rowMajor) ref = Dense(ref.transpose());
+  EIGEN_IF_CONSTEXPR (rowMajor) ref = Dense(ref.transpose());
   for (bool compressed : {true, false}) {
     // a, or a^T row-major, from the arrays of a: a conversion would reject the reversed and the repeated indices.
     SpMat terms(rowMajor ? mid : rows, rowMajor ? rows : mid);
@@ -945,7 +945,7 @@ void test_sparse_product_disjoint_terms() {
   // Row-major, the terms of a result row are rows of the right operand: multiply the transposes, b^T a^T.
   const bool rowMajor = Order == RowMajor;
   MatrixXd ref = sparse_product_reference<MatrixXd>(a, b);
-  if (rowMajor) ref = MatrixXd(ref.transpose());
+  EIGEN_IF_CONSTEXPR (rowMajor) ref = MatrixXd(ref.transpose());
   // a, or a^T row-major, from the arrays of a: a conversion would reject the reversed and the repeated indices.
   SpMat terms(rowMajor ? mid : rows, rowMajor ? rows : mid);
   terms.resizeNonZeros(a.nonZeros());
@@ -1110,7 +1110,7 @@ template <typename = void>
 void test_sparse_product_small_vectors_huge_indices() {
   using StorageIndex = long long;
   using SpMat = SparseMatrix<double, ColMajor, StorageIndex>;
-  if (sizeof(Index) < 8) return;
+  EIGEN_IF_CONSTEXPR (sizeof(Index) < 8) return;
   const Index rows = Index(1) << (8 * sizeof(Index) - 2);
   const StorageIndex top = StorageIndex(rows - 1), half = StorageIndex(rows / 2);
   SpMat a(rows, 2), b(2, 1);
@@ -1177,7 +1177,7 @@ template <typename = void>
 void test_sparse_product_huge_inner_dimension() {
   using StorageIndex = long long;
   using SpMat = SparseMatrix<double, ColMajor, StorageIndex>;
-  if (sizeof(Index) < 8) return;
+  EIGEN_IF_CONSTEXPR (sizeof(Index) < 8) return;
   const Index rows = Index(1) << (8 * sizeof(Index) - 2), perVector = 80, mid = 6;
   SpMat a(rows, mid), b(mid, 2);
   a.reserve(VectorXi::Constant(mid, int(perVector)));
@@ -1464,7 +1464,7 @@ void test_sparse_product_add_assign() {
   big.insert(4, 5) = Scalar(2);
   Dense bigd = big.toDense();
   big.innerVectors(1, DstOrder == ColMajor ? 6 : 5) += a * b;
-  if (DstOrder == ColMajor)
+  EIGEN_IF_CONSTEXPR (DstOrder == ColMajor)
     bigd.middleCols(1, 6) += ad * bd;
   else
     bigd.middleRows(1, 5) += ad * bd;
@@ -1472,7 +1472,7 @@ void test_sparse_product_add_assign() {
   // Merged with the panel: a scaled and a pruned product.
   big.innerVectors(1, DstOrder == ColMajor ? 6 : 5) -= alpha * (a * b);
   big.innerVectors(1, DstOrder == ColMajor ? 6 : 5) += (a * b).pruned();
-  if (DstOrder == ColMajor)
+  EIGEN_IF_CONSTEXPR (DstOrder == ColMajor)
     bigd.middleCols(1, 6) += ad * bd - alpha * (ad * bd);
   else
     bigd.middleRows(1, 5) += ad * bd - alpha * (ad * bd);
@@ -1863,7 +1863,7 @@ void test_sparse_product_add_assign_rounding() {
     const SparseMatrix<double>& l = DstOrder == ColMajor ? lhs : rhsT;
     const SparseMatrix<double>& r = DstOrder == ColMajor ? rhs : lhsT;
     Dst sum;
-    if (DstOrder == ColMajor)
+    EIGEN_IF_CONSTEXPR (DstOrder == ColMajor)
       sum = dst;
     else
       sum = dst.transpose();
@@ -2482,14 +2482,14 @@ void test_sparse_product_operand_order() {
   lhs.insert(0, 2).values = {{2, 1, 0, 1}};
   rhs.insert(0, 1).values = {{1, 0, 3, 1}};
   rhs.insert(2, 1).values = {{2, 0, 1, 1}};
-  if (!Pruned) {
+  EIGEN_IF_CONSTEXPR (!Pruned) {
     lhs.insert(1, 1).values = {{1, -1, 1, 1}};
     rhs.insert(1, 0).values = {{1, 1, 2, 1}};
   }
   for (int compressed = 0; compressed < 2; ++compressed) {
     SparseMatrix<Scalar, DstOrder> sparse(2, 2), publicSparse;
     Matrix<Scalar, Dynamic, Dynamic, DstOrder> dense;
-    if (Pruned) {
+    EIGEN_IF_CONSTEXPR (Pruned) {
       internal::conservative_sparse_sparse_product_selector<decltype(lhs), decltype(rhs), decltype(sparse)>::run(
           lhs, rhs, sparse, internal::sparse_product_keep_above<double>{0.0});
       publicSparse = (lhs * rhs).pruned(Scalar(0), 0.0);
@@ -3501,7 +3501,7 @@ void sparse_product_long_vectors(bool unsortedOperands) {
   Scalar two = sparse_product_test_value(2, static_cast<Scalar*>(nullptr));
   Entries sumRef = combine(addend, [](const Scalar& p) { return p; });
   // A scalar whose sum may not commute or lack 0 as its identity merges dst with the product, as a scaled one does.
-  if (!internal::sparse_sum_has_identity<Scalar>::value) sum.sortInnerIndices();
+  EIGEN_IF_CONSTEXPR (!internal::sparse_sum_has_identity<Scalar>::value) sum.sortInnerIndices();
   sum += lhs * rhs;
   check(sumRef);
   sum -= lhs * rhs;

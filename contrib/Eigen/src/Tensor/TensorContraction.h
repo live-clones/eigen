@@ -816,7 +816,7 @@ struct TensorContractionEvaluatorBase {
     constexpr bool types_match = std::is_same<typename EvalLeftArgType::Scalar, Scalar>::value &&
                                  std::is_same<typename EvalRightArgType::Scalar, Scalar>::value;
     if (this->m_j_size == 1) {
-      if (lhs_inner_dim_contiguous) {
+      EIGEN_IF_CONSTEXPR (lhs_inner_dim_contiguous) {
         this->template evalGemv<lhs_inner_dim_contiguous, rhs_inner_dim_contiguous, rhs_inner_dim_reordered, Alignment>(
             buffer);
         return;
@@ -972,7 +972,7 @@ struct TensorContractionEvaluatorBase {
     if (m == 0 || n == 0) return;
     if (k_slice == 0) {
       this->m_device.fill(buffer, buffer + m * n, Scalar(0));
-      if (use_output_kernel) {
+      EIGEN_IF_CONSTEXPR (use_output_kernel) {
         using OutputMapper = internal::blas_data_mapper<Scalar, Index, ColMajor>;
         m_output_kernel(OutputMapper(buffer, m), m_tensor_contraction_params, static_cast<Index>(0),
                         static_cast<Index>(0), m, n);

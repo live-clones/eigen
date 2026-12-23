@@ -677,7 +677,7 @@ EIGEN_DEVICE_FUNC ComputationInfo computeFromTridiagonal_impl(DiagType& diag, Su
     start = end - 1;
     while (start > 0 && !numext::is_exactly_zero(subdiag[start - 1])) start--;
 
-    if (PerBlockScaling) {
+    EIGEN_IF_CONSTEXPR (PerBlockScaling) {
       // Check if we've moved to a different block than the one currently scaled.
       if (start != scaled_start || end != scaled_end) {
         restore_block();
@@ -699,7 +699,7 @@ EIGEN_DEVICE_FUNC ComputationInfo computeFromTridiagonal_impl(DiagType& diag, Su
   }
 
   // Unscale any remaining scaled block.
-  if (PerBlockScaling) restore_block();
+  EIGEN_IF_CONSTEXPR (PerBlockScaling) restore_block();
   if (iter <= maxIterations * n)
     info = Success;
   else

@@ -25,7 +25,7 @@ void trsm_packet_case(Index n, Index nrhs, Index inner, bool well_conditioned = 
   // Poison every coefficient that the solve must not read, including a unit diagonal.
   a.template triangularView<(Mode & Lower) ? StrictlyUpper : StrictlyLower>().setConstant(
       NumTraits<Scalar>::quiet_NaN());
-  if (Mode & UnitDiag) a.diagonal().setConstant(NumTraits<Scalar>::quiet_NaN());
+  EIGEN_IF_CONSTEXPR (Mode & UnitDiag) a.diagonal().setConstant(NumTraits<Scalar>::quiet_NaN());
   a.template triangularView<Mode>().template solveInPlace<Side>(x);
 
   // |A X - B| <= O(n*eps) * (|A|*|X| + |B|). The factor 8 covers blocked updates

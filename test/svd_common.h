@@ -128,9 +128,9 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
 
   RhsType rhs = RhsType::Random(rows, internal::random<Index>(1, cols));
 
-  if (std::is_same<RealScalar, double>::value)
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, double>::value)
     svd.setThreshold(RealScalar(1e-8));
-  else if (std::is_same<RealScalar, float>::value)
+  else EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value)
     svd.setThreshold(RealScalar(2e-4));
 
   SolutionType x = svd.solve(rhs);
@@ -143,11 +143,11 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
 
     // evaluate normal equation which works also for least-squares solutions
     if (std::is_same<RealScalar, double>::value || svd.rank() == m.diagonal().size()) {
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
+      EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) ++g_test_level;
 
       VERIFY(svd_check_normal_equation(m, svd, rhs, x));
 
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
+      EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) --g_test_level;
     }
 
     // Check that there is no significantly better solution in the neighborhood of x. With y equal to x except for
@@ -165,9 +165,9 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
         r_y.noalias() += m.col(k) * dx;
         RealScalar residual_y = r_y.norm();
         VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-        if (std::is_same<RealScalar, float>::value) ++g_test_level;
+        EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) ++g_test_level;
         VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-        if (std::is_same<RealScalar, float>::value) --g_test_level;
+        EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) --g_test_level;
       }
     }
   }
@@ -326,7 +326,7 @@ void svd_test_solvers(const MatrixType& m, const SolverType& solver) {
   rows = m.rows();
   cols = m.cols();
 
-  if (MatrixType::ColsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::ColsAtCompileTime == Dynamic) {
     cols2 = internal::random<int>(2, EIGEN_TEST_MAX_SIZE);
   } else {
     cols2 = cols;
@@ -754,16 +754,16 @@ void svd_compute_checks(const MatrixType& m) {
 
   VERIFY(MatrixURowsAtCompileTime == RowsAtCompileTime);
   VERIFY(MatrixVRowsAtCompileTime == ColsAtCompileTime);
-  if (Options & ComputeThinU) VERIFY(MatrixUColsAtCompileTime == DiagAtCompileTime);
-  if (Options & ComputeFullU) VERIFY(MatrixUColsAtCompileTime == RowsAtCompileTime);
-  if (Options & ComputeThinV) VERIFY(MatrixVColsAtCompileTime == DiagAtCompileTime);
-  if (Options & ComputeFullV) VERIFY(MatrixVColsAtCompileTime == ColsAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeThinU) VERIFY(MatrixUColsAtCompileTime == DiagAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeFullU) VERIFY(MatrixUColsAtCompileTime == RowsAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeThinV) VERIFY(MatrixVColsAtCompileTime == DiagAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeFullV) VERIFY(MatrixVColsAtCompileTime == ColsAtCompileTime);
 
-  if (Options & (ComputeThinU | ComputeFullU))
+  EIGEN_IF_CONSTEXPR (Options & (ComputeThinU | ComputeFullU))
     VERIFY(staticSvd.computeU());
   else
     VERIFY(!staticSvd.computeU());
-  if (Options & (ComputeThinV | ComputeFullV))
+  EIGEN_IF_CONSTEXPR (Options & (ComputeThinV | ComputeFullV))
     VERIFY(staticSvd.computeV());
   else
     VERIFY(!staticSvd.computeV());

@@ -320,7 +320,7 @@ void transformations() {
   Matrix4 mat4;
   mat4 << mat3, Vector3::Zero(), Vector4::Zero().transpose();
   Transform3 tmat3(mat3), tmat4(mat4);
-  if (Mode != int(AffineCompact)) tmat4.matrix()(3, 3) = Scalar(1);
+  EIGEN_IF_CONSTEXPR (Mode != int(AffineCompact)) tmat4.matrix()(3, 3) = Scalar(1);
   VERIFY_IS_APPROX(tmat3.matrix(), tmat4.matrix());
 
   Scalar a3 = internal::random<Scalar>(-Scalar(EIGEN_PI), Scalar(EIGEN_PI));
@@ -476,7 +476,7 @@ void transformations() {
   // shear() composes on the right, so it must also shear a projective last row.
   Transform2 t24;
   t24.matrix().setRandom();
-  if (Mode != int(Projective)) t24.makeAffine();
+  EIGEN_IF_CONSTEXPR (Mode != int(Projective)) t24.makeAffine();
   Transform2 t25 = t24 * t20;
   t24.shear(Scalar(2), Scalar(3));
   VERIFY_IS_APPROX(t24, t25);
@@ -929,7 +929,7 @@ void transformations_no_scale() {
   VERIFY_IS_APPROX(t3.inverse(Projective).matrix(), t3.inverse().matrix());
 
   VERIFY_IS_APPROX(t3.rotation(), t3.linear());
-  if (Mode == Isometry) VERIFY(t3.rotation().data() == t3.linear().data());
+  EIGEN_IF_CONSTEXPR (Mode == Isometry) VERIFY(t3.rotation().data() == t3.linear().data());
 }
 
 template <typename Scalar, int Mode, int Options>
@@ -967,7 +967,7 @@ void transform_from_full_matrix() {
   Transform3 t2;
   t2 = m;
   Matrix4 expected = m;
-  if (Mode != int(Projective)) expected.row(3) << 0, 0, 0, 1;
+  EIGEN_IF_CONSTEXPR (Mode != int(Projective)) expected.row(3) << 0, 0, 0, 1;
   // AffineCompact stores only the top three rows.
   const Index r = t1.matrix().rows();
   VERIFY_IS_EQUAL(t1.matrix(), expected.topRows(r));

@@ -1155,7 +1155,7 @@ struct igammac_cf_impl {
         Scalar dans_da_prev = dans_da;
         dans_da = (dpk_da - ans * dqk_da) / qk;
 
-        if (mode == VALUE) {
+        EIGEN_IF_CONSTEXPR (mode == VALUE) {
           if (numext::abs(ans_prev - ans) <= machep * numext::abs(ans)) {
             break;
           }
@@ -1256,7 +1256,7 @@ struct igamma_series_impl {
       c *= term;
       ans += c;
 
-      if (mode == VALUE) {
+      EIGEN_IF_CONSTEXPR (mode == VALUE) {
         if (c <= machep * ans) {
           converged = true;
           break;
@@ -1414,7 +1414,7 @@ struct igamma_generic_impl {
 
     if ((x > one) && (x > a)) {
       Scalar ret = igammac_cf_impl<Scalar, mode>::run(a, x);
-      if (mode == VALUE) {
+      EIGEN_IF_CONSTEXPR (mode == VALUE) {
         // Clamp to [0,1] since 1-igammac can produce tiny negative values
         // due to floating-point cancellation for extreme arguments.
         return igamma_clamp_to_unit_interval(one - ret);
@@ -1424,7 +1424,7 @@ struct igamma_generic_impl {
     }
 
     Scalar ret = igamma_series_impl<Scalar, mode>::run(a, x);
-    if (mode == VALUE) {
+    EIGEN_IF_CONSTEXPR (mode == VALUE) {
       // Clamp to [0,1] since accumulated series terms can slightly exceed 1.0
       // due to floating-point rounding for extreme arguments.
       return igamma_clamp_to_unit_interval(ret);

@@ -598,7 +598,7 @@ void test_block_sparse_input(Index block_rows, Index block_cols) {
 #else
   constexpr bool kTestAdjoint = !NumTraits<Scalar>::IsComplex;
 #endif
-  if (kTestAdjoint) verify_close(ctx.multiplyAdjoint(A, xt), Vec(A.adjoint() * xt));
+  EIGEN_IF_CONSTEXPR (kTestAdjoint) verify_close(ctx.multiplyAdjoint(A, xt), Vec(A.adjoint() * xt));
   verify_close(ctx.multiplyMat(A, X), Mat(A * X));
 
   auto d_x = gpu::DeviceMatrix<Scalar>::fromHost(x, gctx.stream());
@@ -642,7 +642,7 @@ void test_scalar() {
 #if !defined(CUSPARSE_VERSION) || CUSPARSE_VERSION >= 12000
   CALL_SUBTEST(test_spmv_adjoint<Scalar>(128, 64));
 #else
-  if (!NumTraits<Scalar>::IsComplex) CALL_SUBTEST(test_spmv_adjoint<Scalar>(128, 64));
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) CALL_SUBTEST(test_spmv_adjoint<Scalar>(128, 64));
 #endif
   CALL_SUBTEST(test_spmm<Scalar>(64, 64, 4));
   CALL_SUBTEST(test_spmm_transpose<Scalar>(128, 64, 4));

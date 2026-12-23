@@ -383,13 +383,16 @@ bool sparse_may_read_values(const Xpr&, const Scalar*, const Scalar*, std::false
 }
 template <typename Xpr, typename Scalar>
 bool sparse_may_read_values(const Xpr& xpr, const Scalar* begin, const Scalar* end, std::true_type) {
-  if (!std::is_same<typename Xpr::Scalar, Scalar>::value) return false;
-  const typename Xpr::StorageIndex* outer = xpr.outerIndexPtr();
-  // The values of a Block start at those of its matrix, and its outer index reaches its last stored entry.
-  Index size = outer != nullptr ? Index(outer[xpr.outerSize()]) : xpr.nonZeros();
-  const Scalar* values = reinterpret_cast<const Scalar*>(xpr.valuePtr());
-  std::less<const Scalar*> less;
-  return size > 0 && less(values, end) && less(begin, values + size);
+  EIGEN_IF_CONSTEXPR (!std::is_same<typename Xpr::Scalar, Scalar>::value) {
+    return false;
+  } else {
+    const typename Xpr::StorageIndex* outer = xpr.outerIndexPtr();
+    // The values of a Block start at those of its matrix, and its outer index reaches its last stored entry.
+    Index size = outer != nullptr ? Index(outer[xpr.outerSize()]) : xpr.nonZeros();
+    const Scalar* values = reinterpret_cast<const Scalar*>(xpr.valuePtr());
+    std::less<const Scalar*> less;
+    return size > 0 && less(values, end) && less(begin, values + size);
+  }
 }
 
 // The inner vectors of dst as the addend of res = dst + s(lhs * rhs), fused or merged as Merge says, which the kernel

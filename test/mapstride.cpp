@@ -23,7 +23,7 @@ void map_class_vector(const VectorType& m) {
 
   Scalar* a_array = internal::aligned_new<Scalar>(arraysize);
   Scalar* array = a_array;
-  if (Alignment != Aligned)
+  EIGEN_IF_CONSTEXPR (Alignment != Aligned)
     array = (Scalar*)(std::uintptr_t(a_array) + (internal::packet_traits<Scalar>::AlignedOnScalar
                                                      ? sizeof(Scalar)
                                                      : sizeof(typename NumTraits<Scalar>::Real)));
@@ -63,14 +63,14 @@ void map_class_matrix(const MatrixType& _m) {
 
   Scalar* a_array1 = internal::aligned_new<Scalar>(capacity);
   Scalar* array1 = a_array1;
-  if (Alignment != Aligned)
+  EIGEN_IF_CONSTEXPR (Alignment != Aligned)
     array1 = (Scalar*)(std::uintptr_t(a_array1) + (internal::packet_traits<Scalar>::AlignedOnScalar
                                                        ? sizeof(Scalar)
                                                        : sizeof(typename NumTraits<Scalar>::Real)));
 
   Scalar a_array2[256];
   Scalar* array2 = a_array2;
-  if (Alignment != Aligned) {
+  EIGEN_IF_CONSTEXPR (Alignment != Aligned) {
     array2 = (Scalar*)(std::uintptr_t(a_array2) + (internal::packet_traits<Scalar>::AlignedOnScalar
                                                        ? sizeof(Scalar)
                                                        : sizeof(typename NumTraits<Scalar>::Real)));
@@ -179,7 +179,7 @@ void map_class_matrix(const MatrixType& _m) {
       Map<MatrixType, Alignment, OuterStride<> > map1(array, rows, cols, OuterStride<>(outerstride));
       Map<MatrixType, Unaligned, OuterStride<> > map2(array + (m.outerSize() - 1) * outerstride, rows, cols,
                                                       OuterStride<>(-outerstride));
-      if (MatrixType::IsRowMajor)
+      EIGEN_IF_CONSTEXPR (MatrixType::IsRowMajor)
         VERIFY_IS_APPROX(map1.colwise().reverse(), map2);
       else
         VERIFY_IS_APPROX(map1.rowwise().reverse(), map2);

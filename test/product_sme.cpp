@@ -847,7 +847,7 @@ static void test_neon_small_blocks() {
         const bool panel_mode = (rows + cols + depth) % 2 == 0;
         const bool strided_c = (rows + depth) % 3 == 0;
         verify_neon_small_block<Scalar, false, false>(rows, cols, depth, alpha, panel_mode, strided_c);
-        if (NumTraits<Scalar>::IsComplex) {
+        EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
           // A real alpha has its own store; conjugation is folded into the accumulators before it.
           verify_neon_small_block<Scalar, false, false>(rows, cols, depth, real_alpha, panel_mode, strided_c);
           verify_neon_small_block<Scalar, true, false>(rows, cols, depth, alpha, panel_mode, strided_c);
@@ -1044,13 +1044,16 @@ struct ByValueRowMajorRhsMapper {
 template <bool PanelMode>
 static Index packed_len(Index outer, Index depth, Index unit, Index dst_stride, Index dst_offset) {
   // `outer` is rows (LHS) or cols (RHS); `unit` is the panel width mr or nr.
-  if (!PanelMode) return outer * depth;
-  Index end = 0;
-  for (Index i = 0; i < outer; i += unit) {
-    const Index w = numext::mini(unit, outer - i);
-    end = numext::maxi(end, i * dst_stride + dst_offset * w + depth * w);
+  EIGEN_IF_CONSTEXPR (!PanelMode) {
+    return outer * depth;
+  } else {
+    Index end = 0;
+    for (Index i = 0; i < outer; i += unit) {
+      const Index w = numext::mini(unit, outer - i);
+      end = numext::maxi(end, i * dst_stride + dst_offset * w + depth * w);
+    }
+    return end;
   }
-  return end;
 }
 
 template <typename Scalar, bool PanelMode, bool Conjugate, typename MatrixType>

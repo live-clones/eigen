@@ -109,7 +109,7 @@ void integer_type_tests(const MatrixType& m) {
 
   // check matrix product.
 
-  if (!NumTraits<Scalar>::IsSigned) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsSigned) {
     VERIFY_IS_APPROX(SquareMatrixType::Identity(rows, rows) * m1, m1);
     VERIFY_IS_APPROX(square * (m1 + m2), square * m1 + square * m2);
     VERIFY_IS_APPROX((m1 + m2).transpose() * square, m1.transpose() * square + m2.transpose() * square);
@@ -182,7 +182,7 @@ template <int>
 void integer_types_extra() {
   VERIFY_IS_EQUAL(int(internal::scalar_div_cost<int>::value), 8);
   VERIFY_IS_EQUAL(int(internal::scalar_div_cost<unsigned int>::value), 8);
-  if (sizeof(long) > sizeof(int)) {
+  EIGEN_IF_CONSTEXPR (sizeof(long) > sizeof(int)) {
     VERIFY(int(internal::scalar_div_cost<long>::value) > int(internal::scalar_div_cost<int>::value));
     VERIFY(int(internal::scalar_div_cost<unsigned long>::value) > int(internal::scalar_div_cost<int>::value));
   }

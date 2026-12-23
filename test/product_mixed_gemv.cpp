@@ -69,7 +69,7 @@ void complex_gemv_value_rhs() {
         long double magnitude = 0;
         for (Index j = 0; j < cols; ++j) {
           std::complex<long double> a(lhs(i, j)), b(rhs(j, 0));
-          if (Conjugate) {
+          EIGEN_IF_CONSTEXPR (Conjugate) {
             a = std::conj(a);
             b = std::conj(b);
           }

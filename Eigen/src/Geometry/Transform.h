@@ -469,13 +469,13 @@ class Transform {
       OtherModeIsAffineCompact = OtherMode == int(AffineCompact)
     };
 
-    if (EIGEN_CONST_CONDITIONAL(ModeIsAffineCompact == OtherModeIsAffineCompact)) {
+    EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(ModeIsAffineCompact == OtherModeIsAffineCompact)) {
       // We need the block expression because the code is compiled for all
       // combinations of transformations and will trigger a compile time error
       // if one tries to assign the matrices directly
       m_matrix.template block<Dim, Dim + 1>(0, 0) = other.matrix().template block<Dim, Dim + 1>(0, 0);
       makeAffine();
-    } else if (EIGEN_CONST_CONDITIONAL(OtherModeIsAffineCompact)) {
+    } else EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(OtherModeIsAffineCompact)) {
       using OtherMatrixType = typename Transform<Scalar, Dim, OtherMode, OtherOptions>::MatrixType;
       internal::transform_construct_from_matrix<OtherMatrixType, Mode, Options, Dim, HDim>::run(this, other.matrix());
     } else {
@@ -625,7 +625,8 @@ class Transform {
     TransformTimeDiagonalReturnType res;
     res.linear().noalias() = a * b.linear();
     res.translation().noalias() = a * b.translation();
-    if (EIGEN_CONST_CONDITIONAL(Mode != int(AffineCompact))) res.matrix().row(Dim) = b.matrix().row(Dim);
+    EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(Mode != int(AffineCompact)))
+      res.matrix().row(Dim) = b.matrix().row(Dim);
     return res;
   }
 
@@ -875,7 +876,7 @@ Transform<Scalar, Dim, Mode, Options>::Transform(const QMatrix& other) {
 template <typename Scalar, int Dim, int Mode, int Options>
 Transform<Scalar, Dim, Mode, Options>& Transform<Scalar, Dim, Mode, Options>::operator=(const QMatrix& other) {
   EIGEN_STATIC_ASSERT(Dim == 2, YOU_MADE_A_PROGRAMMING_MISTAKE)
-  if (EIGEN_CONST_CONDITIONAL(Mode == int(AffineCompact)))
+  EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(Mode == int(AffineCompact)))
     m_matrix << other.m11(), other.m21(), other.dx(), other.m12(), other.m22(), other.dy();
   else
     m_matrix << other.m11(), other.m21(), other.dx(), other.m12(), other.m22(), other.dy(), 0, 0, 1;
@@ -921,7 +922,7 @@ template <typename Scalar, int Dim, int Mode, int Options>
 Transform<Scalar, Dim, Mode, Options>& Transform<Scalar, Dim, Mode, Options>::operator=(const QTransform& other) {
   check_template_params();
   EIGEN_STATIC_ASSERT(Dim == 2, YOU_MADE_A_PROGRAMMING_MISTAKE)
-  if (EIGEN_CONST_CONDITIONAL(Mode == int(AffineCompact)))
+  EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(Mode == int(AffineCompact)))
     m_matrix << other.m11(), other.m21(), other.dx(), other.m12(), other.m22(), other.dy();
   else
     m_matrix << other.m11(), other.m21(), other.dx(), other.m12(), other.m22(), other.dy(), other.m13(), other.m23(),
@@ -938,7 +939,7 @@ Transform<Scalar, Dim, Mode, Options>& Transform<Scalar, Dim, Mode, Options>::op
 template <typename Scalar, int Dim, int Mode, int Options>
 QTransform Transform<Scalar, Dim, Mode, Options>::toQTransform(void) const {
   EIGEN_STATIC_ASSERT(Dim == 2, YOU_MADE_A_PROGRAMMING_MISTAKE)
-  if (EIGEN_CONST_CONDITIONAL(Mode == int(AffineCompact)))
+  EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(Mode == int(AffineCompact)))
     return QTransform(m_matrix.coeff(0, 0), m_matrix.coeff(1, 0), m_matrix.coeff(0, 1), m_matrix.coeff(1, 1),
                       m_matrix.coeff(0, 2), m_matrix.coeff(1, 2));
   else
@@ -1031,7 +1032,7 @@ template <typename OtherDerived>
 EIGEN_DEVICE_FUNC Transform<Scalar, Dim, Mode, Options>& Transform<Scalar, Dim, Mode, Options>::pretranslate(
     const MatrixBase<OtherDerived>& other) {
   EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(OtherDerived, int(Dim))
-  if (EIGEN_CONST_CONDITIONAL(int(Mode) == int(Projective)))
+  EIGEN_IF_CONSTEXPR (EIGEN_CONST_CONDITIONAL(int(Mode) == int(Projective)))
     affine() +=
         internal::transform_convert_arg<Scalar, OtherDerived, typename OtherDerived::Scalar, Scalar,
                                         internal::fast_mult_op<typename OtherDerived::Scalar, Scalar>>::run(other) *

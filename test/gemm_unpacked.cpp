@@ -291,7 +291,7 @@ void entry_points_reach_kernel(std::true_type) {
     // With a single depth step, the unused strides need not be valid pointer offsets.
     if (op.depth == 1) {
       op.lhsStride = NumTraits<Index>::highest();
-      if (!rhs_col_major) op.rhsDepthStride = NumTraits<Index>::highest();
+      EIGEN_IF_CONSTEXPR (!rhs_col_major) op.rhsDepthStride = NumTraits<Index>::highest();
     }
     for (bool overwrite : {false, true}) {
       op.overwrite = overwrite;

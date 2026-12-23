@@ -153,7 +153,7 @@ template <int Options>
 int superlu_factorize_info(yes_no_t condition_number) {
   // The row-major matrix is the transpose of the column-major one, so both are singular to working precision.
   SparseMatrix<double, Options> A(2, 2);
-  if (Options == ColMajor) {
+  EIGEN_IF_CONSTEXPR (Options == ColMajor) {
     A.insert(0, 0) = 1;
     A.insert(0, 1) = 1;
     A.insert(1, 1) = 1e-30;

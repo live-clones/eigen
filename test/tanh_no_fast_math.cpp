@@ -89,7 +89,7 @@ void tanh_saturation_exceptions() {
       for (int k = 0; k < PacketSize; ++k) VERIFY_IS_EQUAL(y[k], s > 0 ? Scalar(1) : Scalar(-1));
     }
   }
-  if (PacketSize > 1) {
+  EIGEN_IF_CONSTEXPR (PacketSize > 1) {
     int raised[2];
     for (int j = 0; j < 2; ++j) {
       for (int k = 0; k < PacketSize; ++k) x[k] = k == 0 ? NumTraits<Scalar>::quiet_NaN() : Scalar(j == 0 ? 0.5 : 100);

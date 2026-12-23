@@ -8,7 +8,7 @@ template <bool Optimized, typename Scalar>
 EIGEN_DONT_INLINE void scatterUpdate(Scalar* dense, const int* indices,
                                      const Eigen::Matrix<Scalar, Eigen::Dynamic, 1>& values, const Scalar& scale) {
   Eigen::Index i = 0;
-  if (Optimized)
+  EIGEN_IF_CONSTEXPR (Optimized)
     i = Eigen::internal::sparse_scatter_sub_packets<false>(dense, indices, values.data(), values.size(), scale);
   for (; i < values.size(); ++i) dense[indices[i]] -= values[i] * scale;
 }

@@ -206,7 +206,7 @@ class RandomSetter {
     // arrays: compacting an uncompressed target with the new offsets would read stale data.
     m_target->setZero();
     m_target->makeCompressed();
-    if (!SwapStorage)  // also means the map is sorted
+    EIGEN_IF_CONSTEXPR (!SwapStorage)  // also means the map is sorted
     {
       m_target->reserve(nonZeros());
       Index prevOuter = -1;

@@ -15,7 +15,7 @@ static void BM_SelfAdjointL1Norm(benchmark::State& state) {
   std::srand(1);
   Mat matrix = Mat::Random(n, n);
   matrix.diagonal() = matrix.diagonal().real().template cast<Scalar>();
-  if (Identity) matrix.setIdentity();
+  EIGEN_IF_CONSTEXPR (Identity) matrix.setIdentity();
   const Mat full = matrix.template selfadjointView<UpLo>();
   const RealScalar reference = full.cwiseAbs().colwise().sum().maxCoeff();
   const RealScalar actual = matrix.template selfadjointView<UpLo>().l1Norm();

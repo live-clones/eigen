@@ -277,7 +277,7 @@ void test_complex_views() {
 
 EIGEN_DECLARE_TEST(stride_extent_overflow) {
   // Where Index is as wide as std::ptrdiff_t, as on 32-bit targets, the checks compile away.
-  if (!internal::index_narrower_than_ptrdiff) return;
+  EIGEN_IF_CONSTEXPR (!internal::index_narrower_than_ptrdiff) return;
   CALL_SUBTEST_1(test_map());
   CALL_SUBTEST_2(test_derived_views());
   CALL_SUBTEST_3(test_complex_views());

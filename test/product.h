@@ -87,7 +87,7 @@ void product(const MatrixType& m) {
   ColVectorType vc2 = ColVectorType::Random(cols), vcres(cols);
 
   // Prevent overflows for integer types.
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     Scalar kMaxVal = Scalar(8);
     m1.array() = m1.array() - kMaxVal * (m1.array() / kMaxVal);
     m2.array() = m2.array() - kMaxVal * (m2.array() / kMaxVal);
@@ -102,7 +102,7 @@ void product(const MatrixType& m) {
   OtherMajorMatrixType tm1 = m1;
 
   Scalar s1 = internal::random<Scalar>();
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     Scalar kMaxVal = Scalar(8);
     s1 = s1 - kMaxVal * (s1 / kMaxVal);
   }
@@ -381,7 +381,7 @@ void product(const MatrixType& m) {
 
   // destination with a non-default inner-stride
   // see bug 1741
-  if (!MatrixType::IsRowMajor) {
+  EIGEN_IF_CONSTEXPR (!MatrixType::IsRowMajor) {
     using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
     MatrixX buffer(2 * rows, 2 * rows);
     Map<RowSquareMatrixType, 0, Stride<Dynamic, 2> > map1(buffer.data(), rows, rows, Stride<Dynamic, 2>(2 * rows, 2));

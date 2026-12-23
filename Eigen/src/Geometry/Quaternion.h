@@ -987,11 +987,14 @@ struct quaternionbase_assign_impl<Other, 3, 3> {
 
   template <bool Normalize>
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Scalar compute_scale(Scalar& t) {
-    if (!Normalize) return Scalar(1);
-    t = numext::sqrt(t);
-    Scalar s = Scalar(0.5) / t;
-    t *= Scalar(0.5);
-    return s;
+    EIGEN_IF_CONSTEXPR (!Normalize) {
+      return Scalar(1);
+    } else {
+      t = numext::sqrt(t);
+      Scalar s = Scalar(0.5) / t;
+      t *= Scalar(0.5);
+      return s;
+    }
   }
 
   template <int AxisI, int AxisJ, int AxisK, bool Normalize, class Derived, class Mat>

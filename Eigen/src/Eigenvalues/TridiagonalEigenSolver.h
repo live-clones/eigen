@@ -312,7 +312,7 @@ TridiagonalEigenSolver<Scalar_>& TridiagonalEigenSolver<Scalar_>::computeEigenva
     return *this;
   }
 
-  if (internal::is_same<Scalar, ComputeScalar>::value) {
+  EIGEN_IF_CONSTEXPR (internal::is_same<Scalar, ComputeScalar>::value) {
     RealScalar shift_tol(0);
     internal::tridiagonal_bisection(m_diag, m_subdiag, range, RealScalar(0), m_eivalues, &shift_tol);
     m_shiftTol = ComputeScalar(shift_tol);
@@ -371,7 +371,7 @@ void TridiagonalEigenSolver<Scalar_>::computeEigenvectorsImpl() {
   const Index m = m_eivalues.size();
   m_eivec.resize(n, m);
   Index nonconv;
-  if (internal::is_same<Scalar, ComputeScalar>::value) {
+  EIGEN_IF_CONSTEXPR (internal::is_same<Scalar, ComputeScalar>::value) {
     nonconv = internal::tridiagonal_inverse_iteration(m_diag, m_subdiag, m_eivalues, m_eivec, RealScalar(m_shiftTol));
     // Refine the eigenvectors of any genuinely degenerate cluster (Rayleigh-Ritz). The eigenvalues
     // are left unchanged, and a non-degenerate spectrum is untouched.

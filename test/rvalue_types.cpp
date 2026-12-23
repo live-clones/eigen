@@ -28,7 +28,7 @@ void rvalue_copyassign(const MatrixType& m) {
   // move the temporary to n
   MatrixType n = std::move(tmp);
   std::uintptr_t dst_address = reinterpret_cast<std::uintptr_t>(n.data());
-  if (MatrixType::RowsAtCompileTime == Dynamic || MatrixType::ColsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic || MatrixType::ColsAtCompileTime == Dynamic) {
     // verify that we actually moved the guts
     VERIFY_IS_EQUAL(src_address, dst_address);
     VERIFY_IS_EQUAL(tmp.size(), 0);

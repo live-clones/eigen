@@ -58,21 +58,22 @@ std::vector<Index> large_strides() {
 template <typename Scalar, typename Packet>
 void pgather_pscatter_large_stride() {
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-  if (PacketSize < 2) return;
-  for (Index s : large_strides<Packet>()) {
-    // Opaque, as in production: clang 14-20 merge _mm_set_pd(p[0x7fffffff], p[0]) into one load at a constant stride.
-    volatile Index runtime_stride = s;
-    const Index stride = runtime_stride;
-    large_stride_lanes<Scalar> lanes(PacketSize, stride);
-    if (lanes.from == nullptr) continue;
-    Scalar actual[PacketSize], expected[PacketSize];
-    for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(i + 1);
-    internal::pstoreu(actual, internal::pgather<Scalar, Packet>(lanes.from, stride));
-    VERIFY(areEqualBits(expected, actual, PacketSize, false));
-    for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(2 * i + 3);
-    internal::pscatter<Scalar, Packet>(lanes.from, internal::ploadu<Packet>(expected), stride);
-    for (Index i = 0; i < PacketSize; ++i) actual[i] = lanes.from[i * stride];
-    VERIFY(areEqualBits(expected, actual, PacketSize, false));
+  EIGEN_IF_CONSTEXPR (PacketSize >= 2) {
+    for (Index s : large_strides<Packet>()) {
+      // Opaque, as in production: clang 14-20 merge _mm_set_pd(p[0x7fffffff], p[0]) into one load at a constant stride.
+      volatile Index runtime_stride = s;
+      const Index stride = runtime_stride;
+      large_stride_lanes<Scalar> lanes(PacketSize, stride);
+      if (lanes.from == nullptr) continue;
+      Scalar actual[PacketSize], expected[PacketSize];
+      for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(i + 1);
+      internal::pstoreu(actual, internal::pgather<Scalar, Packet>(lanes.from, stride));
+      VERIFY(areEqualBits(expected, actual, PacketSize, false));
+      for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(2 * i + 3);
+      internal::pscatter<Scalar, Packet>(lanes.from, internal::ploadu<Packet>(expected), stride);
+      for (Index i = 0; i < PacketSize; ++i) actual[i] = lanes.from[i * stride];
+      VERIFY(areEqualBits(expected, actual, PacketSize, false));
+    }
   }
 }
 

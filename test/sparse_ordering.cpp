@@ -237,18 +237,19 @@ bool amd_throws_bad_alloc(const SparseMatrix<double, ColMajor, Idx>& A) {
 template <typename MatIdx, typename OrdIdx>
 void test_colamd_size_overflow() {
 #ifdef EIGEN_EXCEPTIONS
-  if (sizeof(OrdIdx) > sizeof(Index)) return;
-  const Index highest = static_cast<Index>(NumTraits<OrdIdx>::highest());
-  VERIFY(!(colamd_throws_bad_alloc<MatIdx, OrdIdx>(8)));
-  // The row count fits, the workspace does not: 4*rows + 46 wraps to a negative, to a small positive (4*2^30 + 46
-  // to 46 for int) and to an overflowing rows + 1.
-  VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>((highest - 46) / 4 + 1)));
-  VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>(highest / 2 + 1)));
-  VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>(highest)));
-  // The row count does not fit: 2^32 + 2 narrows to 2 for int, below the stored row indices.
-  if (sizeof(OrdIdx) < sizeof(Index)) {
-    const numext::uint64_t rows = 2 * (static_cast<numext::uint64_t>(highest) + 1) + 2;
-    VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>(static_cast<Index>(rows))));
+  EIGEN_IF_CONSTEXPR (sizeof(OrdIdx) <= sizeof(Index)) {
+    const Index highest = static_cast<Index>(NumTraits<OrdIdx>::highest());
+    VERIFY(!(colamd_throws_bad_alloc<MatIdx, OrdIdx>(8)));
+    // The row count fits, the workspace does not: 4*rows + 46 wraps to a negative, to a small positive (4*2^30 + 46
+    // to 46 for int) and to an overflowing rows + 1.
+    VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>((highest - 46) / 4 + 1)));
+    VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>(highest / 2 + 1)));
+    VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>(highest)));
+    // The row count does not fit: 2^32 + 2 narrows to 2 for int, below the stored row indices.
+    EIGEN_IF_CONSTEXPR (sizeof(OrdIdx) < sizeof(Index)) {
+      const numext::uint64_t rows = 2 * (static_cast<numext::uint64_t>(highest) + 1) + 2;
+      VERIFY((colamd_throws_bad_alloc<MatIdx, OrdIdx>(static_cast<Index>(rows))));
+    }
   }
 #endif
 }
@@ -289,7 +290,7 @@ void test_pattern_offsets_overflow() {
 // narrowed by the Index length of the allocation. The matrix has few entries, so it is cheap to build.
 void test_colamd_workspace_exceeds_index() {
 #ifdef EIGEN_EXCEPTIONS
-  if (sizeof(std::int64_t) <= sizeof(Index)) return;
+  EIGEN_IF_CONSTEXPR (sizeof(std::int64_t) <= sizeof(Index)) return;
   const Index rows = NumTraits<Index>::highest() / 2;  // 4 * rows + 46 exceeds the range of Index.
   VERIFY((colamd_throws_bad_alloc<int, std::int64_t>(rows)));
 #endif

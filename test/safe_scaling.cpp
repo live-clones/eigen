@@ -88,7 +88,7 @@ void check_power_of_two_scaling_factor() {
   VERIFY_IS_EQUAL(highestCeilingFactors.scale * highestCeilingFactors.invScale, T(1));
   const T scaledHighest = highest * highestCeilingFactors.invScale;
   VERIFY(scaledHighest >= T(1));
-  if (std::numeric_limits<T>::max_exponent + std::numeric_limits<T>::min_exponent <= 3) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<T>::max_exponent + std::numeric_limits<T>::min_exponent <= 3) {
     VERIFY(scaledHighest < T(4));
   }
 }

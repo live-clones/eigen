@@ -1028,7 +1028,7 @@ void test_plan_cache_large_sizes() {
 
 EIGEN_DECLARE_TEST(FFTW) {
 #ifdef EIGEN_EXCEPTIONS
-  if (sizeof(Index) > sizeof(int)) {
+  EIGEN_IF_CONSTEXPR (sizeof(Index) > sizeof(int)) {
     FFT<double> fft;
     const Index length = static_cast<Index>((1LL << 32) + 3);
     std::complex<double> data[3] = {};

@@ -302,7 +302,7 @@ void stable_normalize_extremes() {
     VERIFY_IS_APPROX(input, expected);
   }
 
-  if (std::numeric_limits<RealScalar>::has_denorm == std::denorm_present) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<RealScalar>::has_denorm == std::denorm_present) {
     const Vector2 input = Vector2::Constant(denorm);
     const Vector2 expected = Vector2::Constant(inv_sqrt_two);
     Vector2 normalized, actual = input;
@@ -440,7 +440,7 @@ void stable_normalize_complex_extremes() {
     VERIFY_IS_APPROX(input.norm(), RealScalar(1));
   }
 
-  if (std::numeric_limits<RealScalar>::has_denorm == std::denorm_present) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<RealScalar>::has_denorm == std::denorm_present) {
     VectorX input(1);
     input(0) = Complex(denorm, -denorm);
     const Complex expected(inv_sqrt_two, -inv_sqrt_two);
@@ -495,20 +495,20 @@ void stable_norm_mixed_underflow() {
   using std::abs;
   using std::sqrt;
 
-  if (std::numeric_limits<RealScalar>::has_denorm != std::denorm_present) return;
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<RealScalar>::has_denorm == std::denorm_present) {
+    const Index size = 4096;
+    const RealScalar large = sqrt((std::numeric_limits<RealScalar>::min)());
+    const RealScalar small = sqrt(std::numeric_limits<RealScalar>::denorm_min()) * RealScalar(0.5);
+    VectorX input = VectorX::Constant(size, small);
+    input(0) = large;
 
-  const Index size = 4096;
-  const RealScalar large = sqrt((std::numeric_limits<RealScalar>::min)());
-  const RealScalar small = sqrt(std::numeric_limits<RealScalar>::denorm_min()) * RealScalar(0.5);
-  VectorX input = VectorX::Constant(size, small);
-  input(0) = large;
-
-  const RealScalar reference = numext::hypot(large, sqrt(RealScalar(size - 1)) * small);
-  const RealScalar relative_error = abs(input.stableNorm() - reference) / reference;
-  // Leave room for the SIMD reduction order while still detecting the roughly
-  // 512-epsilon loss caused by squaring this block without scaling.
-  const RealScalar tolerance = RealScalar(128) * NumTraits<RealScalar>::epsilon();
-  VERIFY(relative_error <= tolerance);
+    const RealScalar reference = numext::hypot(large, sqrt(RealScalar(size - 1)) * small);
+    const RealScalar relative_error = abs(input.stableNorm() - reference) / reference;
+    // Leave room for the SIMD reduction order while still detecting the roughly
+    // 512-epsilon loss caused by squaring this block without scaling.
+    const RealScalar tolerance = RealScalar(128) * NumTraits<RealScalar>::epsilon();
+    VERIFY(relative_error <= tolerance);
+  }
 }
 
 template <typename RealScalar>
@@ -907,7 +907,7 @@ void integer_norms() {
   VERIFY_IS_EQUAL(u.array().template lpNorm<3>(), 4);
 
   // The root is exact beyond the 53 bits of double. For r = 2^18 + 1, a sum of cubes r^3 - 1 has floor(cbrt) = r - 1.
-  if (sizeof(Scalar) >= 8) {
+  EIGEN_IF_CONSTEXPR (sizeof(Scalar) >= 8) {
     // In int64_t, so that the branch compiles without overflow for the narrower integer scalars too.
     const int64_t r = 262145;
     int64_t remainder = r * r * r - 1;
@@ -958,14 +958,14 @@ void integer_norms() {
       VERIFY_IS_EQUAL(single_dynamic.hypotNorm(), expected);
     }
     VERIFY_IS_EQUAL(Vec::Constant(1, lowest).stableNorm(), highest);  // |lowest| is not representable
-    if (sizeof(Scalar) == 8) {
+    EIGEN_IF_CONSTEXPR (sizeof(Scalar) == 8) {
       const Scalar beyond_double = Scalar((int64_t(1) << 60) + 1);  // not representable in double
       VERIFY_IS_EQUAL(Vec::Constant(1, beyond_double).stableNorm(), beyond_double);
       VERIFY_IS_EQUAL(Vec::Constant(1, Scalar(-beyond_double)).hypotNorm(), beyond_double);
     }
     // The truncation is exact where sqrt(n^2 - 1) rounds up to n in double: (n - 1)^2 + (2 k)^2 = n^2 - 1 for
     // n = 2 k^2 + 1, with n^2 below 2^53 for k = 6000.
-    if (sizeof(Scalar) >= 4) {
+    EIGEN_IF_CONSTEXPR (sizeof(Scalar) >= 4) {
       const int64_t k = 6000, n = 2 * k * k + 1;
       Vec edge(2);
       edge << Scalar(n - 1), Scalar(-2 * k);

@@ -13,7 +13,7 @@ EIGEN_DONT_INLINE void barrier_kernel(const Scalar* x, const Scalar* y, Scalar* 
     const Packet value = internal::ploadu<Packet>(x + i);
     Packet high = value;
     Packet low = internal::pset1<Packet>(Scalar(0));
-    if (TwoSum) {
+    EIGEN_IF_CONSTEXPR (TwoSum) {
       internal::twosum(value, internal::ploadu<Packet>(y + i), high, low);
     } else {
       EIGEN_OPTIMIZATION_BARRIER(high);

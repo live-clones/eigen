@@ -8,8 +8,11 @@ using namespace Eigen;
 
 template <bool Imaginary, int NaNPropagation, typename Vector>
 EIGEN_DONT_INLINE typename Vector::RealScalar component_abs_max(Vector& values) {
-  if (Imaginary) return values.imag().cwiseAbs().template maxCoeff<NaNPropagation>();
-  return values.real().cwiseAbs().template maxCoeff<NaNPropagation>();
+  EIGEN_IF_CONSTEXPR (Imaginary) {
+    return values.imag().cwiseAbs().template maxCoeff<NaNPropagation>();
+  } else {
+    return values.real().cwiseAbs().template maxCoeff<NaNPropagation>();
+  }
 }
 
 template <typename Real, bool Imaginary, bool Const, int NaNPropagation>

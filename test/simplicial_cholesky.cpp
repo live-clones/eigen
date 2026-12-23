@@ -60,7 +60,7 @@ void test_simplicial_cholesky_determinant_asserts() {
   verify_determinant_asserts(nhldlt);
 
   SimplicialNonHermitianLLT<SparseMatrixType> nh_indefinite_llt(negative_pivot);
-  if (NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
     VERIFY(nh_indefinite_llt.info() == Success);
     // L L^T = P A P^T, whichever position the ordering gives the pivot -1.
     using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;

@@ -170,15 +170,16 @@ MatrixType fixed_non_normal_upper(Index n) {
 // Float matters where long double is no wider than double, as only the float checks run there.
 template <typename MatrixType>
 void check_fixed_right_residual(Index n) {
-  constexpr double kFixedRightResidualFactor = 0.03;
-  if (!wide_scalar<typename MatrixType::Scalar>::kIsWider) return;
-  const MatrixType t = fixed_non_normal_upper<MatrixType>(n);
-  const MatrixType tt = t.transpose();
-  MatrixType x(n, n);
-  VERIFY(inverse_right_residual_ratio<Upper>(t, x) <= kFixedRightResidualFactor);
-  VERIFY(inverse_right_residual_ratio<UnitUpper>(t, x) <= kFixedRightResidualFactor);
-  VERIFY(inverse_right_residual_ratio<Lower>(tt, x) <= kFixedRightResidualFactor);
-  VERIFY(inverse_right_residual_ratio<UnitLower>(tt, x) <= kFixedRightResidualFactor);
+  EIGEN_IF_CONSTEXPR (wide_scalar<typename MatrixType::Scalar>::kIsWider) {
+    constexpr double kFixedRightResidualFactor = 0.03;
+    const MatrixType t = fixed_non_normal_upper<MatrixType>(n);
+    const MatrixType tt = t.transpose();
+    MatrixType x(n, n);
+    VERIFY(inverse_right_residual_ratio<Upper>(t, x) <= kFixedRightResidualFactor);
+    VERIFY(inverse_right_residual_ratio<UnitUpper>(t, x) <= kFixedRightResidualFactor);
+    VERIFY(inverse_right_residual_ratio<Lower>(tt, x) <= kFixedRightResidualFactor);
+    VERIFY(inverse_right_residual_ratio<UnitLower>(tt, x) <= kFixedRightResidualFactor);
+  }
 }
 
 template <typename MatrixType, typename OperandType>

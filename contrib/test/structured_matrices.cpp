@@ -969,7 +969,7 @@ void test_circulant_svd(Index n) {
   // with the wrong right one. Runs of exactly equal values must therefore all be
   // even, apart from those self-conjugate moduli (fewer runs are odd when a
   // modulus coincidentally repeats).
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     Index odd = 0;
     for (Index t = 0; t < n;) {
       Index run = t;

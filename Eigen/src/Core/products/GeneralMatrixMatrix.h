@@ -60,8 +60,11 @@ class gemm_packing_space {
     // scratch_malloc guarantees only EIGEN_STACK_ALIGN_BYTES, or malloc's alignment when that is 0.
     constexpr std::size_t base_alignment =
         EIGEN_STACK_ALIGN_BYTES > 0 ? EIGEN_STACK_ALIGN_BYTES : alignof(std::max_align_t);
-    if ((std::max)(alignof(LhsScalar), alignof(RhsScalar)) > base_alignment) return nullptr;
-    return allocateCombined(sizeA, sizeB, blockA, blockB);
+    EIGEN_IF_CONSTEXPR ((std::max)(alignof(LhsScalar), alignof(RhsScalar)) > base_alignment) {
+      return nullptr;
+    } else {
+      return allocateCombined(sizeA, sizeB, blockA, blockB);
+    }
   }
 
  public:
@@ -396,21 +399,24 @@ EIGEN_ALWAYS_INLINE bool gemm_unpacked_wins(Index rows, Index cols, Index depth,
   // On Cortex-A76 packing pays again for dense products beyond L1.
   return false;
 #else
-  if (NumTraits<Scalar>::IsComplex) return false;
-  constexpr Size kMaxInner = Size(1024 / sizeof(Scalar));
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+    return false;
+  } else {
+    constexpr Size kMaxInner = Size(1024 / sizeof(Scalar));
 #ifdef EIGEN_DEBUG_SMALL_PRODUCT_BLOCKS
-  const std::ptrdiff_t l2Bytes = 32 * 1024;
+    const std::ptrdiff_t l2Bytes = 32 * 1024;
 #else
-  const std::ptrdiff_t l2Bytes = l2CacheSize();
+    const std::ptrdiff_t l2Bytes = l2CacheSize();
 #endif
-  const std::ptrdiff_t denseBytes = numext::mini<std::ptrdiff_t>(l2Bytes / 4, 128 * 1024);
-  const Size most = numext::mini<Size>(Size(denseBytes / std::ptrdiff_t(sizeof(Scalar))), kMaxSize);
-  auto dense = [&](Size outer, Size stride, Size inner) {
-    return (outer == 1 || stride == inner) && inner <= kMaxInner && outer <= most && outer * inner <= most;
-  };
-  return dense(depth, lhsStride, rows) && dense(cols, resStride, rows) &&
-         (rhsDepthStride == 1 ? dense(cols, rhsColStride, depth)
-                              : rhsColStride == 1 && dense(depth, rhsDepthStride, cols));
+    const std::ptrdiff_t denseBytes = numext::mini<std::ptrdiff_t>(l2Bytes / 4, 128 * 1024);
+    const Size most = numext::mini<Size>(Size(denseBytes / std::ptrdiff_t(sizeof(Scalar))), kMaxSize);
+    auto dense = [&](Size outer, Size stride, Size inner) {
+      return (outer == 1 || stride == inner) && inner <= kMaxInner && outer <= most && outer * inner <= most;
+    };
+    return dense(depth, lhsStride, rows) && dense(cols, resStride, rows) &&
+           (rhsDepthStride == 1 ? dense(cols, rhsColStride, depth)
+                                : rhsColStride == 1 && dense(depth, rhsDepthStride, cols));
+  }
 #endif
 }
 // Runs the product on the unpacked kernel where that wins, and returns whether it did. The false overload keeps the

@@ -597,7 +597,7 @@ struct check_copysign_impl {
     VERIFY_IS_EQUAL(numext::copysign(pos_zero, pos_one), pos_zero);
 
     // Tests valid for all signed types (integer and floating-point).
-    if (NumTraits<T>::IsSigned) {
+    EIGEN_IF_CONSTEXPR (NumTraits<T>::IsSigned) {
       const T neg_one = numext::negate(pos_one);
       VERIFY_IS_EQUAL(numext::copysign(pos_one, neg_one), neg_one);
       VERIFY_IS_EQUAL(numext::copysign(neg_one, pos_one), pos_one);
@@ -605,7 +605,7 @@ struct check_copysign_impl {
     }
 
     // Tests specific to floating-point types (negative zero, infinity, NaN).
-    if (!NumTraits<T>::IsInteger) {
+    EIGEN_IF_CONSTEXPR (!NumTraits<T>::IsInteger) {
       const T neg_zero = numext::negate(pos_zero);
       const T neg_one = numext::negate(pos_one);
       const T pos_inf = std::numeric_limits<T>::infinity();
@@ -764,8 +764,8 @@ void check_complex_exp2_accuracy() {
     check_complex_exp2_accuracy<T, W>(internal::random<T>(T(-30), T(30)), internal::random<T>(T(-1000), T(1000)));
   }
   // The cases below need W's exponent range, which IBM double-double long double shares with double.
-  if (std::numeric_limits<W>::max_exponent <= std::numeric_limits<T>::max_exponent ||
-      std::numeric_limits<W>::min_exponent >= std::numeric_limits<T>::min_exponent) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<W>::max_exponent <= std::numeric_limits<T>::max_exponent ||
+                      std::numeric_limits<W>::min_exponent >= std::numeric_limits<T>::min_exponent) {
     return;
   }
   // 2^a overflows, 2^a cos(b ln 2) does not.
@@ -889,13 +889,13 @@ void check_abs() {
   using Real = typename NumTraits<T>::Real;
   Real zero(0);
 
-  if (NumTraits<T>::IsSigned) VERIFY_IS_EQUAL(numext::abs(numext::negate(T(1))), T(1));
+  EIGEN_IF_CONSTEXPR (NumTraits<T>::IsSigned) VERIFY_IS_EQUAL(numext::abs(numext::negate(T(1))), T(1));
   VERIFY_IS_EQUAL(numext::abs(T(0)), T(0));
   VERIFY_IS_EQUAL(numext::abs(T(1)), T(1));
 
   for (int k = 0; k < 100; ++k) {
     T x = random_abs2_input<T>();
-    if (NumTraits<T>::IsSigned) {
+    EIGEN_IF_CONSTEXPR (NumTraits<T>::IsSigned) {
       VERIFY_IS_EQUAL(numext::abs(x), numext::abs(numext::negate(x)));
       VERIFY(numext::abs(numext::negate(x)) >= zero);
     }
@@ -1362,19 +1362,20 @@ void check_complex_log2_powers_of_two() {
 template <typename T, typename W>
 void check_complex_log2_extreme_modulus() {
   // W must hold |z| for the largest z.
-  if (std::numeric_limits<W>::max_exponent <= std::numeric_limits<T>::max_exponent) return;
-  using Complex = std::complex<T>;
-  const T highest = (std::numeric_limits<T>::max)();
-  std::vector<Complex> zs = {Complex(highest, highest), Complex(-highest, highest / 3)};
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<W>::max_exponent > std::numeric_limits<T>::max_exponent) {
+    using Complex = std::complex<T>;
+    const T highest = (std::numeric_limits<T>::max)();
+    std::vector<Complex> zs = {Complex(highest, highest), Complex(-highest, highest / 3)};
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
-  const T denorm_min = std::numeric_limits<T>::denorm_min();
-  zs.push_back(Complex(3 * denorm_min, 4 * denorm_min));
-  zs.push_back(Complex((std::numeric_limits<T>::min)() / 3, -denorm_min));
+    const T denorm_min = std::numeric_limits<T>::denorm_min();
+    zs.push_back(Complex(3 * denorm_min, 4 * denorm_min));
+    zs.push_back(Complex((std::numeric_limits<T>::min)() / 3, -denorm_min));
 #endif
-  for (const Complex& z : zs) {
-    const W ref = std::log2(std::hypot(W(z.real()), W(z.imag())));
-    const T got = internal::scalar_log2_op<Complex>()(z).real();
-    VERIFY(numext::abs(W(got) - ref) <= W(2) * W(NumTraits<T>::epsilon()) * numext::abs(ref));
+    for (const Complex& z : zs) {
+      const W ref = std::log2(std::hypot(W(z.real()), W(z.imag())));
+      const T got = internal::scalar_log2_op<Complex>()(z).real();
+      VERIFY(numext::abs(W(got) - ref) <= W(2) * W(NumTraits<T>::epsilon()) * numext::abs(ref));
+    }
   }
 }
 
@@ -1459,10 +1460,10 @@ void check_scalar_madd_fusion() {
   // (1 + eps)(1 - eps) - 1 is -eps^2 fused and 0 unfused.
   const T eps = NumTraits<T>::epsilon();
   const T x = T(1) + eps, y = T(1) - eps;
-  if (internal::scalar_madd_uses_fma<T>::value) {
+  EIGEN_IF_CONSTEXPR (internal::scalar_madd_uses_fma<T>::value) {
     VERIFY_IS_EQUAL(numext::madd<T>(x, y, T(-1)), T(-eps * eps));
-  } else if (std::numeric_limits<T>::digits > std::numeric_limits<double>::digits &&
-             !internal::has_fast_fma<T>::value) {
+  } else EIGEN_IF_CONSTEXPR (std::numeric_limits<T>::digits > std::numeric_limits<double>::digits &&
+                             !internal::has_fast_fma<T>::value) {
     // Checked unfused only for a format wider than double with no fma instruction: elsewhere the compiler may
     // contract x * y + z into an instruction has_fast_fma does not know of.
     VERIFY_IS_EQUAL(numext::madd<T>(x, y, T(-1)), T(0));
@@ -1475,7 +1476,7 @@ void check_scalar_madd_fusion_policy() {
   VERIFY_IS_EQUAL(internal::scalar_madd_uses_fma<double>::value, bool(EIGEN_SCALAR_MADD_USE_FMA));
 #if EIGEN_ARCH_i386_OR_x86_64 || EIGEN_ARCH_ARM64
   // Neither architecture has an fma instruction for x87 extended or binary128.
-  if (std::numeric_limits<long double>::digits != std::numeric_limits<double>::digits) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::digits != std::numeric_limits<double>::digits) {
     VERIFY(!internal::has_fast_fma<long double>::value);
     VERIFY(!internal::scalar_madd_uses_fma<long double>::value);
   }
@@ -1702,7 +1703,7 @@ struct check_signbit_impl {
     std::vector<T> negative_values;
     std::vector<T> non_negative_values;
 
-    if (NumTraits<T>::IsInteger) {
+    EIGEN_IF_CONSTEXPR (NumTraits<T>::IsInteger) {
       negative_values = {static_cast<T>(-1), static_cast<T>(NumTraits<T>::lowest())};
       non_negative_values = {static_cast<T>(0), static_cast<T>(1), static_cast<T>(NumTraits<T>::highest())};
     } else {
@@ -2334,7 +2335,7 @@ EIGEN_DECLARE_TEST(numext) {
     CALL_SUBTEST_1(check_complex_exp2<double>());
     CALL_SUBTEST_1(check_complex_exp2<long double>());
     CALL_SUBTEST_1((check_complex_exp2_accuracy<float, double>()));
-    if (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
       CALL_SUBTEST_1((check_complex_exp2_accuracy<double, long double>()));
     }
 
@@ -2379,7 +2380,7 @@ EIGEN_DECLARE_TEST(numext) {
 
     CALL_SUBTEST_1((check_complex_log1p_accuracy<float, double>()));
     CALL_SUBTEST_1((check_complex_log1p_large<float, double>()));
-    if (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
       CALL_SUBTEST_1((check_complex_log1p_accuracy<double, long double>()));
       CALL_SUBTEST_1((check_complex_log1p_large<double, long double>()));
     }

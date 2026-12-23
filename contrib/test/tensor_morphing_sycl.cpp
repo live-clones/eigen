@@ -65,7 +65,7 @@ static void test_simple_reshape(const Eigen::SyclDevice& sycl_device) {
     for (IndexType j = 0; j < 3; ++j) {
       for (IndexType k = 0; k < 7; ++k) {
         VERIFY_IS_EQUAL(tensor1(i, j, 0, k, 0), tensor2(i, j, k));  /// ColMajor
-        if (static_cast<int>(DataLayout) == static_cast<int>(ColMajor)) {
+        EIGEN_IF_CONSTEXPR (static_cast<int>(DataLayout) == static_cast<int>(ColMajor)) {
           VERIFY_IS_EQUAL(tensor1(i, j, 0, k, 0), tensor3(i + 2 * j, k));  /// ColMajor
           VERIFY_IS_EQUAL(tensor1(i, j, 0, k, 0), tensor4(i, j + 3 * k));  /// ColMajor
         } else {
@@ -113,7 +113,7 @@ static void test_reshape_as_lvalue(const Eigen::SyclDevice& sycl_device) {
     for (IndexType j = 0; j < 3; ++j) {
       for (IndexType k = 0; k < 7; ++k) {
         VERIFY_IS_EQUAL(tensor5d(i, j, 0, k, 0), tensor(i, j, k));
-        if (static_cast<int>(DataLayout) == static_cast<int>(ColMajor)) {
+        EIGEN_IF_CONSTEXPR (static_cast<int>(DataLayout) == static_cast<int>(ColMajor)) {
           VERIFY_IS_EQUAL(tensor2d(i + 2 * j, k), tensor(i, j, k));  /// ColMajor
         } else {
           VERIFY_IS_EQUAL(tensor2d(i * 3 + j, k), tensor(i, j, k));  /// RowMajor

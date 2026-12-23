@@ -87,7 +87,7 @@ static void BM_BDCSVDSwitchSize(benchmark::State& state) {
     const Eigen::JacobiSVD<Matrix, kThinUV> reference(input);
     const RealScalar scale = reference.singularValues()(0);
     bool ok = (solver.singularValues() - reference.singularValues()).norm() <= tolerance * scale;
-    if (Options != kValuesOnly) {
+    EIGEN_IF_CONSTEXPR (Options != kValuesOnly) {
       const Matrix reconstruction =
           solver.matrixU() * solver.singularValues().asDiagonal() * solver.matrixV().adjoint();
       ok = ok && (reconstruction - input).norm() <= tolerance * scale;

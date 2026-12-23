@@ -850,7 +850,7 @@ void packetmath_pnot_ptrue() {
   VERIFY(test::areEqualBits(ref, res, PacketSize, false) && "pnot");
 
   for (int i = 0; i < PacketSize; ++i) {
-    if (internal::is_scalar<Packet>::value || std::is_same<Scalar, bool>::value) {
+    EIGEN_IF_CONSTEXPR (internal::is_scalar<Packet>::value || std::is_same<Scalar, bool>::value) {
       ref[i] = internal::ptrue(Scalar(0));
     } else {
       memset(static_cast<void*>(ref + i), 0xff, sizeof(Scalar));
@@ -1086,7 +1086,7 @@ void packetmath() {
     }
   }
 
-  if (internal::unpacket_traits<Packet>::masked_load_available) {
+  EIGEN_IF_CONSTEXPR (internal::unpacket_traits<Packet>::masked_load_available) {
     test::packet_helper<internal::unpacket_traits<Packet>::masked_load_available, Packet> h;
     unsigned long long max_umask = (0x1ull << PacketSize);
 
@@ -1099,7 +1099,7 @@ void packetmath() {
     }
   }
 
-  if (internal::unpacket_traits<Packet>::masked_store_available) {
+  EIGEN_IF_CONSTEXPR (internal::unpacket_traits<Packet>::masked_store_available) {
     test::packet_helper<internal::unpacket_traits<Packet>::masked_store_available, Packet> h;
     unsigned long long max_umask = (0x1ull << PacketSize);
 
@@ -1141,7 +1141,7 @@ void packetmath() {
 
   VERIFY(internal::isApprox(data1[0], internal::pfirst(internal::pload<Packet>(data1))) && "internal::pfirst");
 
-  if (PacketSize > 2) {
+  EIGEN_IF_CONSTEXPR (PacketSize > 2) {
     // apply different offsets to check that ploadquad is robust to unaligned inputs
     for (int offset = 0; offset < 4; ++offset) {
       for (int i = 0; i < PacketSize / 4; ++i)
@@ -1165,7 +1165,7 @@ void packetmath() {
     }
   }
 
-  if (!std::is_same<Packet, typename internal::unpacket_traits<Packet>::half>::value) {
+  EIGEN_IF_CONSTEXPR (!std::is_same<Packet, typename internal::unpacket_traits<Packet>::half>::value) {
     int HalfPacketSize = PacketSize > 4 ? PacketSize / 2 : PacketSize;
     for (int i = 0; i < HalfPacketSize; ++i) ref[i] = Scalar(0);
     for (int i = 0; i < PacketSize; ++i) ref[i % HalfPacketSize] = test::REF_ADD(ref[i % HalfPacketSize], data1[i]);
@@ -1174,15 +1174,16 @@ void packetmath() {
   }
 
   // Avoid overflows.
-  if (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned &&
-      Eigen::internal::unpacket_traits<Packet>::size > 1) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned &&
+                      Eigen::internal::unpacket_traits<Packet>::size > 1) {
     Scalar limit = static_cast<Scalar>(
         static_cast<RealScalar>(std::pow(static_cast<double>(numext::real(NumTraits<Scalar>::highest())),
                                          1.0 / static_cast<double>(Eigen::internal::unpacket_traits<Packet>::size))));
     for (int i = 0; i < PacketSize; ++i) {
       data1[i] = internal::random<Scalar>(Scalar(0) - limit, limit);
     }
-  } else if (!NumTraits<Scalar>::IsInteger && !NumTraits<Scalar>::IsComplex && !std::is_same<Scalar, bool>::value) {
+  } else EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger && !NumTraits<Scalar>::IsComplex &&
+                             !std::is_same<Scalar, bool>::value) {
     // Prevent very small product results by adjusting range.  Otherwise,
     // we may end up with multiplying e.g. 32 Eigen::halfs with values < 1.
     for (int i = 0; i < PacketSize; ++i) {
@@ -1195,7 +1196,7 @@ void packetmath() {
   VERIFY(internal::isApprox(ref[0], internal::predux_mul(internal::pload<Packet>(data1))) && "internal::predux_mul");
 
   // GeneralBlockPanelKernel also checks PacketBlock<Packet,(PacketSize%4)==0?4:PacketSize>;
-  if (PacketSize > 4 && PacketSize % 4 == 0) {
+  EIGEN_IF_CONSTEXPR (PacketSize > 4 && PacketSize % 4 == 0) {
     internal::PacketBlock<Packet, PacketSize % 4 == 0 ? 4 : PacketSize> kernel2;
     for (int i = 0; i < 4; ++i) {
       kernel2.packet[i] = internal::pload<Packet>(data1 + i * PacketSize);
@@ -1253,7 +1254,7 @@ void packetmath() {
   packetmath_madd_variants_zero_sign<Scalar, Packet>();
 #endif
   CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasAdd, REF_MADD, internal::pmadd);
-  if (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
+  EIGEN_IF_CONSTEXPR (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
     nmsub_test<Scalar, Packet>(data1, data2, ref, PacketSize);
   }
 
@@ -1265,7 +1266,7 @@ void packetmath() {
     data1[i + PacketSize] = abs_helper(internal::random<Scalar>());
     data1[i + 2 * PacketSize] = static_cast<Scalar>(Scalar(0) - abs_helper(internal::random<Scalar>()));
   }
-  if (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
+  EIGEN_IF_CONSTEXPR (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
     CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_MSUB, internal::pmsub);
     CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_NMADD, internal::pnmadd);
   }
@@ -1293,43 +1294,44 @@ template <typename Scalar, typename Packet, typename W, std::enable_if_t<!intern
 void complex_hypot_test() {
   using RealScalar = typename Scalar::value_type;
   constexpr int digits = std::numeric_limits<RealScalar>::digits;
-  if (std::numeric_limits<W>::digits < digits + 8) return;
-  const int PacketSize = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
-  // The last case is a = b^2 with b the smallest odd integer whose square has ulp 1: sqrt(a^2 + a) = a + 1/2 - 1/(8a)
-  // + ..., which the result rounds up to a + 1. That is 0.5 + 2^-26 ulp off for float, within the bound but not the
-  // correctly rounded value.
-  RealScalar b = std::ceil(std::sqrt(std::ldexp(RealScalar(1), digits - 1)));
-  if (std::fmod(b, RealScalar(2)) == RealScalar(0)) b += RealScalar(1);
-  const Scalar cases[] = {Scalar(RealScalar(3), RealScalar(-4)),
-                          Scalar(RealScalar(-4), RealScalar(3)),
-                          Scalar(RealScalar(0), RealScalar(-2)),
-                          Scalar(RealScalar(2), RealScalar(0)),
-                          Scalar(RealScalar(5), RealScalar(5)),
-                          Scalar(RealScalar(1), RealScalar(-1)),
-                          Scalar(b * b, b)};
-  constexpr int num_cases = 7;
-  for (int trial = 0; trial < 1024; ++trial) {
-    for (int i = 0; i < PacketSize; ++i) {
-      if (trial < num_cases) {
-        data1[i] = cases[trial];
-        continue;
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<W>::digits >= digits + 8) {
+    const int PacketSize = internal::unpacket_traits<Packet>::size;
+    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
+    // The last case is a = b^2 with b the smallest odd integer whose square has ulp 1: sqrt(a^2 + a) = a + 1/2 - 1/(8a)
+    // + ..., which the result rounds up to a + 1. That is 0.5 + 2^-26 ulp off for float, within the bound but not the
+    // correctly rounded value.
+    RealScalar b = std::ceil(std::sqrt(std::ldexp(RealScalar(1), digits - 1)));
+    if (std::fmod(b, RealScalar(2)) == RealScalar(0)) b += RealScalar(1);
+    const Scalar cases[] = {Scalar(RealScalar(3), RealScalar(-4)),
+                            Scalar(RealScalar(-4), RealScalar(3)),
+                            Scalar(RealScalar(0), RealScalar(-2)),
+                            Scalar(RealScalar(2), RealScalar(0)),
+                            Scalar(RealScalar(5), RealScalar(5)),
+                            Scalar(RealScalar(1), RealScalar(-1)),
+                            Scalar(b * b, b)};
+    constexpr int num_cases = 7;
+    for (int trial = 0; trial < 1024; ++trial) {
+      for (int i = 0; i < PacketSize; ++i) {
+        if (trial < num_cases) {
+          data1[i] = cases[trial];
+          continue;
+        }
+        const RealScalar re =
+            std::ldexp(internal::random<RealScalar>(RealScalar(-4), RealScalar(4)), internal::random<int>(-20, 20));
+        const RealScalar im =
+            std::ldexp(internal::random<RealScalar>(RealScalar(-4), RealScalar(4)), internal::random<int>(-20, 20));
+        data1[i] = Scalar(re, im);
       }
-      const RealScalar re =
-          std::ldexp(internal::random<RealScalar>(RealScalar(-4), RealScalar(4)), internal::random<int>(-20, 20));
-      const RealScalar im =
-          std::ldexp(internal::random<RealScalar>(RealScalar(-4), RealScalar(4)), internal::random<int>(-20, 20));
-      data1[i] = Scalar(re, im);
-    }
-    internal::pstore(data2, internal::phypot_complex(internal::pload<Packet>(data1)));
-    for (int i = 0; i < PacketSize; ++i) {
-      const W re = W(data1[i].real()), im = W(data1[i].imag());
-      const W ref = std::sqrt(re * re + im * im);
-      const W ulp = std::ldexp(W(1), std::ilogb(ref) - digits + 1);
-      const W tol = (W(0.5) + std::ldexp(W(1), -8)) * ulp;
-      VERIFY(numext::abs(W(data2[i].real()) - ref) <= tol && "internal::phypot_complex");
-      VERIFY_IS_EQUAL(data2[i].real(), data2[i].imag());
+      internal::pstore(data2, internal::phypot_complex(internal::pload<Packet>(data1)));
+      for (int i = 0; i < PacketSize; ++i) {
+        const W re = W(data1[i].real()), im = W(data1[i].imag());
+        const W ref = std::sqrt(re * re + im * im);
+        const W ulp = std::ldexp(W(1), std::ilogb(ref) - digits + 1);
+        const W tol = (W(0.5) + std::ldexp(W(1), -8)) * ulp;
+        VERIFY(numext::abs(W(data2[i].real()) - ref) <= tol && "internal::phypot_complex");
+        VERIFY_IS_EQUAL(data2[i].real(), data2[i].imag());
+      }
     }
   }
 }
@@ -1449,26 +1451,27 @@ void cbrt_reference_cases<double>(std::vector<double>& x, std::vector<double>& r
 template <typename Scalar, typename Packet>
 void packetmath_cbrt_accuracy() {
   constexpr bool kHasCbrt = internal::packet_traits<Scalar>::HasCbrt;
-  if (!kHasCbrt) return;
-  const test::packet_helper<kHasCbrt, Packet> h;
-  std::vector<Scalar> x, root;
-  cbrt_reference_cases<Scalar>(x, root);
-  const uint64_t budget = (std::is_same<Scalar, double>::value && internal::is_fused_madd<Packet>::value) ? 0 : 1;
-  const int PacketSize = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
-  const size_t count = x.size();
-  for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
-    for (int i = 0; i < PacketSize; ++i) {
-      // Alternate the sign from lane to lane; the last packet wraps around.
-      const size_t k = (start + static_cast<size_t>(i)) % count;
-      const Scalar sign = (k % 2 == 0) ? Scalar(1) : Scalar(-1);
-      data1[i] = sign * x[k];
-      ref[i] = sign * root[k];
+  EIGEN_IF_CONSTEXPR (kHasCbrt) {
+    const test::packet_helper<kHasCbrt, Packet> h;
+    std::vector<Scalar> x, root;
+    cbrt_reference_cases<Scalar>(x, root);
+    const uint64_t budget = (std::is_same<Scalar, double>::value && internal::is_fused_madd<Packet>::value) ? 0 : 1;
+    const int PacketSize = internal::unpacket_traits<Packet>::size;
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
+    const size_t count = x.size();
+    for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
+      for (int i = 0; i < PacketSize; ++i) {
+        // Alternate the sign from lane to lane; the last packet wraps around.
+        const size_t k = (start + static_cast<size_t>(i)) % count;
+        const Scalar sign = (k % 2 == 0) ? Scalar(1) : Scalar(-1);
+        data1[i] = sign * x[k];
+        ref[i] = sign * root[k];
+      }
+      h.store(data2, internal::pcbrt(h.load(data1)));
+      VERIFY(test::areWithinUlps(ref, data2, PacketSize, budget) && "pcbrt");
     }
-    h.store(data2, internal::pcbrt(h.load(data1)));
-    VERIFY(test::areWithinUlps(ref, data2, PacketSize, budget) && "pcbrt");
   }
 }
 
@@ -1498,7 +1501,7 @@ void packetmath_cbrt_mixed_lanes() {
 
   std::vector<Case> special{Case(Scalar(0), Scalar(0))};
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
-  if (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
     // The smallest subnormal 2^(3k), and the largest subnormal m^3 * 2^(3k) for that k, which fills the significand.
     constexpr int kDigits = std::numeric_limits<Scalar>::digits;
     constexpr int kMinExponent = std::numeric_limits<Scalar>::min_exponent;
@@ -1638,24 +1641,25 @@ void expm1_reference_cases<double>(std::vector<double>& x, std::vector<double>& 
 template <typename Scalar, typename Packet>
 void packetmath_expm1_accuracy() {
   constexpr bool kHasExpm1 = internal::packet_traits<Scalar>::HasExpm1;
-  if (!kHasExpm1) return;
-  const test::packet_helper<kHasExpm1, Packet> h;
-  std::vector<Scalar> x, expected;
-  expm1_reference_cases<Scalar>(x, expected);
-  const int PacketSize = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
-  const size_t count = x.size();
-  for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
-    for (int i = 0; i < PacketSize; ++i) {
-      // The last packet wraps around.
-      const size_t k = (start + static_cast<size_t>(i)) % count;
-      data1[i] = x[k];
-      ref[i] = expected[k];
+  EIGEN_IF_CONSTEXPR (kHasExpm1) {
+    const test::packet_helper<kHasExpm1, Packet> h;
+    std::vector<Scalar> x, expected;
+    expm1_reference_cases<Scalar>(x, expected);
+    const int PacketSize = internal::unpacket_traits<Packet>::size;
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
+    const size_t count = x.size();
+    for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
+      for (int i = 0; i < PacketSize; ++i) {
+        // The last packet wraps around.
+        const size_t k = (start + static_cast<size_t>(i)) % count;
+        data1[i] = x[k];
+        ref[i] = expected[k];
+      }
+      h.store(data2, internal::pexpm1(h.load(data1)));
+      VERIFY(test::areWithinUlps(ref, data2, PacketSize, 2) && "pexpm1");
     }
-    h.store(data2, internal::pexpm1(h.load(data1)));
-    VERIFY(test::areWithinUlps(ref, data2, PacketSize, 2) && "pexpm1");
   }
 }
 
@@ -1724,24 +1728,25 @@ void inverse_trig_reference_cases<double>(std::vector<double>& x, std::vector<do
 // every lane, so that neighboring lanes take different branches of the reduction.
 template <typename Scalar, typename Packet, bool Cond, typename Op>
 void packetmath_inverse_trig_accuracy(const Op& op) {
-  if (!Cond) return;
-  const test::packet_helper<Cond, Packet> h;
-  std::vector<Scalar> x, expected;
-  inverse_trig_reference_cases<Scalar>(x, expected);
-  const int PacketSize = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
-  const size_t count = x.size();
-  for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
-    for (int i = 0; i < PacketSize; ++i) {
-      // The last packet wraps around.
-      const size_t k = (start + static_cast<size_t>(i)) % count;
-      data1[i] = x[k];
-      ref[i] = expected[k];
+  EIGEN_IF_CONSTEXPR (Cond) {
+    const test::packet_helper<Cond, Packet> h;
+    std::vector<Scalar> x, expected;
+    inverse_trig_reference_cases<Scalar>(x, expected);
+    const int PacketSize = internal::unpacket_traits<Packet>::size;
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
+    const size_t count = x.size();
+    for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
+      for (int i = 0; i < PacketSize; ++i) {
+        // The last packet wraps around.
+        const size_t k = (start + static_cast<size_t>(i)) % count;
+        data1[i] = x[k];
+        ref[i] = expected[k];
+      }
+      h.store(data2, op(h.load(data1)));
+      VERIFY(test::areWithinUlps(ref, data2, PacketSize, 2) && "pasin (float) or patan (double)");
     }
-    h.store(data2, op(h.load(data1)));
-    VERIFY(test::areWithinUlps(ref, data2, PacketSize, 2) && "pasin (float) or patan (double)");
   }
 }
 
@@ -1896,32 +1901,33 @@ void packetmath_hyperbolic_accuracy() {
   using PacketTraits = internal::packet_traits<Scalar>;
   constexpr bool kHasAll = PacketTraits::HasSinh && PacketTraits::HasCosh && PacketTraits::HasASinh &&
                            PacketTraits::HasACosh && PacketTraits::HasATanh;
-  if (!kHasAll) return;
-  const test::packet_helper<kHasAll, Packet> h;
-  std::vector<hyperbolic_reference_case<Scalar>> cases;
-  hyperbolic_reference_cases<Scalar>(cases);
-  const int PacketSize = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
-  for (int function = 0; function < 5; ++function) {
-    std::vector<Scalar> x, expected;
-    for (const hyperbolic_reference_case<Scalar>& c : cases) {
-      if (c.function == function) {
-        x.push_back(c.x);
-        expected.push_back(c.expected);
+  EIGEN_IF_CONSTEXPR (kHasAll) {
+    const test::packet_helper<kHasAll, Packet> h;
+    std::vector<hyperbolic_reference_case<Scalar>> cases;
+    hyperbolic_reference_cases<Scalar>(cases);
+    const int PacketSize = internal::unpacket_traits<Packet>::size;
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data1[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar data2[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar ref[PacketSize];
+    for (int function = 0; function < 5; ++function) {
+      std::vector<Scalar> x, expected;
+      for (const hyperbolic_reference_case<Scalar>& c : cases) {
+        if (c.function == function) {
+          x.push_back(c.x);
+          expected.push_back(c.expected);
+        }
       }
-    }
-    const size_t count = x.size();
-    for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
-      for (int i = 0; i < PacketSize; ++i) {
-        // The last packet wraps around.
-        const size_t k = (start + static_cast<size_t>(i)) % count;
-        data1[i] = x[k];
-        ref[i] = expected[k];
+      const size_t count = x.size();
+      for (size_t start = 0; start < count; start += static_cast<size_t>(PacketSize)) {
+        for (int i = 0; i < PacketSize; ++i) {
+          // The last packet wraps around.
+          const size_t k = (start + static_cast<size_t>(i)) % count;
+          data1[i] = x[k];
+          ref[i] = expected[k];
+        }
+        h.store(data2, hyperbolic_function(function, h.load(data1)));
+        VERIFY(test::areWithinUlps(ref, data2, PacketSize, function == 3 ? 3 : 2) && "hyperbolic functions");
       }
-      h.store(data2, hyperbolic_function(function, h.load(data1)));
-      VERIFY(test::areWithinUlps(ref, data2, PacketSize, function == 3 ? 3 : 2) && "hyperbolic functions");
     }
   }
 }
@@ -1950,7 +1956,7 @@ void packetmath_real() {
   }
 
   // Negate with -0.
-  if (PacketTraits::HasNegate) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasNegate) {
     test::packet_helper<PacketTraits::HasNegate, Packet> h;
     data1[0] = Scalar{-0};
     h.store(data2, internal::pnegate(h.load(data1)));
@@ -1989,7 +1995,7 @@ void packetmath_real() {
   packetmath_boolean_mask_ops_real<Scalar, Packet>();
 
   // Rounding edge cases.
-  if (PacketTraits::HasRound) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasRound) {
     using IntType = typename internal::make_integer<Scalar>::type;
     // Start with values that cannot fit inside an integer, work down to less than one.
     Scalar val =
@@ -2046,10 +2052,10 @@ void packetmath_real() {
   }
   CHECK_CWISE1_IF(PacketTraits::HasExp, std::exp, internal::pexp);
   CHECK_CWISE1_IF(PacketTraits::HasExp, std::exp2, internal::pexp2);
-  if (PacketTraits::HasExp) packetmath_exp2<Scalar, Packet>();
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasExp) packetmath_exp2<Scalar, Packet>();
 
   CHECK_CWISE1_BYREF1_IF(PacketTraits::HasExp, REF_FREXP, internal::pfrexp);
-  if (PacketTraits::HasExp) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasExp) {
 // Check denormals:
 #if !EIGEN_ARCH_ARM
     for (int j = 0; j < 3; ++j) {
@@ -2091,7 +2097,7 @@ void packetmath_real() {
     data1[i + PacketSize] = Scalar((i % 2 == 0 ? 1 : -1) * ((i / 2) % 4 + 0.75));
   }
   CHECK_CWISE2_IF(PacketTraits::HasExp, REF_LDEXP, internal::pldexp);
-  if (PacketTraits::HasExp) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasExp) {
     data1[0] = Scalar(-1);
     // underflow to zero
     data1[PacketSize] = Scalar(NumTraits<Scalar>::min_exponent() - 55);
@@ -2149,7 +2155,7 @@ void packetmath_real() {
     // An infinite exponent saturates like any exponent past the clamp. ldexp turns an int exponent beyond the range of
     // half into +-inf, and vscalef alone gives NaN for 0 * 2^inf and inf * 2^-inf, and a number for NaN * 2^(+-inf).
     // The scalar pldexp converts the exponent to int, undefined for inf, so only packets are checked.
-    if (!internal::is_scalar<Packet>::value && PacketTraits::HasExp) {
+    EIGEN_IF_CONSTEXPR (!internal::is_scalar<Packet>::value && PacketTraits::HasExp) {
       const Scalar inf = NumTraits<Scalar>::infinity(), big = (numext::numeric_limits<Scalar>::max)();
       const Scalar bases[] = {Scalar(0), -Scalar(0), Scalar(1), -big, inf, -inf, NumTraits<Scalar>::quiet_NaN()};
       test::packet_helper<PacketTraits::HasExp, Packet> h;
@@ -2209,7 +2215,7 @@ void packetmath_real() {
   }
   data1[0] = Scalar(1e-20);
   CHECK_CWISE1_IF(PacketTraits::HasTanh, std::tanh, internal::ptanh);
-  if (PacketTraits::HasTanh && PacketSize >= 2) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasTanh && PacketSize >= 2) {
     // Keep constant inputs foldable: contraction during constant folding may differ from runtime evaluation.
     test::packet_helper<PacketTraits::HasTanh, Packet> h;
     for (const Scalar x : {NumTraits<Scalar>::infinity(), Scalar(20)}) {
@@ -2240,7 +2246,7 @@ void packetmath_real() {
       }
     }
   }
-  if (PacketTraits::HasExp && PacketSize >= 2) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasExp && PacketSize >= 2) {
     const Scalar small = NumTraits<Scalar>::epsilon();
     data1[0] = NumTraits<Scalar>::quiet_NaN();
     data1[1] = small;
@@ -2270,7 +2276,7 @@ void packetmath_real() {
     // pexp must produce subnormal outputs for inputs in
     // [log(denorm_min), log(min)).
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
-    if (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
       const Scalar log_min = numext::log((std::numeric_limits<Scalar>::min)());
       const Scalar log_denorm_min = numext::log(std::numeric_limits<Scalar>::denorm_min());
       data1[0] = log_min - Scalar(0.5);                     // just inside subnormal cliff
@@ -2282,7 +2288,7 @@ void packetmath_real() {
 #endif
   }
 
-  if (PacketTraits::HasExp) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasExp) {
     internal::scalar_logistic_op<Scalar> logistic;
     for (int i = 0; i < size; ++i) {
       data1[i] = Scalar(internal::random<double>(-20, 20));
@@ -2302,15 +2308,15 @@ void packetmath_real() {
   data1[1] = -NumTraits<Scalar>::infinity();
   CHECK_CWISE1_IF(PacketTraits::HasExpm1, std::expm1, internal::pexpm1);
 
-  if (PacketSize >= 2) {
+  EIGEN_IF_CONSTEXPR (PacketSize >= 2) {
     data1[0] = NumTraits<Scalar>::quiet_NaN();
     data1[1] = NumTraits<Scalar>::epsilon();
-    if (PacketTraits::HasLog) {
+    EIGEN_IF_CONSTEXPR (PacketTraits::HasLog) {
       test::packet_helper<PacketTraits::HasLog, Packet> h;
       h.store(data2, internal::plog(h.load(data1)));
       VERIFY((numext::isnan)(data2[0]));
       // TODO(cantonios): Re-enable for bfloat16.
-      if (!std::is_same<Scalar, bfloat16>::value) {
+      EIGEN_IF_CONSTEXPR (!std::is_same<Scalar, bfloat16>::value) {
         VERIFY_IS_APPROX(std::log(data1[1]), data2[1]);
       }
 
@@ -2324,7 +2330,7 @@ void packetmath_real() {
       data1[1] = -(std::numeric_limits<Scalar>::min)();
       h.store(data2, internal::plog(h.load(data1)));
       // TODO(cantonios): Re-enable for bfloat16.
-      if (!std::is_same<Scalar, bfloat16>::value) {
+      EIGEN_IF_CONSTEXPR (!std::is_same<Scalar, bfloat16>::value) {
         VERIFY_IS_APPROX(std::log((std::numeric_limits<Scalar>::min)()), data2[0]);
       }
       VERIFY((numext::isnan)(data2[1]));
@@ -2332,7 +2338,8 @@ void packetmath_real() {
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
       // Whether to rescale a subnormal input is decided per lane, even beside a positive normal lane.
       // bfloat16 is evaluated in float and misses the tolerance by rounding alone, as in the TODOs above.
-      if (std::numeric_limits<Scalar>::has_denorm == std::denorm_present && !std::is_same<Scalar, bfloat16>::value) {
+      EIGEN_IF_CONSTEXPR (std::numeric_limits<Scalar>::has_denorm == std::denorm_present &&
+                          !std::is_same<Scalar, bfloat16>::value) {
         data1[0] = std::numeric_limits<Scalar>::denorm_min();
         data1[1] = Scalar(2);
         h.store(data2, internal::plog(h.load(data1)));
@@ -2341,7 +2348,7 @@ void packetmath_real() {
       }
 #endif
     }
-    if (PacketTraits::HasLog10) {
+    EIGEN_IF_CONSTEXPR (PacketTraits::HasLog10) {
       test::packet_helper<PacketTraits::HasLog10, Packet> h;
       data1[0] = Scalar(0);
       data1[1] = NumTraits<Scalar>::infinity();
@@ -2349,7 +2356,7 @@ void packetmath_real() {
       VERIFY_IS_EQUAL(std::log10(Scalar(0)), data2[0]);
       VERIFY_IS_EQUAL(std::log10(NumTraits<Scalar>::infinity()), data2[1]);
     }
-    if (PacketTraits::HasLog1p) {
+    EIGEN_IF_CONSTEXPR (PacketTraits::HasLog1p) {
       test::packet_helper<PacketTraits::HasLog1p, Packet> h;
       data1[0] = Scalar(-2);
       data1[1] = -NumTraits<Scalar>::infinity();
@@ -2359,7 +2366,8 @@ void packetmath_real() {
     }
 
     // TODO(rmlarsen): Re-enable for half and bfloat16.
-    if (PacketTraits::HasCos && !std::is_same<Scalar, half>::value && !std::is_same<Scalar, bfloat16>::value) {
+    EIGEN_IF_CONSTEXPR (PacketTraits::HasCos && !std::is_same<Scalar, half>::value &&
+                        !std::is_same<Scalar, bfloat16>::value) {
       test::packet_helper<PacketTraits::HasCos, Packet> h;
       for (Scalar k = Scalar(1); k < Scalar(10000) / NumTraits<Scalar>::epsilon(); k *= Scalar(2)) {
         for (int k1 = 0; k1 <= 1; ++k1) {
@@ -2408,7 +2416,7 @@ void packetmath_real() {
       }
     }
   }
-  if (PacketTraits::HasReciprocal && PacketSize >= 2) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasReciprocal && PacketSize >= 2) {
     test::packet_helper<PacketTraits::HasReciprocal, Packet> h;
     const Scalar inf = NumTraits<Scalar>::infinity();
     const Scalar zero = Scalar(0);
@@ -2427,7 +2435,7 @@ void packetmath_real() {
   // inverse() takes preciprocal wherever division vectorizes, including NEON's estimate-based one. Approximations that
   // flush denormals must not lose a finite or nonzero reciprocal, nor the sign of an infinite one.
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
-  if (PacketTraits::HasDiv && PacketSize >= 2) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasDiv && PacketSize >= 2) {
     test::packet_helper<PacketTraits::HasDiv, Packet> h;
     const Scalar inf = NumTraits<Scalar>::infinity();
     const Scalar tiny = (std::numeric_limits<Scalar>::min)() / Scalar(2);
@@ -2598,9 +2606,9 @@ std::enable_if_t<Cond, void> run_ieee_cases(const FunctorT& fun) {
   // On ARM, NEON flush-to-zero mode can flush intermediate subnormal results to zero,
   // causing functions like sin(norm_min) to return 0 instead of norm_min. Skip norm_min
   // in that case, along with truly subnormal values.
-  if (!SkipDenorms) {
+  EIGEN_IF_CONSTEXPR (!SkipDenorms) {
     values.push_back(norm_min);
-    if (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
       values.push_back(std::numeric_limits<Scalar>::denorm_min());
       values.push_back(norm_min / Scalar(2));
     }
@@ -2709,7 +2717,7 @@ packetmath_special_value_lanes() {
   const Scalar nan = NumTraits<Scalar>::quiet_NaN();
   std::vector<Scalar> specials{Scalar(0), -Scalar(0), Scalar(-1), Scalar(-2), -norm_min, inf, -inf, nan};
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
-  if (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
     specials.push_back(std::numeric_limits<Scalar>::denorm_min());
     specials.push_back(norm_min / Scalar(2));
   }
@@ -2979,13 +2987,13 @@ std::enable_if_t<std::is_floating_point<Scalar>::value, void> packetmath_sqrt_ro
       const Scalar x = numext::ldexp(m, e);
       data1[i] = (numext::is_exactly_zero(x) || !(numext::isfinite)(x)) ? Scalar(1) : x;
     }
-    if (PacketTraits::HasSqrt) {
+    EIGEN_IF_CONSTEXPR (PacketTraits::HasSqrt) {
       test::packet_helper<PacketTraits::HasSqrt, Packet> h;
       for (int i = 0; i < size; ++i) ref[i] = Scalar(std::sqrt(data1[i]));
       for (int j = 0; j < size; j += PacketSize) h.store(data2 + j, internal::psqrt(h.load(data1 + j)));
       VERIFY(test::areWithinUlps(ref, data2, size, 1) && "internal::psqrt");
     }
-    if (PacketTraits::HasRsqrt) {
+    EIGEN_IF_CONSTEXPR (PacketTraits::HasRsqrt) {
       test::packet_helper<PacketTraits::HasRsqrt, Packet> h;
       for (int i = 0; i < size; ++i) ref[i] = Scalar(Wide(1) / std::sqrt(Wide(data1[i])));
       for (int j = 0; j < size; j += PacketSize) h.store(data2 + j, internal::prsqrt(h.load(data1 + j)));
@@ -3001,7 +3009,7 @@ std::enable_if_t<std::is_floating_point<Scalar>::value, void> packetmath_sqrt_ro
     }
   }
   // Squares, whose roots a correctly formed residual leaves exact: k^2 4^j for k below 2^(digits / 2).
-  if (PacketTraits::HasSqrt) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasSqrt) {
     test::packet_helper<PacketTraits::HasSqrt, Packet> h;
     for (int j = (std::numeric_limits<Scalar>::min_exponent + digits) / 2;
          j < (std::numeric_limits<Scalar>::max_exponent - digits) / 2; j += 7) {
@@ -3046,7 +3054,7 @@ void packetmath_notcomplex() {
   // which is undefined behavior (e.g. NEON).
   // Also note that unsigned integers with size < sizeof(int) may be implicitly converted to a signed
   // int, which can also trigger UB.
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     for (int i = 0; i < 2 * PacketSize; ++i) {
       data1[i] = data1[i] / Scalar(2);
     }
@@ -3063,7 +3071,7 @@ void packetmath_notcomplex() {
   for (int i = 0; i < PacketSize; ++i) ref[i] = data1[0] + Scalar(i);
   internal::pstore(data2, internal::plset<Packet>(data1[0]));
   VERIFY(test::areApprox(ref, data2, PacketSize) && "internal::plset");
-  if (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned) {
     // The carry out of the low 32 bits must reach the high bits of 64-bit lanes.
     for (int i = 0; i < PacketSize; ++i) ref[i] = Scalar(-1) + Scalar(i);
     internal::pstore(data2, internal::plset<Packet>(Scalar(-1)));
@@ -3105,7 +3113,7 @@ void packetmath_notcomplex() {
       VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(data1)), k + 1);
     }
 
-    if (!NumTraits<Scalar>::IsInteger) {
+    EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) {
       for (int k = 0; k < PacketSize; ++k) data2[k] = Scalar(0);
       data2[PacketSize - 1] = NumTraits<Scalar>::quiet_NaN();
       VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(data2)), 1);
@@ -3113,7 +3121,7 @@ void packetmath_notcomplex() {
   }
 
   // Test NaN propagation.
-  if (!NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) {
     packetmath_minmax_propagation_test<Scalar, Packet>::run();
 
     // Test reductions with no NaNs.
@@ -3376,7 +3384,7 @@ struct exp_complex_test_impl {
       for (const RealScalar y : {arg[1], -arg[1]}) {
         const Scalar w = pexp1(Scalar(arg[0], y));
         VERIFY_IS_EQUAL(numext::real(w), inf);
-        if (kWideHoldsExp) {
+        EIGEN_IF_CONSTEXPR (kWideHoldsExp) {
           // Within 4 eps (the implementation is within about 2.1 ulps).
           const Wide expected = std::exp(Wide(arg[0])) * Wide(y);
           VERIFY(std::abs(Wide(numext::imag(w)) - expected) <=
@@ -3424,7 +3432,7 @@ struct exp_complex_test_impl {
     }
 
     // An element whose exp(x) is finite gets the same result whatever shares its packet.
-    if (PacketSize > 1) {
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
       Scalar data[PacketSize], alone[PacketSize], mixed[PacketSize];
       for (int i = 0; i < PacketSize; ++i) data[i] = Scalar(RealScalar(1.75) + RealScalar(i), RealScalar(0.5));
       internal::pstoreu(alone, internal::pexp(internal::ploadu<Packet>(data)));
@@ -3649,7 +3657,7 @@ void packetmath_complex() {
 
   // Test division by a denominator with equal real and imaginary magnitudes
   // to ensure pdiv scaling avoids division by zero (e.g. 1.0 - 1.0i).
-  if (PacketTraits::HasDiv) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasDiv) {
     for (int i = 0; i < PacketSize; ++i) {
       data1[i] = Scalar(one, zero);
       RealScalar sign_re = (i & 1) ? -one : one;
@@ -3764,7 +3772,7 @@ void packetmath_complex() {
     }
   }
 
-  if (PacketTraits::HasSqrt) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasSqrt) {
     for (int i = 0; i < size; ++i) {
       data1[i] = Scalar(internal::random<RealScalar>(), internal::random<RealScalar>());
     }
@@ -3882,7 +3890,7 @@ void packetmath_complex() {
       }
     }
   }
-  if (PacketTraits::HasLog) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasLog) {
     const auto check_finite_log = [&]() {
       for (int j = 0; j < size; j += PacketSize)
         internal::pstore(data2 + j, internal::plog(internal::pload<Packet>(data1 + j)));

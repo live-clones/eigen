@@ -1291,7 +1291,7 @@ class KroneckerOperator : public EigenBase<KroneckerOperator<LhsMatrix, RhsMatri
   template <typename Dest>
   void evalToImpl(Dest& dst, std::false_type) const {
     const Index m2 = m_B.rows(), n2 = m_B.cols();
-    if (!LhsOps::StoresAllEntries) dst.setZero();
+    EIGEN_IF_CONSTEXPR (!LhsOps::StoresAllEntries) dst.setZero();
     const auto& B = RhsOps::blockOperand(m_B);
     LhsOps::forEachNonZero(
         m_A, [&dst, &B, m2, n2](Index i, Index j, const Scalar& a) { dst.block(i * m2, j * n2, m2, n2) = a * B; });

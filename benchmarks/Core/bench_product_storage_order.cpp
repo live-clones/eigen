@@ -40,7 +40,7 @@ static void BM_ProductOrder(benchmark::State& state) {
   using Dst = Matrix<Scalar, N, N, DstOrder>;
   Dst dst = Accumulate ? Dst(Dst::Random()) : Dst(Dst::Zero());
   const Dst before = dst;
-  if (Accumulate)
+  EIGEN_IF_CONSTEXPR (Accumulate)
     dst.noalias() += lhs * rhs;
   else
     dst.noalias() = lhs * rhs;
@@ -51,7 +51,7 @@ static void BM_ProductOrder(benchmark::State& state) {
   for (auto _ : state) {
     benchmark::DoNotOptimize(lhs.data());
     benchmark::DoNotOptimize(rhs.data());
-    if (Accumulate)
+    EIGEN_IF_CONSTEXPR (Accumulate)
       dst.noalias() += lhs * rhs;
     else
       dst.noalias() = lhs * rhs;

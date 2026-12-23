@@ -151,7 +151,7 @@ struct mixed_outer_product {
     const Eigen::Map<const Eigen::Vector4cf> complex(in + i);
     const Eigen::Vector4f real = complex.real();
     Eigen::Map<Mat> result(out + i * 16);
-    if (Order == Eigen::RowMajor) {
+    EIGEN_IF_CONSTEXPR (Order == Eigen::RowMajor) {
       result.noalias() = complex * real.transpose();
       result += complex.lazyProduct(real.transpose());
     } else {

@@ -87,7 +87,7 @@ static void BM_AssignPartsProduct(benchmark::State& state) {
       TransformType t;
       t.linear() = linear[i];
       t.translation() = translation[i];
-      if (AssignedOnLeft) {
+      EIGEN_IF_CONSTEXPR (AssignedOnLeft) {
         out[i] = t * b[i];
       } else {
         out[i] = b[i] * t;
@@ -100,7 +100,7 @@ static void BM_AssignPartsProduct(benchmark::State& state) {
     Matrix<Scalar, 4, 4> expected = Matrix<Scalar, 4, 4>::Identity();
     expected.template topLeftCorner<3, 3>() = linear[i];
     expected.template topRightCorner<3, 1>() = translation[i];
-    if (AssignedOnLeft) {
+    EIGEN_IF_CONSTEXPR (AssignedOnLeft) {
       check(state, out[i].matrix(), expected * b[i].matrix());
     } else {
       check(state, out[i].matrix(), b[i].matrix() * expected);
