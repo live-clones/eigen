@@ -522,11 +522,104 @@ EIGEN_DEVICE_FUNC inline RealScalar lp_norm_root(const RealScalar& sum, int p, s
   return lp_norm_integer_root(sum, p, bool_constant<std::is_integral<RealScalar>::value>());
 }
 
+// Whether the unscaled S = sum_i |x_i|^p is accurate. Underflow, gradual or flushed, changes S by at most n m, with m
+// the smallest normal number; for m / eps < S that is below n eps S, the order of the rounding error of the sum.
+template <typename RealScalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool lp_norm_sum_in_range(const RealScalar& sum) {
+  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  const Accumulator s = static_cast<Accumulator>(sum);
+  const Accumulator highest = static_cast<Accumulator>(NumTraits<RealScalar>::highest());
+  // A custom scalar whose NumTraits leaves highest() at zero gives nothing to test against.
+  if (!(highest > Accumulator(0))) return true;
+  return s > stable_normalization_normal_min<RealScalar, Accumulator>::run() /
+                 static_cast<Accumulator>(NumTraits<RealScalar>::epsilon()) &&
+         s < highest;  // -ffinite-math-only folds s <= highest to true.
+}
+
+// y / s for y = |a x_i|. The barrier keeps fast-math from merging a and 1 / s: a / s can be subnormal.
+template <typename Scalar>
+struct lp_norm_divide_op {
+  EIGEN_DEVICE_FUNC explicit lp_norm_divide_op(const Scalar& divisor) : m_divisor(divisor) {}
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar operator()(const Scalar& y) const { return packetOp(y); }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(Packet y) const {
+    pbarrier(y);
+    return pdiv(y, pset1<Packet>(m_divisor));
+  }
+  const Scalar m_divisor;
+};
+
+template <typename Scalar>
+struct functor_traits<lp_norm_divide_op<Scalar>> : functor_traits<scalar_quotient_op<Scalar>> {};
+
+// x with components of type Accumulator. std::complex<half> does not convert to std::complex<float>.
+template <typename Accumulator, typename Derived>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE decltype(auto) lp_norm_widen(const Derived& x, std::false_type) {
+  using Scalar = typename Derived::Scalar;
+  return x.template cast<std::conditional_t<NumTraits<Scalar>::IsComplex, Scalar, Accumulator>>();
+}
+template <typename Accumulator, typename Derived>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto lp_norm_widen(const Derived& x, std::true_type /* IsNarrowComplex */) {
+  return x.unaryExpr(
+      [](const typename Derived::Scalar& z) { return std::complex<Accumulator>(numext::real(z), numext::imag(z)); });
+}
+
+// value * scale, for float and double through integer significands: FTZ would flush a subnormal norm.
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar lp_norm_unscale(const Scalar& value, const Scalar& scale, std::true_type) {
+  return scale_binary_by_power_of_two(value, scale);
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar lp_norm_unscale(Scalar value, const Scalar& scale, std::false_type) {
+  // Fast-math could merge s and 1 / a into max_i |x_i|, which can be subnormal where the norm is not.
+  pbarrier(value);
+  return value * scale;
+}
+
+// ||x||_p = (s / a) ||y / s||_p with y_i = |a x_i|, s = max_i y_i and a the power of two that brings the largest
+// component of x near 1. sum_i (y_i / s)^p is in [1, n] for every p > 0; a alone does not ensure that for large p.
+template <int p, typename Derived, typename RealScalar = typename Derived::RealScalar>
+EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE RealScalar lp_norm_rescaled(const Derived& x) {
+  using Scalar = typename Derived::Scalar;
+  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using IsNarrowComplex = bool_constant<NumTraits<Scalar>::IsComplex && !std::is_same<Accumulator, RealScalar>::value>;
+  typename nested_eval<Derived, 3>::type nested(x);
+  const auto& wide = lp_norm_widen<Accumulator>(nested, IsNarrowComplex());
+  const Accumulator maxCoeff = safe_scaling<Accumulator>::max_abs_component(wide);
+  Accumulator norm(0);
+  const auto factors = safe_scaling<Accumulator>::with_scaled(wide, maxCoeff, [&](const auto& scaled) {
+    const Accumulator s = scaled.template lpNorm<Infinity>();
+    norm = s;
+    // A maximum of 0, inf or NaN is the norm.
+    if (!(s > Accumulator(0)) || !(numext::isfinite)(s)) return;
+    const Accumulator sum = scaled.cwiseAbs().unaryExpr(lp_norm_divide_op<Accumulator>(s)).array().pow(p).sum();
+    // Fast-math divides by a rounded 1 / s: (s / s)^p can then underflow or overflow for large p.
+    norm *= lp_norm_root(numext::mini(numext::maxi(sum, Accumulator(1)), Accumulator(x.size())), p, std::false_type());
+  });
+  return static_cast<RealScalar>(
+      lp_norm_unscale(norm, factors.scale, use_subnormal_preserving_scaling<Accumulator, Accumulator>()));
+}
+
+// Integer scalars, which cannot be rescaled, and p <= 0.
+template <int p, typename Derived, typename RealScalar = typename Derived::RealScalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE RealScalar lp_norm_impl(const Derived& x, std::false_type /* Rescale */) {
+  return lp_norm_root(x.cwiseAbs().array().pow(p).sum(), p, bool_constant<NumTraits<RealScalar>::IsInteger>());
+}
+
+template <int p, typename Derived, typename RealScalar = typename Derived::RealScalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE RealScalar lp_norm_impl(const Derived& x, std::true_type /* Rescale */) {
+  const RealScalar sum = x.cwiseAbs().array().pow(p).sum();
+  if (EIGEN_PREDICT_TRUE(lp_norm_sum_in_range(sum))) return lp_norm_root(sum, p, std::false_type());
+  return lp_norm_rescaled<p>(x);
+}
+
 template <typename Derived, int p>
 struct lpNorm_selector {
   using RealScalar = typename NumTraits<typename traits<Derived>::Scalar>::Real;
   EIGEN_DEVICE_FUNC static inline RealScalar run(const MatrixBase<Derived>& m) {
-    return lp_norm_root(m.cwiseAbs().array().pow(p).sum(), p, bool_constant<NumTraits<RealScalar>::IsInteger>());
+    // Evaluate a product only once: the rescaled path reads the argument again.
+    typename nested_eval<Derived, 1>::type nested(m.derived());
+    return lp_norm_impl<p>(nested, bool_constant<(p > 0 && !NumTraits<RealScalar>::IsInteger)>());
   }
 };
 
@@ -563,6 +656,11 @@ struct lpNorm_selector<Derived, Infinity> {
  * \c *this.
  *
  * In all cases, if \c *this is empty, then the value 0 is returned.
+ *
+ * For floating-point scalar types and \a p >= 3, a sum of p-th powers that overflows, or is so small that underflow
+ * could affect it, is recomputed with the coefficients divided by the largest absolute value. A lazy expression may
+ * then be evaluated more than once. The first sum can raise the overflow or underflow floating-point exception even if
+ * the result is finite and normal.
  *
  * For the built-in integer scalar types the root is truncated to the integer type, as norm() does for \a p = 2: the
  * result is the largest integer whose \a p-th power does not exceed the sum, which is exact for every sum that the type

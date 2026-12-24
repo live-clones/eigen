@@ -103,7 +103,46 @@ void stable_norm_multiblock_fastmath() {
   VERIFY_IS_APPROX(input.stableNorm(), expected);
 }
 
+// lpNorm() near both ends of the range, where fast-math can form a subnormal or an infinite reciprocal.
+template <typename RealScalar>
+void lp_norm_fastmath() {
+  using VectorX = Matrix<RealScalar, Dynamic, 1>;
+  using Complex = std::complex<RealScalar>;
+  const RealScalar highest = (std::numeric_limits<RealScalar>::max)();
+  const RealScalar smallest = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar cbrt_nine = std::cbrt(RealScalar(9));
+  const RealScalar root_seventeen = std::pow(RealScalar(17), RealScalar(1e-3));
+  for (const RealScalar c : {highest * RealScalar(0.4), std::sqrt(highest), std::sqrt(smallest)}) {
+    VERIFY_IS_APPROX((VectorX::Constant(9, c).template lpNorm<3>()), c * cbrt_nine);
+    VERIFY_IS_APPROX((VectorX::Constant(17, c).template lpNorm<1000>()), c * root_seventeen);
+  }
+  // Compare multiples of the smallest normal number: near it, FTZ flushes the difference that VERIFY_IS_APPROX takes.
+  const RealScalar inv_smallest = RealScalar(1) / smallest;
+  VERIFY_IS_APPROX((VectorX::Constant(9, smallest).template lpNorm<3>()) * inv_smallest, cbrt_nine);
+  VERIFY_IS_APPROX((VectorX::Constant(17, smallest).template lpNorm<1000>()) * inv_smallest, root_seventeen);
+  // Subnormal coefficients, 0.75 smallest, with a normal norm. FTZ would flush the product.
+  using Binary = internal::binary_floating_point_traits<RealScalar>;
+  const RealScalar subnormal = numext::bit_cast<RealScalar>(Binary::kExponentUnit / 4 * 3);
+  VERIFY_IS_APPROX((VectorX::Constant(16, subnormal).template lpNorm<3>()) * inv_smallest,
+                   RealScalar(0.75) * std::cbrt(RealScalar(16)));
+  // (s / s)^p with a rounded 1 / s is far from 1 for this p.
+  for (int k = 64; k < 128; ++k) {
+    const RealScalar c = highest / RealScalar(k);
+    VERIFY_IS_APPROX((VectorX::Constant(128, c).template lpNorm<(std::numeric_limits<int>::max)() - 1>()), c);
+  }
+  // The largest coefficient has a subnormal reciprocal, and the others contribute 16 (0.4)^3.
+  VectorX x = VectorX::Constant(17, highest * RealScalar(0.28));
+  x(5) = highest * RealScalar(0.7);
+  VERIFY_IS_APPROX(x.template lpNorm<3>(), highest * RealScalar(0.7) * std::cbrt(RealScalar(2.024)));
+  const Matrix<Complex, 2, 1> z(Complex(highest * RealScalar(0.6), highest * RealScalar(0.45)), Complex(1));
+  VERIFY_IS_APPROX(z.template lpNorm<3>(), highest * RealScalar(0.75));
+  VERIFY_IS_APPROX((Matrix<RealScalar, 2, 1>(highest * RealScalar(0.9), RealScalar(1)).template lpNorm<10>()),
+                   highest * RealScalar(0.9));
+}
+
 EIGEN_DECLARE_TEST(stable_norm_fastmath) {
+  CALL_SUBTEST_1(lp_norm_fastmath<float>());
+  CALL_SUBTEST_2(lp_norm_fastmath<double>());
   CALL_SUBTEST_1(stable_normalize_fastmath<float>());
   CALL_SUBTEST_2(stable_normalize_fastmath<double>());
   CALL_SUBTEST_1(stable_norm_multiblock_fastmath<float>());
