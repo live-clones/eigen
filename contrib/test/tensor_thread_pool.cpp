@@ -1687,6 +1687,294 @@ void test_multithread_zero_dim_contraction() {
   tensor_test::test_rank0_operand_contraction<DataLayout>(assign);
 }
 
+namespace {
+struct DisabledDirectEvalKernel {
+  static constexpr bool HasDirectEval = false;
+};
+
+struct DirectEvalScalar {
+  float v = 0.0f;
+  DirectEvalScalar() = default;
+  DirectEvalScalar(float val) : v(val) {}
+  DirectEvalScalar operator+(const DirectEvalScalar& o) const { return DirectEvalScalar(v + o.v); }
+  DirectEvalScalar operator*(const DirectEvalScalar& o) const { return DirectEvalScalar(v * o.v); }
+  DirectEvalScalar& operator+=(const DirectEvalScalar& o) {
+    v += o.v;
+    return *this;
+  }
+  bool operator==(const DirectEvalScalar& o) const { return v == o.v; }
+};
+
+// How a contraction that the hook declined was evaluated.
+enum class DeclinedPath { Gemv, Gemm, ShardByInnerDim, ParallelContext };
+
+struct DirectEvalState {
+  bool should_handle = false;
+  int calls = 0;
+  // Counted on the pool threads too. evalGemmPartial() allocates blocks once per call, and only EvalParallelContext
+  // allocates slices.
+  std::atomic<int> block_allocations{0};
+  std::atomic<int> slice_allocations{0};
+  std::atomic<int> output_kernel_calls{0};
+  int last_threads = 0;
+  bool last_swapped = false;
+  // The number of coefficients of an operand without raw access, else 0.
+  Index last_non_raw_lhs_size = 0;
+  Index last_non_raw_rhs_size = 0;
+
+  static DirectEvalState& get() {
+    static DirectEvalState state;
+    return state;
+  }
+
+  void reset(bool handle) {
+    should_handle = handle;
+    calls = 0;
+    block_allocations = 0;
+    slice_allocations = 0;
+    output_kernel_calls = 0;
+  }
+
+  // The hook evaluated the whole contraction, and nothing was evaluated after it.
+  void verify_handled() const {
+    VERIFY_IS_EQUAL(calls, 1);
+    VERIFY_IS_EQUAL(block_allocations.load(), 0);
+    VERIFY_IS_EQUAL(slice_allocations.load(), 0);
+    VERIFY_IS_EQUAL(output_kernel_calls.load(), 1);
+  }
+
+  void verify_declined(DeclinedPath expected) const {
+    VERIFY_IS_EQUAL(calls, 1);
+    const int blocks = block_allocations.load();
+    const DeclinedPath path = slice_allocations.load() > 0 ? DeclinedPath::ParallelContext
+                              : blocks > 1                 ? DeclinedPath::ShardByInnerDim
+                              : blocks == 1                ? DeclinedPath::Gemm
+                                                           : DeclinedPath::Gemv;
+    VERIFY(path == expected);
+  }
+};
+
+// Adds 10 * i + j to the output coefficient (i, j).
+struct DirectEvalBiasKernel {
+  template <typename OutputMapper>
+  void operator()(const OutputMapper& output_mapper, const TensorContractionParams&, Index i0, Index j0, Index nr,
+                  Index nc) const {
+    ++DirectEvalState::get().output_kernel_calls;
+    for (Index c = 0; c < nc; ++c)
+      for (Index r = 0; r < nr; ++r)
+        output_mapper(r, c) += DirectEvalScalar(static_cast<float>(10 * (i0 + r) + j0 + c));
+  }
+};
+
+template <typename Mapper, std::enable_if_t<!Mapper::DirectOffsets, int> = 0>
+Index non_raw_size(const Mapper& mapper) {
+  return mapper.get_tensor().evaluator().dimensions().TotalSize();
+}
+template <typename Mapper, std::enable_if_t<Mapper::DirectOffsets, int> = 0>
+Index non_raw_size(const Mapper&) {
+  return 0;
+}
+}  // namespace
+
+namespace Eigen {
+template <>
+struct NumTraits<DirectEvalScalar> : GenericNumTraits<DirectEvalScalar> {
+  static constexpr int IsSigned = 1;
+  static constexpr int RequireInitialization = 0;
+};
+
+namespace internal {
+template <typename StorageIndex, typename OutputMapper, typename LhsMapper, typename RhsMapper>
+struct TensorContractionKernel<DirectEvalScalar, DirectEvalScalar, DirectEvalScalar, StorageIndex, OutputMapper,
+                               LhsMapper, RhsMapper> {
+  static constexpr bool HasBeta = false;
+  static constexpr bool HasDirectEval = true;
+
+  TensorContractionKernel(StorageIndex m_, StorageIndex k_, StorageIndex n_, StorageIndex bm_, StorageIndex bk_,
+                          StorageIndex bn_)
+      : m(m_), k(k_), n(n_), bm(bm_), bk(bk_), bn(bn_) {}
+
+  using LhsBlock = DirectEvalScalar*;
+  using RhsBlock = DirectEvalScalar*;
+  using BlockMemAllocator = TensorContractionBlockMemAllocator<DirectEvalScalar, DirectEvalScalar>;
+  using BlockMemHandle = typename BlockMemAllocator::BlockMemHandle;
+  using Traits = gebp_traits<DirectEvalScalar, DirectEvalScalar>;
+  using LhsPacker = gemm_pack_lhs<DirectEvalScalar, StorageIndex, typename LhsMapper::SubMapper, Traits::mr,
+                                  Traits::LhsProgress, typename Traits::LhsPacket4Packing, ColMajor>;
+  using RhsPacker = gemm_pack_rhs<DirectEvalScalar, StorageIndex, typename RhsMapper::SubMapper, Traits::nr, ColMajor>;
+  using GebpKernel =
+      gebp_kernel<DirectEvalScalar, DirectEvalScalar, StorageIndex, OutputMapper, Traits::mr, Traits::nr, false, false>;
+
+  template <typename Device>
+  BlockMemHandle allocate(Device& d, LhsBlock* lhs_block, RhsBlock* rhs_block) {
+    ++DirectEvalState::get().block_allocations;
+    return BlockMemAllocator::allocate(d, bm, bk, bn, lhs_block, rhs_block);
+  }
+  template <typename Device>
+  BlockMemHandle allocateSlices(Device& d, const StorageIndex num_lhs, const StorageIndex num_rhs,
+                                const StorageIndex num_slices, std::vector<LhsBlock>* lhs_blocks,
+                                std::vector<RhsBlock>* rhs_blocks) {
+    ++DirectEvalState::get().slice_allocations;
+    return BlockMemAllocator::allocateSlices(d, bm, bk, bn, num_lhs, num_rhs, num_slices, lhs_blocks, rhs_blocks);
+  }
+  template <typename Device>
+  static void deallocate(Device& d, const BlockMemHandle& handle) {
+    BlockMemAllocator::deallocate(d, handle);
+  }
+  EIGEN_DONT_INLINE void packLhs(LhsBlock* lhsBlock, const typename LhsMapper::SubMapper& data_mapper,
+                                 const StorageIndex depth, const StorageIndex rows) {
+    LhsPacker()(*lhsBlock, data_mapper, depth, rows, 0, 0);
+  }
+  EIGEN_DONT_INLINE void packRhs(RhsBlock* rhsBlock, const typename RhsMapper::SubMapper& data_mapper,
+                                 const StorageIndex depth, const StorageIndex cols) {
+    RhsPacker()(*rhsBlock, data_mapper, depth, cols);
+  }
+  EIGEN_DONT_INLINE void invoke(const OutputMapper& output_mapper, const LhsBlock& lhsBlock, const RhsBlock& rhsBlock,
+                                const StorageIndex rows, const StorageIndex depth, const StorageIndex cols,
+                                const DirectEvalScalar alpha, const DirectEvalScalar /*beta*/) {
+    GebpKernel()(output_mapper, lhsBlock, rhsBlock, rows, depth, cols, alpha, -1, -1, 0, 0);
+  }
+
+  template <typename Device, typename OutputKernelType>
+  static bool evalDirect(const Device& device, const LhsMapper& lhs, const RhsMapper& rhs, const OutputMapper& output,
+                         const OutputKernelType& output_kernel, const TensorContractionParams& params, StorageIndex m,
+                         StorageIndex n, StorageIndex k) {
+    ++DirectEvalState::get().calls;
+    DirectEvalState::get().last_threads = device.numThreads();
+    DirectEvalState::get().last_swapped = params.swapped_arguments;
+    DirectEvalState::get().last_non_raw_lhs_size = non_raw_size(lhs);
+    DirectEvalState::get().last_non_raw_rhs_size = non_raw_size(rhs);
+    if (!DirectEvalState::get().should_handle) {
+      // The evaluator must overwrite what a declining kernel wrote.
+      output(m - 1, n - 1) = DirectEvalScalar(-1.0f);
+      return false;
+    }
+    for (StorageIndex j = 0; j < n; ++j) {
+      for (StorageIndex i = 0; i < m; ++i) {
+        DirectEvalScalar acc(0.0f);
+        for (StorageIndex p = 0; p < k; ++p) acc += lhs(i, p) * rhs(p, j);
+        output(i, j) = acc;
+      }
+    }
+    output_kernel(output, params, StorageIndex(0), StorageIndex(0), m, n);
+    return true;
+  }
+
+  const StorageIndex m, k, n, bm, bk, bn;
+};
+}  // namespace internal
+}  // namespace Eigen
+
+template <int Layout>
+void test_contraction_direct_eval_hook() {
+  static_assert(!internal::TensorContractionKernelDirectEval<int>::value, "kernels without the flag opt out");
+  static_assert(!internal::TensorContractionKernelDirectEval<DisabledDirectEvalKernel>::value, "false opts out");
+
+  // End-to-end evalProductImpl dispatch test (tp has 4 threads, device capped at 2).
+  constexpr bool row_major = (Layout == RowMajor);
+  Eigen::ThreadPool tp(4);
+  Eigen::ThreadPoolDevice device(&tp, 2);
+  using DimPair = typename Tensor<float, 1>::DimensionPair;
+  const Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+
+  Tensor<DirectEvalScalar, 2, Layout> a(4, 3);
+  Tensor<DirectEvalScalar, 2, Layout> b(3, 2);
+  for (Index i = 0; i < 4; ++i)
+    for (Index j = 0; j < 3; ++j) a(i, j) = DirectEvalScalar(static_cast<float>(i + j + 1));
+  for (Index i = 0; i < 3; ++i)
+    for (Index j = 0; j < 2; ++j) b(i, j) = DirectEvalScalar(static_cast<float>(i * 2 + j + 1));
+
+  Tensor<DirectEvalScalar, 2, Layout> expected(4, 2);
+  DirectEvalState::get().reset(/*handle=*/false);
+  expected.device(device) = a.contract(b, dims);
+  DirectEvalState::get().verify_declined(DeclinedPath::Gemm);
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_threads, 2);
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_swapped, row_major);
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_lhs_size, 0);
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_rhs_size, 0);
+
+  // Handled with an asymmetric OutputKernel and non-RawAccess LHS expression (a + a).
+  Tensor<DirectEvalScalar, 2, Layout> got(4, 2);
+  got.setConstant(DirectEvalScalar(-999.0f));
+  DirectEvalState::get().reset(/*handle=*/true);
+  got.device(device) = (a + a).contract(b, dims, DirectEvalBiasKernel());
+  DirectEvalState::get().verify_handled();
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_lhs_size, row_major ? 0 : a.size());
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_rhs_size, row_major ? a.size() : 0);
+  for (Index i = 0; i < 4; ++i) {
+    for (Index j = 0; j < 2; ++j) {
+      const Index bi = row_major ? j : i;
+      const Index bj = row_major ? i : j;
+      VERIFY_IS_EQUAL(got(i, j).v, 2.0f * expected(i, j).v + static_cast<float>(10 * bi + bj));
+    }
+  }
+
+  // Async evaluation must bypass evalDirect.
+  DirectEvalState::get().calls = 0;
+  Tensor<DirectEvalScalar, 2, Layout> async_out(4, 2);
+  Eigen::Barrier done(1);
+  async_out.device(device, [&done]() { done.Notify(); }) = a.contract(b, dims);
+  done.Wait();
+  VERIFY_IS_EQUAL(DirectEvalState::get().calls, 0);
+  for (Index i = 0; i < 4; ++i)
+    for (Index j = 0; j < 2; ++j) VERIFY_IS_EQUAL(async_out(i, j).v, expected(i, j).v);
+
+  // Zero-size contractions must bypass evalDirect.
+  DirectEvalState::get().calls = 0;
+  Tensor<DirectEvalScalar, 2, Layout> k0_a(4, 0), k0_b(0, 2), k0_out(4, 2);
+  k0_out.device(device) = k0_a.contract(k0_b, dims);
+  Tensor<DirectEvalScalar, 2, Layout> m0_a(0, 3), m0_b(3, 2), m0_out(0, 2);
+  m0_out.device(device) = m0_a.contract(m0_b, dims);
+  VERIFY_IS_EQUAL(DirectEvalState::get().calls, 0);
+}
+
+// A kernel that reads its operands through the mappers of the hook computes what the declined contraction does. The
+// hook runs before the evaluator chooses a path, and `path` is the one that this shape takes without it.
+template <int Layout, int LDims, int RDims, int ContractDims>
+void verify_direct_eval_matches_declined(const Eigen::array<Index, LDims>& lhs_dims,
+                                         const Eigen::array<Index, RDims>& rhs_dims,
+                                         const Eigen::array<Tensor<float, 1>::DimensionPair, ContractDims>& dims,
+                                         const Eigen::array<Index, LDims + RDims - 2 * ContractDims>& result_dims,
+                                         DeclinedPath path) {
+  const ScopedCacheSizes cache_sizes;
+  const PoolDevice pool(4);
+  Tensor<DirectEvalScalar, LDims, Layout> lhs(lhs_dims);
+  Tensor<DirectEvalScalar, RDims, Layout> rhs(rhs_dims);
+  // Small integers, so that every partial sum is exact and the order of the additions does not matter.
+  for (Index i = 0; i < lhs.size(); ++i) lhs.data()[i] = DirectEvalScalar(static_cast<float>(1 + i % 23));
+  for (Index i = 0; i < rhs.size(); ++i) rhs.data()[i] = DirectEvalScalar(static_cast<float>(1 + i % 19));
+
+  const auto expr = lhs.contract(rhs, dims, DirectEvalBiasKernel());
+  Tensor<DirectEvalScalar, LDims + RDims - 2 * ContractDims, Layout> declined(result_dims), handled(result_dims);
+  DirectEvalState::get().reset(/*handle=*/false);
+  declined.device(pool.device) = expr;
+  DirectEvalState::get().verify_declined(path);
+  DirectEvalState::get().reset(/*handle=*/true);
+  handled.device(pool.device) = expr;
+  DirectEvalState::get().verify_handled();
+  for (Index i = 0; i < declined.size(); ++i) VERIFY_IS_EQUAL(handled.data()[i].v, declined.data()[i].v);
+}
+
+template <int Layout>
+void test_contraction_direct_eval_shapes() {
+  using DimPair = typename Tensor<float, 1>::DimensionPair;
+  // One operand has two free dimensions on either side of the contracted one.
+  verify_direct_eval_matches_declined<Layout, 3, 2, 1>({{2, 4, 3}}, {{4, 5}}, {{DimPair(1, 0)}}, {{2, 3, 5}},
+                                                       DeclinedPath::Gemm);
+  // Two contracted dimensions, not adjacent in lhs and in the opposite order in rhs.
+  verify_direct_eval_matches_declined<Layout, 3, 3, 2>({{4, 3, 2}}, {{2, 4, 5}}, {{DimPair(0, 1), DimPair(2, 0)}},
+                                                       {{3, 5}}, DeclinedPath::Gemm);
+  verify_direct_eval_matches_declined<Layout, 2, 2, 1>({{3, 30011}}, {{30011, 11}}, {{DimPair(1, 0)}}, {{3, 11}},
+                                                       DeclinedPath::ShardByInnerDim);
+  verify_direct_eval_matches_declined<Layout, 2, 2, 1>({{120, 70}}, {{70, 100}}, {{DimPair(1, 0)}}, {{120, 100}},
+                                                       DeclinedPath::ParallelContext);
+  // n == 1. The evaluator swaps the operands for RowMajor, so there n counts the rows of the result.
+  const Index rows = Layout == RowMajor ? 1 : 7;
+  const Index cols = Layout == RowMajor ? 7 : 1;
+  verify_direct_eval_matches_declined<Layout, 2, 2, 1>({{rows, 5}}, {{5, cols}}, {{DimPair(1, 0)}}, {{rows, cols}},
+                                                       DeclinedPath::Gemv);
+}
+
 EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_1(test_multithread_elementwise<false>());
   CALL_SUBTEST_1(test_multithread_elementwise<true>());
@@ -1741,6 +2029,10 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   // Exercise various cases that have been problematic in the past.
   CALL_SUBTEST_9(test_contraction_corner_cases<ColMajor>());
   CALL_SUBTEST_9(test_contraction_corner_cases<RowMajor>());
+  CALL_SUBTEST_9(test_contraction_direct_eval_hook<ColMajor>());
+  CALL_SUBTEST_9(test_contraction_direct_eval_hook<RowMajor>());
+  CALL_SUBTEST_9(test_contraction_direct_eval_shapes<ColMajor>());
+  CALL_SUBTEST_9(test_contraction_direct_eval_shapes<RowMajor>());
 
   CALL_SUBTEST_10(test_full_contraction<ColMajor>());
   CALL_SUBTEST_10(test_full_contraction<RowMajor>());
