@@ -229,6 +229,19 @@ struct glue_shapes<SparseShape, TriangularShape> {
   using type = SparseTriangularShape;
 };
 
+/** \internal
+ * Whether \c Xpr is a diagonal, permutation or scaled permutation matrix: neither dense nor sparse, with at most one
+ * stored coefficient per row and per column and an assignment kernel to a sparse destination in SparseAssign.h.
+ * Sparse matrices can be constructed from, assigned from and summed with such an expression. The test is on the
+ * base class, not on evaluator_traits, so that it is false for any other type instead of requiring its traits.
+ */
+template <typename Xpr>
+struct is_sparse_assignable_structured : bool_constant<std::is_base_of<DiagonalBase<Xpr>, Xpr>::value ||
+                                                       std::is_base_of<PermutationBase<Xpr>, Xpr>::value ||
+                                                       std::is_base_of<ScaledPermutationBase<Xpr>, Xpr>::value> {};
+template <typename PermutationType>
+struct is_sparse_assignable_structured<Inverse<PermutationType>> : is_permutation_base_xpr<PermutationType> {};
+
 // return type of SparseCompressedBase::lower_bound;
 struct LowerBoundIndex {
   LowerBoundIndex() = default;

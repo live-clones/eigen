@@ -1040,6 +1040,14 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     *this = other.derived();
   }
 
+  /** \brief Constructs the sparse matrix with the \c n stored coefficients of the permutation or scaled permutation
+   * matrix \a other */
+  template <typename OtherDerived,
+            std::enable_if_t<internal::is_sparse_assignable_structured<OtherDerived>::value, int> = 0>
+  explicit SparseMatrix(const EigenBase<OtherDerived>& other) : SparseMatrix(EmptyStorageTag()) {
+    *this = other.derived();
+  }
+
   /** Swaps the content of two sparse matrices of the same type.
    * This is a fast operation that simply swaps the underlying pointers and parameters. */
   inline void swap(SparseMatrix& other) {
