@@ -68,6 +68,14 @@ class ParametrizedLine {
     return ParametrizedLine(p0, (p1 - p0).normalized());
   }
 
+  // User-provided to keep the ABI of Eigen 5.0: a trivial destructor changes how functions take and return the line.
+  EIGEN_DEVICE_FUNC ~ParametrizedLine() {}
+  // Explicit because the destructor suppresses the implicit moves, and copying a dynamic dimension allocates.
+  EIGEN_DEVICE_FUNC ParametrizedLine(const ParametrizedLine&) = default;
+  EIGEN_DEVICE_FUNC ParametrizedLine(ParametrizedLine&&) = default;
+  EIGEN_DEVICE_FUNC ParametrizedLine& operator=(const ParametrizedLine&) = default;
+  EIGEN_DEVICE_FUNC ParametrizedLine& operator=(ParametrizedLine&&) = default;
+
   /** \returns the dimension in which the line holds */
   EIGEN_DEVICE_FUNC inline Index dim() const { return m_direction.size(); }
 

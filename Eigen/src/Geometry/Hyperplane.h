@@ -119,6 +119,14 @@ class Hyperplane {
     offset() = -parametrized.origin().dot(normal());
   }
 
+  // User-provided to keep the ABI of Eigen 5.0: a trivial destructor changes how functions take and return the plane.
+  EIGEN_DEVICE_FUNC ~Hyperplane() {}
+  // Explicit because the destructor suppresses the implicit moves, and copying a dynamic dimension allocates.
+  EIGEN_DEVICE_FUNC Hyperplane(const Hyperplane&) = default;
+  EIGEN_DEVICE_FUNC Hyperplane(Hyperplane&&) = default;
+  EIGEN_DEVICE_FUNC Hyperplane& operator=(const Hyperplane&) = default;
+  EIGEN_DEVICE_FUNC Hyperplane& operator=(Hyperplane&&) = default;
+
   /** \returns the dimension in which the plane holds */
   EIGEN_DEVICE_FUNC inline Index dim() const {
     return AmbientDimAtCompileTime == Dynamic ? m_coeffs.size() - 1 : Index(AmbientDimAtCompileTime);
