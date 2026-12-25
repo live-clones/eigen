@@ -96,6 +96,24 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE double2 prsqrt<double2>(const double2& a) 
   return make_double2(rsqrt(a.x), rsqrt(a.y));
 }
 
+// Integer exponents: each lane takes the scalar path, which is unary_pow::device_int_pow in the device pass.
+template <typename ScalarExponent, bool ExponentIsSigned>
+struct unary_pow_impl<float4, ScalarExponent, false, true, ExponentIsSigned> {
+  using Lane = unary_pow_impl<float, ScalarExponent>;
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE float4 run(const float4& x, const ScalarExponent& exponent) {
+    return make_float4(Lane::run(x.x, exponent), Lane::run(x.y, exponent), Lane::run(x.z, exponent),
+                       Lane::run(x.w, exponent));
+  }
+};
+
+template <typename ScalarExponent, bool ExponentIsSigned>
+struct unary_pow_impl<double2, ScalarExponent, false, true, ExponentIsSigned> {
+  using Lane = unary_pow_impl<double, ScalarExponent>;
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE double2 run(const double2& x, const ScalarExponent& exponent) {
+    return make_double2(Lane::run(x.x, exponent), Lane::run(x.y, exponent));
+  }
+};
+
 #endif
 
 }  // end namespace internal

@@ -9,9 +9,10 @@
 
 // Elementwise expressions through the Tensor executor: out = a + b, out = a * b + c and out = exp(a) over 2^16 to
 // 2^26 elements, for float and half on aligned maps (the packet path) and unaligned ones (the scalar path), and for
-// bfloat16, which has no device packet and takes the scalar path whatever the map. Baselines: a hand-written
-// grid-stride float4 kernel and cudaMemcpyAsync device to device, which bounds what a memory-bound kernel can reach.
-// Bytes per launch count every operand read once and the result written once.
+// bfloat16, which has no device packet and takes the scalar path whatever the map; and out = a^n for float and double
+// with an integer n, by compensated squaring for n = 3 and 100 and the device library's pow for n = 1024. Baselines: a
+// hand-written grid-stride float4 kernel and cudaMemcpyAsync device to device, which bounds what a memory-bound kernel
+// can reach. Bytes per launch count every operand read once and the result written once.
 
 #include "gpu_bench_common.h"
 
@@ -34,17 +35,22 @@ template <typename T, int MapOptions>
 using Map1D = Eigen::TensorMap<Eigen::Tensor<T, 1>, MapOptions>;
 
 // One elementwise benchmark: NumInputs random device buffers, `expression(device, out, inputs)` enqueued on the
-// executor, `reference(host_inputs, i)` checked once outside the timed loop, then the timing.
+// executor, `reference(host_inputs, i)` checked once outside the timed loop, then the timing. The inputs lie in
+// [-1, 1], or are +-2^u with |u| <= log2_range if that is positive.
 template <typename T, int MapOptions, int NumInputs, typename Expression, typename Reference>
 void bench_elementwise(benchmark::State& state, Expression expression, Reference reference, double tolerance,
-                       const char* name) {
+                       const char* name, double log2_range = 0.0) {
   const int64_t n = state.range(0);
   std::vector<DeviceBuffer<T>> inputs;
   std::vector<Map1D<T, MapOptions>> maps;
   inputs.reserve(NumInputs);
   for (int k = 0; k < NumInputs; ++k) {
     inputs.emplace_back(n);
-    inputs.back().fillRandom();
+    if (log2_range > 0.0) {
+      inputs.back().fillRandomLogUniform(log2_range);
+    } else {
+      inputs.back().fillRandom();
+    }
     maps.push_back(Map1D<T, MapOptions>(inputs.back().data(), n));
   }
   DeviceBuffer<T> out(n);
@@ -96,6 +102,20 @@ void BM_Exp(benchmark::State& state) {
         return static_cast<T>(std::exp(static_cast<float>(x[0][i])));
       },
       epsilons<T>(8), "exp");
+}
+
+template <typename T, int Exponent>
+void BM_PowInt(benchmark::State& state) {
+  using Map = Map1D<T, Eigen::Aligned>;
+  // |a|^n lies in 2^[-100, 100]: no power overflows or underflows, even in float.
+  const double log2_range = std::min(1.0, 100.0 / std::abs(Exponent));
+  bench_elementwise<T, Eigen::Aligned, 1>(
+      state,
+      [](const Eigen::GpuDevice& device, Map& out, const std::vector<Map>& in) {
+        out.device(device) = in[0].pow(Exponent);
+      },
+      [](const std::vector<std::vector<T>>& x, int64_t i) { return static_cast<T>(std::pow(x[0][i], Exponent)); },
+      epsilons<T>(8), "pow_int", log2_range);
 }
 
 // What a kernel written by hand for this one expression reaches: 16-byte loads and stores, a grid sized to keep
@@ -165,6 +185,12 @@ void BM_D2DMemcpy(benchmark::State& state) {
 EIGEN_GPU_ELEMENTWISE_BENCHMARKS(BM_Add)
 EIGEN_GPU_ELEMENTWISE_BENCHMARKS(BM_MulAdd)
 EIGEN_GPU_ELEMENTWISE_BENCHMARKS(BM_Exp)
+EIGEN_GPU_BENCHMARK_SIZES(BM_PowInt, float, 3);
+EIGEN_GPU_BENCHMARK_SIZES(BM_PowInt, float, 100);
+EIGEN_GPU_BENCHMARK_SIZES(BM_PowInt, float, 1024);
+EIGEN_GPU_BENCHMARK_SIZES(BM_PowInt, double, 3);
+EIGEN_GPU_BENCHMARK_SIZES(BM_PowInt, double, 100);
+EIGEN_GPU_BENCHMARK_SIZES(BM_PowInt, double, 1024);
 EIGEN_GPU_BENCHMARK(BM_AddHandWritten)->ArgsProduct({kSizes});
 EIGEN_GPU_BENCHMARK(BM_D2DMemcpy)->ArgsProduct({kSizes});
 

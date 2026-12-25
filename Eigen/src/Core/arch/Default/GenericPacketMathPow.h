@@ -1025,7 +1025,8 @@ struct repeated_squaring_ops<Packet, true> {
   // The double words of w or of 1/w = q + e*q with q = conj(w)/|w|^2 and e = 1 - q*w = er - t i. The norm cannot
   // over- or underflow for max(|wr|, |wi|) in [2, 4) or within the unscaled range, and the few ulps of error in q
   // are what the residual corrects: e is of order u and is formed from exact products so that e*q carries the
-  // correction to order u^2. 1 - s_hi is exact as s_hi is within rounding of 1.
+  // correction to order u^2. 1 - s_hi is exact as s_hi is within rounding of 1. e is the residual of the rounded q, so
+  // q must not be fused into the sums that apply the correction.
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void power_base(const R& wr, const R& wi, bool reciprocal, State& b) {
     b.re_lo = b.im_lo = pzero(wr);
     if (!reciprocal) {
@@ -1034,7 +1035,7 @@ struct repeated_squaring_ops<Packet, true> {
       return;
     }
     R inv = pdiv(pset1<R>(typename NumTraits<Scalar>::Real(1)), pmadd(wr, wr, pmul(wi, wi)));
-    R qr = pmul(wr, inv), qi = pnegate(pmul(wi, inv));
+    R qr = unfused_product(wr, inv), qi = pnegate(unfused_product(wi, inv));
     R a_hi, a_lo, c_hi, c_lo, s_hi, s_lo, t_hi, t_lo;
     twoprod(qr, wr, a_hi, a_lo);
     twoprod(qi, wi, c_hi, c_lo);
@@ -1311,6 +1312,69 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool use_repeated_squaring_for_integer(con
          use_repeated_squaring<Packet>(static_cast<Scalar>(exponent));
 }
 
+#if defined(EIGEN_GPU_COMPILE_PHASE)
+// p + e := p * factor + correction, unevaluated.
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void compensated_multiply(Scalar& p, Scalar& e, const Scalar& factor,
+                                                                const Scalar& correction) {
+  const Scalar product = p * factor;
+  e = twoprod_low_fma(p, factor, product) + correction;
+  p = product;
+}
+
+// x^n for |n| >= 2 by repeated squaring of an unevaluated sum p + e, where e collects the rounding errors of p:
+//   (p + e) * (b + c) = p * b + (e * b + p * c) + e * c.
+// Dropping e * c leaves a relative error of about (n * u)^2 / 2 ahead of the single rounding of the last product, so
+// x^n is correctly rounded for all but the hardest cases, unless the errors of the products are themselves subnormal.
+// S. Graillat, "Accurate Floating-Point Product and Exponentiation", IEEE Trans. Comput. 58(7), 2009;
+// P. Kornerup et al., "Computing Correctly Rounded Integer Powers in Floating-Point Arithmetic",
+// ACM Trans. Math. Softw. 37(1), 2010.
+template <typename Scalar, typename ScalarExponent>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar int_pow_compensated(const Scalar& x, const ScalarExponent& exponent) {
+  using AbsExponentType = typename exponent_helper<ScalarExponent>::safe_abs_type;
+  const AbsExponentType m = exponent_helper<ScalarExponent>::safe_abs(exponent);
+  const bool negative = exponent_is_negative<ScalarExponent>::run(exponent);
+  const Scalar base = negative ? Scalar(1) / x : x;
+  const Scalar base_error = negative ? numext::fma(Scalar(-base), x, Scalar(1)) * base : Scalar(0);
+  Scalar p = base, e = base_error, factor, correction;
+  for (AbsExponentType bit = highest_set_bit(m) >> 1;; bit >>= 1) {
+    factor = p;
+    correction = Scalar(2) * p * e;
+    if ((m & bit) != 0) {
+      compensated_multiply(p, e, factor, correction);
+      factor = base;
+      correction = e * base;
+      if (negative) correction += p * base_error;
+    }
+    if (bit == 1) break;
+    compensated_multiply(p, e, factor, correction);
+  }
+  // The fma rounds the last product once. The correction is not finite for an infinite or NaN p, and added to a zero
+  // product it can lose the product's sign.
+  const Scalar product = p * factor;
+  return (numext::isfinite)(correction) && product != Scalar(0) ? numext::fma(p, factor, correction) : product;
+}
+
+// x^n on a device for a float or double base. CUDA's pow is measured at up to 2.2 ulp for float and 1.5 ulp for double.
+// Compensated squaring costs no more than it, on compute capability 7.5 and 8.9, up to n = 31 for float and 1023 for
+// double, and at most 2.2 times as much for float up to 1023.
+template <typename Scalar, typename ScalarExponent>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar device_int_pow(const Scalar& x, const ScalarExponent& exponent) {
+  static_assert(is_scalar<Scalar>::value, "device packets are evaluated lane by lane");
+  constexpr numext::uint64_t kExactLimit = numext::uint64_t(1) << numext::numeric_limits<Scalar>::digits;
+  const numext::uint64_t m = exponent_helper<ScalarExponent>::safe_abs(exponent);
+  // 1/x, 1, x and x * x are correctly rounded.
+  if (m <= (exponent_is_negative<ScalarExponent>::run(exponent) ? 1u : 2u)) return int_pow_plain(x, exponent);
+  if (m < 1024) return int_pow_compensated(x, exponent);
+#if defined(EIGEN_CUDA_ARCH) && EIGEN_COMP_CLANG && !EIGEN_COMP_NVCC
+  // Clang fuses operations inside CUDA's powf, which is then off by up to 65 ulp.
+  EIGEN_IF_CONSTEXPR (std::is_same<Scalar, float>::value) return int_pow_double_word(x, exponent);
+#endif
+  if (m <= kExactLimit) return numext::pow(x, static_cast<Scalar>(exponent));
+  return int_pow_double_word(x, exponent);
+}
+#endif
+
 template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::enable_if_t<!is_scalar<Packet>::value, Packet> gen_pow(
     const Packet& x, const typename unpacket_traits<Packet>::type& exponent) {
@@ -1425,12 +1489,6 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet handle_negative_exponent(const Pack
 
 }  // end namespace unary_pow
 
-template <typename Packet, typename ScalarExponent,
-          bool BaseIsIntegerType = NumTraits<typename unpacket_traits<Packet>::type>::IsInteger,
-          bool ExponentIsIntegerType = NumTraits<ScalarExponent>::IsInteger,
-          bool ExponentIsSigned = NumTraits<ScalarExponent>::IsSigned>
-struct unary_pow_impl;
-
 template <typename Packet, typename ScalarExponent, bool ExponentIsSigned>
 struct unary_pow_impl<Packet, ScalarExponent, false, false, ExponentIsSigned> {
   using Scalar = typename unpacket_traits<Packet>::type;
@@ -1452,16 +1510,20 @@ struct unary_pow_impl<Packet, ScalarExponent, false, true, ExponentIsSigned> {
   using Scalar = typename unpacket_traits<Packet>::type;
   // Only real float and double bases with double-word support fall back to generic_pow for large exponents:
   // complex bases have no vectorized generic_pow, and the bases left without double-word support (half,
-  // bfloat16, the GPU packets, the MSA and HVX float packets) have no packet generic_pow either, so their
-  // squaring loop -- at most 64 steps -- is all there is.
+  // bfloat16, the SYCL float and double packets) have no packet generic_pow either, so their squaring loop -- at
+  // most 64 steps -- is all there is. CUDA and HIP device code has rules of its own, in device_int_pow.
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet run(const Packet& x, const ScalarExponent& exponent) {
     return run(x, exponent,
                bool_constant < unary_pow::use_double_word<Packet>::value && !NumTraits<Scalar>::IsComplex > ());
   }
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet run(const Packet& x, const ScalarExponent& exponent, true_type) {
+#if defined(EIGEN_GPU_COMPILE_PHASE)
+    return unary_pow::device_int_pow(x, exponent);
+#else
     return unary_pow::use_repeated_squaring_for_integer<Packet>(exponent)
                ? unary_pow::int_pow(x, exponent)
                : generic_pow(x, pset1<Packet>(static_cast<Scalar>(exponent)));
+#endif
   }
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet run(const Packet& x, const ScalarExponent& exponent, false_type) {
     return unary_pow::int_pow(x, exponent);

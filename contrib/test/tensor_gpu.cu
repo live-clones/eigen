@@ -140,36 +140,68 @@ void test_gpu_elementwise_small() {
   gpuFree(d_out);
 }
 
-// Integer exponents on aligned maps take the packet path, where the GPU packets lack the double-word squaring
-// operations and must keep plain squaring.
-template <typename T>
+// Compares x.pow(n) on the device with the host's pow, on the packet path for aligned maps and on the scalar path for
+// unaligned ones.
+template <typename T, int MapOptions>
 void test_gpu_pow_integer_exponent() {
-  Tensor<T, 1> in(Eigen::array<Eigen::DenseIndex, 1>{64});
-  Tensor<T, 1> out(Eigen::array<Eigen::DenseIndex, 1>{64});
-  in.setRandom();
-  in = in * T(0.5) + T(1.25);
-
-  std::size_t bytes = in.size() * sizeof(T);
+  using Limits = std::numeric_limits<T>;
+  const int size = 64;
+  Tensor<T, 1> in(size), out(size);
   T* d_in;
   T* d_out;
-  gpuMalloc((void**)(&d_in), bytes);
-  gpuMalloc((void**)(&d_out), bytes);
-  gpuMemcpy(d_in, in.data(), bytes, gpuMemcpyHostToDevice);
-
+  gpuMalloc((void**)(&d_in), size * sizeof(T));
+  gpuMalloc((void**)(&d_out), size * sizeof(T));
   Eigen::GpuStreamDevice stream;
   Eigen::GpuDevice gpu_device(&stream);
-  Eigen::TensorMap<Eigen::Tensor<T, 1>, Eigen::Aligned> gpu_in(d_in, Eigen::array<Eigen::DenseIndex, 1>{64});
-  Eigen::TensorMap<Eigen::Tensor<T, 1>, Eigen::Aligned> gpu_out(d_out, Eigen::array<Eigen::DenseIndex, 1>{64});
+  Eigen::TensorMap<Tensor<T, 1>, MapOptions> gpu_in(d_in, size), gpu_out(d_out, size);
 
-  for (int exponent : {3, 8, -2}) {
+  auto check = [&](auto exponent, numext::uint64_t max_ulps) {
+    // An odd exponent beyond 2^53 converts to an even double, so x^n = +-|x|^double(n) * |x|^(n - double(n)).
+    const double rounded = double(exponent);
+    const double remainder = double(exponent - decltype(exponent)(rounded));
+
+    // Bases of either sign: special values, ones whose power overflows, is subnormal or underflows to zero, and random
+    // ones with |x|^n in 2^[-100, 100].
+    const double n = numext::maxi(1.0, numext::abs(rounded));
+    const double limit = Limits::max_exponent / n;
+    std::vector<T> bases = {T(0), T(1), T(3), T(10), Limits::infinity(), Limits::quiet_NaN(), Limits::denorm_min()};
+    const double subnormal = (Limits::min_exponent - 1 - Limits::digits / 2) / n;
+    const double sign = rounded < 0 ? -1.0 : 1.0;
+    for (double e : {1.05 * limit, subnormal, -1.2 * limit}) bases.push_back(T(std::exp2(sign * e)));
+    const double range = numext::mini(1.0, 100.0 / n);
+    while (bases.size() < size / 2) bases.push_back(T(std::exp2(internal::random<double>(-range, range))));
+    for (int i = 0; i < size; ++i) in(i) = i % 2 == 0 ? bases[i / 2] : T(-bases[i / 2]);
+
+    gpuMemcpy(d_in, in.data(), size * sizeof(T), gpuMemcpyHostToDevice);
     gpu_out.device(gpu_device) = gpu_in.pow(exponent);
-    assert(gpuMemcpyAsync(out.data(), d_out, bytes, gpuMemcpyDeviceToHost, gpu_device.stream()) == gpuSuccess);
-    assert(gpuStreamSynchronize(gpu_device.stream()) == gpuSuccess);
-    for (int i = 0; i < 64; ++i) {
-      VERIFY_IS_APPROX(out(Eigen::array<Eigen::DenseIndex, 1>{i}),
-                       T(std::pow(double(in(Eigen::array<Eigen::DenseIndex, 1>{i})), double(exponent))));
+    gpu_device.synchronize();
+    gpuMemcpy(out.data(), d_out, size * sizeof(T), gpuMemcpyDeviceToHost);
+    for (int i = 0; i < size; ++i) {
+      const double base = double(bases[i / 2]);
+      const T power = T(std::pow(base, rounded) * std::pow(base, remainder));
+      const bool negative = i % 2 != 0 && exponent % 2 != 0;
+      // Below twice the smallest normal value the residuals of the products are rounded too.
+      const bool rounded_residuals = power > T(0) && power < T(2) * (Limits::min)();
+      VERIFY(test::ulp_distance(out(i), negative ? T(-power) : power) <= max_ulps + (rounded_residuals ? 1 : 0));
     }
+  };
+
+  // Compensated squaring is correctly rounded but for hard cases and errors that underflow. The double reference may
+  // itself be 1 ulp off.
+  const int max_ulps = std::is_same<T, float>::value ? 1 : 2;
+  for (int exponent :
+       {-1023, -100, -33, -16, -7, -3, -2, -1, 0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 33, 100, 256, 1000, 1023}) {
+    check(exponent, max_ulps);
   }
+  check(numext::int8_t(-128), max_ulps);
+  check(numext::uint8_t(255), max_ulps);
+  // The device library's pow, and exponents that do not convert exactly to T.
+  for (int exponent : {-(1 << 24) - 1, -5001, -1024, 1024, 4097, (1 << 24) - 1, 1 << 24, (1 << 24) + 1}) {
+    check(exponent, 4);
+  }
+  check((std::numeric_limits<int>::min)(), 4);
+  const numext::int64_t exact_limit = numext::int64_t(1) << 53;
+  for (numext::int64_t exponent : {-exact_limit - 1, exact_limit, exact_limit + 1}) check(exponent, 4);
 
   gpuFree(d_in);
   gpuFree(d_out);
@@ -1657,8 +1689,10 @@ EIGEN_DECLARE_TEST(tensor_gpu) {
   CALL_SUBTEST_1((test_gpu_nullary_max_size<int64_t, (std::numeric_limits<int32_t>::max)() + 100ll>()));
   CALL_SUBTEST_1(test_gpu_elementwise_small());
   CALL_SUBTEST_1(test_gpu_elementwise());
-  CALL_SUBTEST_1(test_gpu_pow_integer_exponent<float>());
-  CALL_SUBTEST_1(test_gpu_pow_integer_exponent<double>());
+  CALL_SUBTEST_1((test_gpu_pow_integer_exponent<float, Eigen::Aligned>()));
+  CALL_SUBTEST_1((test_gpu_pow_integer_exponent<float, Eigen::Unaligned>()));
+  CALL_SUBTEST_1((test_gpu_pow_integer_exponent<double, Eigen::Aligned>()));
+  CALL_SUBTEST_1((test_gpu_pow_integer_exponent<double, Eigen::Unaligned>()));
   CALL_SUBTEST_1(test_gpu_props());
   CALL_SUBTEST_1(test_gpu_striding<ColMajor>());
   CALL_SUBTEST_1(test_gpu_striding<RowMajor>());

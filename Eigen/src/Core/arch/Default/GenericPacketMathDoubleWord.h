@@ -50,7 +50,44 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void fast_twosum(const Packet& x, const Pa
   s_lo = psub(y, t);
 }
 
-#ifdef EIGEN_VECTORIZE_FMA
+// fl(x * y), which device code never fuses into a later sum: with p_hi + p_lo = x * y, fma(x, y, p_lo) - p_hi counts
+// p_lo twice, and Clang fuses across statements in device code by default. On the host this is a plain product.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet unfused_product(const Packet& x, const Packet& y) {
+  return pmul(x, y);
+}
+#if defined(EIGEN_GPU_COMPILE_PHASE)
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE float unfused_product(const float& x, const float& y) {
+#if EIGEN_COMP_NVCC
+  return __fmul_rn(x, y);
+#elif defined(EIGEN_CUDA_ARCH) && defined(__NVPTX__)
+  // Clang ignores the pragma below in CUDA device code, and Clang 14 fuses even the result of __fmul_rn.
+  float p;
+  __asm__("mul.rn.f32 %0, %1, %2;" : "=f"(p) : "f"(x), "f"(y));
+  return p;
+#else
+#pragma clang fp contract(off)
+  return x * y;
+#endif
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE double unfused_product(const double& x, const double& y) {
+#if EIGEN_COMP_NVCC
+  return __dmul_rn(x, y);
+#elif defined(EIGEN_CUDA_ARCH) && defined(__NVPTX__)
+  double p;
+  __asm__("mul.rn.f64 %0, %1, %2;" : "=d"(p) : "d"(x), "d"(y));
+  return p;
+#else
+#pragma clang fp contract(off)
+  return x * y;
+#endif
+}
+#endif
+
+// An ARM host's EIGEN_VECTORIZE_FMA is visible in device code too, whose scalars take has_fast_fma below.
+#if defined(EIGEN_VECTORIZE_FMA) && !defined(EIGEN_GPU_COMPILE_PHASE)
 // Given x, y, and xy = fl(x*y), return the residual such that x*y = xy + residual exactly.
 template <typename Packet, std::enable_if_t<!is_scalar<Packet>::value, int> = 0>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet twoprod_low(const Packet& x, const Packet& y, const Packet& xy) {
@@ -85,7 +122,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar twoprod_low(const Scalar& x, const 
 
 template <typename Scalar, bool PreventReassociation = false, std::enable_if_t<has_fast_fma<Scalar>::value, int> = 0>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void twoprod(const Scalar& x, const Scalar& y, Scalar& p_hi, Scalar& p_lo) {
-  p_hi = x * y;
+  p_hi = unfused_product(x, y);
   p_lo = twoprod_low(x, y, p_hi);
 }
 
@@ -187,7 +224,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void twoprod_full_range_impl(const Scalar&
 template <typename Scalar, std::enable_if_t<!twoprod_full_range_uses_dekker<Scalar>::value, int> = 0>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void twoprod_full_range_impl(const Scalar& x, const Scalar& y, Scalar& p_hi,
                                                                    Scalar& p_lo) {
-  p_hi = x * y;
+  p_hi = unfused_product(x, y);
   p_lo = twoprod_low_fma(x, y, p_hi);
 }
 

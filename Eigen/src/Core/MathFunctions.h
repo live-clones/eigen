@@ -1183,14 +1183,14 @@ struct madd_impl {
 };
 
 // Whether fma on Scalar is an instruction rather than a libm routine. x87 extended and IBM double-double long double
-// have no fma instruction, nor does binary128 on most targets.
+// have no fma instruction, nor does binary128 on most targets. Every CUDA and HIP device has one for float and double.
 template <typename Scalar>
 struct has_fast_fma : std::false_type {};
-#if defined(EIGEN_VECTORIZE_FMA) || defined(FP_FAST_FMAF) || defined(__FP_FAST_FMAF)
+#if defined(EIGEN_VECTORIZE_FMA) || defined(FP_FAST_FMAF) || defined(__FP_FAST_FMAF) || defined(EIGEN_GPU_COMPILE_PHASE)
 template <>
 struct has_fast_fma<float> : std::true_type {};
 #endif
-#if defined(EIGEN_VECTORIZE_FMA) || defined(FP_FAST_FMA) || defined(__FP_FAST_FMA)
+#if defined(EIGEN_VECTORIZE_FMA) || defined(FP_FAST_FMA) || defined(__FP_FAST_FMA) || defined(EIGEN_GPU_COMPILE_PHASE)
 template <>
 struct has_fast_fma<double> : std::true_type {};
 #endif
