@@ -215,7 +215,9 @@ class Array : public PlainObjectBase<Array<Scalar_, Rows_, Cols_, Options_, MaxR
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Array(const Scalar& val0, const Scalar& val1, const Scalar& val2) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(Array, 3)
     m_storage.data()[0] = val0;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[0]);
     m_storage.data()[1] = val1;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[1]);
     m_storage.data()[2] = val2;
   }
   /** constructs an initialized 4D vector with given coefficients
@@ -225,8 +227,11 @@ class Array : public PlainObjectBase<Array<Scalar_, Rows_, Cols_, Options_, MaxR
                                               const Scalar& val3) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(Array, 4)
     m_storage.data()[0] = val0;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[0]);
     m_storage.data()[1] = val1;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[1]);
     m_storage.data()[2] = val2;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[2]);
     m_storage.data()[3] = val3;
   }
 

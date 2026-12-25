@@ -130,6 +130,22 @@ routine cannot protect other scalar code that GCC combines into the same constru
 %Eigen's test builds automatically apply the flag when `EIGEN_TEST_SVE=ON` selects at least 256 bits
 with GCC 10 or later. This build option does not add flags to applications consuming the header-only library.
 
+\section TopicVectorizationGcc15Fma GCC 15.0 to 15.2 compiler bug with FMA
+
+On x86 with FMA or AVX-512, GCC 15.0 to 15.2 can silently compute wrong results at `-O2` and `-O3` when code stores one
+product of `std::complex` numbers in adjacent elements:
+\code
+std::complex<double> v[2];
+for (int i = 0; i < 2; ++i) v[i] = a * b;  // can be wrong, also without Eigen
+\endcode
+This is <a href="https://gcc.gnu.org/PR124802">PR 124802</a>, fixed in GCC 15.3. The dense modules compile the affected
+parts of their own assignments, products, rank updates, fills, rotations, coefficient constructors and comma
+initializers so that they avoid the bug. The Tensor and ThreadPool modules do not, and %Eigen cannot protect other code.
+That includes assigning the same product to several coefficients of a matrix one by one, as in
+`v(0) = a * b; v(1) = a * b;`, or listing it several times in a brace-enclosed initializer, as in
+`Vector2cd v{{a * b, a * b}}`, even if %Eigen only uses the matrix afterwards. If you cannot upgrade GCC, compile with
+`-fno-tree-slp-vectorize`. Defining \c EIGEN_DONT_VECTORIZE does not help.
+
 \section TopicVectorizationInternals Under the hood
 
 Vectorized kernels are written in terms of generic packet primitives — pload(), pstore(), padd(),

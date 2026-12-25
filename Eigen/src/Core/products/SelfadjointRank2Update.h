@@ -260,10 +260,17 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjoi
     }
   }
 
-  internal::selfadjoint_rank2_update_selector<
-      Scalar, Index, (IsRowMajor ? int(UpLo == Upper ? Lower : Upper) : UpLo)>::run(size, nestedExpression().data(),
-                                                                                    nestedExpression().outerStride(),
-                                                                                    uPtr, vPtr, actualAlpha);
+  using Selector =
+      internal::selfadjoint_rank2_update_selector<Scalar, Index,
+                                                  (IsRowMajor ? int(UpLo == Upper ? Lower : Upper) : UpLo)>;
+#if EIGEN_GCC15_FMADDSUB_BUG && defined(__ASSOCIATIVE_MATH__)
+  // PR 124802 breaks a complex update only with -fassociative-math, which -ffast-math implies.
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex)
+    internal::gcc15_run_without_slp<Selector>(size, nestedExpression().data(), nestedExpression().outerStride(), uPtr,
+                                              vPtr, actualAlpha);
+  else
+#endif
+    Selector::run(size, nestedExpression().data(), nestedExpression().outerStride(), uPtr, vPtr, actualAlpha);
 
   return *this;
 }

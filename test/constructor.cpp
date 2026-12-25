@@ -21,11 +21,38 @@ struct AssignableScalar {
   }
 };
 
+// A real scalar that detects copies from and assignments to memory that holds no such object.
+struct TrackedReal {
+  double value;
+  const TrackedReal* self;
+  TrackedReal(double x = 0) : value(x), self(this) {}
+  TrackedReal(const TrackedReal& other) : value(other.value), self(this) { VERIFY(other.self == &other); }
+  TrackedReal& operator=(const TrackedReal& other) {
+    VERIFY(self == this && other.self == &other);
+    value = other.value;
+    return *this;
+  }
+};
+
+// A complex scalar that does not start with its real part.
+struct TaggedComplex {
+  Index tag = 7;
+  TrackedReal re, im;
+  TaggedComplex(double real = 0, double imag = 0) : re(real), im(imag) {}
+  bool equals(double real, double imag) const { return tag == 7 && re.value == real && im.value == imag; }
+};
+
 struct ConvertingReturnValue;
 namespace Eigen {
 template <typename BinaryOp>
 struct ScalarBinaryOpTraits<AssignableScalar, double, BinaryOp> {
   using ReturnType = AssignableScalar;
+};
+template <>
+struct NumTraits<TaggedComplex> : GenericNumTraits<TaggedComplex> {
+  using Real = TrackedReal;
+  static constexpr int IsComplex = 1;
+  static constexpr int RequireInitialization = 1;
 };
 namespace internal {
 template <>
@@ -87,6 +114,15 @@ void implicit_matrix_construction() {
   VERIFY((array_converted == converted.array()).all());
 }
 
+// Constructing and copying coefficients must not assume how a custom complex scalar stores its parts.
+void complex_scalar_layout() {
+  const TaggedComplex a(1, 2), b(3, 4);
+  const Matrix<TaggedComplex, 2, 1> v(a, b);
+  const Matrix<TaggedComplex, 2, 1> w = v.reverse();
+  VERIFY(v(0).equals(1, 2) && v(1).equals(3, 4));
+  VERIFY(w(0).equals(3, 4) && w(1).equals(1, 2));
+}
+
 template <typename MatrixType>
 struct Wrapper {
   MatrixType m_mat;
@@ -115,6 +151,7 @@ void ctor_init1(const MatrixType& m) {
 
 EIGEN_DECLARE_TEST(constructor) {
   CALL_SUBTEST_1(implicit_matrix_construction());
+  CALL_SUBTEST_1(complex_scalar_layout());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(ctor_init1(Matrix<float, 1, 1>()));
     CALL_SUBTEST_1(ctor_init1(Matrix4d()));

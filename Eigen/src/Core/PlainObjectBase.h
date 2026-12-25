@@ -489,11 +489,15 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
                                                         const Scalar& a3, const ArgTypes&... args) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(PlainObjectBase, sizeof...(args) + 4);
     m_storage.data()[0] = a0;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[0]);
     m_storage.data()[1] = a1;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[1]);
     m_storage.data()[2] = a2;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[2]);
     m_storage.data()[3] = a3;
     Index i = 4;
-    auto x = {(m_storage.data()[i++] = static_cast<AssignmentArg<ArgTypes>>(args), 0)...};
+    auto x = {(EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[i - 1]),
+               m_storage.data()[i++] = static_cast<AssignmentArg<ArgTypes>>(args), 0)...};
     static_cast<void>(x);
   }
 
@@ -811,6 +815,7 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE void _init2(const T0& val0, const T1& val1) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(PlainObjectBase, 2)
     m_storage.data()[0] = Scalar(static_cast<ScalarArg<T0>>(val0));
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[0]);
     m_storage.data()[1] = Scalar(static_cast<ScalarArg<T1>>(val1));
   }
 

@@ -1,8 +1,16 @@
 // SPDX-FileCopyrightText: The Eigen Authors
 // SPDX-License-Identifier: MPL-2.0
 
+// Assertions change the inlining that rotated_stored_products and products_in_other_assignments need to detect the
+// compiler bug.
+#ifdef EIGEN_TEST_PART_3
+#define EIGEN_NO_ASSERTION_CHECKING
+#endif
+
 #include "main.h"
 #include "product_test_helpers.h"
+#include <Eigen/Jacobi>
+#include <Eigen/LU>
 
 template <typename Scalar, int Order>
 struct MixedGemvValueMapper {
@@ -535,6 +543,494 @@ void mixed_strided_packets() {
   }
 }
 
+template <typename Lhs, typename Rhs, typename RealRhs>
+EIGEN_DONT_INLINE Matrix<typename Lhs::Scalar, Lhs::RowsAtCompileTime, RealRhs::ColsAtCompileTime> scaled_outer_product(
+    const Lhs& u, const Rhs& v, const RealRhs& r) {
+  return u * v * r;
+}
+
+// GCC 15.1 and 15.2 with FMA miscompiled u * v * r with a complex outer product u * v and a real matrix r; see
+// EIGEN_GCC15_NO_SLP. The operands are small integers, so every result is exact.
+template <typename Real, int Rows, int Depth, int Cols>
+void mixed_outer_product() {
+  using Complex = std::complex<Real>;
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  using RealLhs = Matrix<Real, Rows, 1>;
+  using RealRhs = Matrix<Real, 1, Depth>;
+  const RealLhs u_re = RealLhs::NullaryExpr(small_integer), u_im = RealLhs::NullaryExpr(small_integer);
+  const RealRhs v_re = RealRhs::NullaryExpr(small_integer), v_im = RealRhs::NullaryExpr(small_integer);
+  const Matrix<Real, Depth, Cols> r = Matrix<Real, Depth, Cols>::NullaryExpr(small_integer);
+  Matrix<Complex, Rows, 1> u;
+  u.real() = u_re;
+  u.imag() = u_im;
+  Matrix<Complex, 1, Depth> v;
+  v.real() = v_re;
+  v.imag() = v_im;
+  const Matrix<Complex, Rows, Cols> result = scaled_outer_product(u, v, r);
+  VERIFY_IS_CWISE_EQUAL(result.real().eval(), ((u_re * v_re - u_im * v_im) * r).eval());
+  VERIFY_IS_CWISE_EQUAL(result.imag().eval(), ((u_re * v_im + u_im * v_re) * r).eval());
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 2> real_times_complex_inverse(
+    const Matrix<Real, 2, 2>& r, const Matrix<std::complex<Real>, 2, 2>& a) {
+  return r * a.inverse();
+}
+
+// The same defect affected r * a.inverse(). The matrix a = [1, z; w, 1+i+wz] has determinant 1+i, whose inverse (1-i)/2
+// is exact, so every result is.
+template <typename Real>
+void mixed_inverse_product() {
+  using RealMatrix = Matrix<Real, 2, 2>;
+  using Complex = std::complex<Real>;
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  const RealMatrix r = RealMatrix::NullaryExpr(small_integer), wz = RealMatrix::NullaryExpr(small_integer);
+  const Real w_re = wz(0, 0), w_im = wz(1, 0), z_re = wz(0, 1), z_im = wz(1, 1);
+  const Real d_re = 1 + w_re * z_re - w_im * z_im, d_im = 1 + w_re * z_im + w_im * z_re;
+  Matrix<Complex, 2, 2> a;
+  a << Complex(1), Complex(z_re, z_im), Complex(w_re, w_im), Complex(d_re, d_im);
+  const Matrix<Complex, 2, 2> res = real_times_complex_inverse(r, a);
+  RealMatrix adj_re, adj_im;
+  adj_re << d_re, -z_re, -w_re, Real(1);
+  adj_im << d_im, -z_im, -w_im, Real(0);
+  VERIFY_IS_CWISE_EQUAL(res.real().eval(), (r * (adj_re + adj_im) / Real(2)).eval());
+  VERIFY_IS_CWISE_EQUAL(res.imag().eval(), (r * (adj_im - adj_re) / Real(2)).eval());
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 2> real_times_stored_products(const Matrix<Real, 2, 2>& r,
+                                                                              const std::complex<Real>& a,
+                                                                              const std::complex<Real>& b,
+                                                                              const std::complex<Real>& c,
+                                                                              const std::complex<Real>& d) {
+  const Matrix<std::complex<Real>, 2, 1> v(a * b, c * d);
+  return r * v.asDiagonal();
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> real_times_functor_products(
+    const Matrix<Real, 2, 2>& r, const Matrix<std::complex<Real>, 2, 1>& u, const std::complex<Real>& b) {
+  const Matrix<std::complex<Real>, 2, 1> v = u.unaryExpr([&b](const std::complex<Real>& x) { return x * b; });
+  return r * v;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> stored_product_times_real(const Matrix<Real, 2, 1>& r,
+                                                                             const std::complex<Real>& a,
+                                                                             const std::complex<Real>& b) {
+  Matrix<std::complex<Real>, 2, 1> v;
+  v.setConstant(a * b);
+  return v.cwiseProduct(r);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> stored_product_times_real_in_place(const Real& r,
+                                                                                      const std::complex<Real>& a,
+                                                                                      const std::complex<Real>& b) {
+  Matrix<std::complex<Real>, 2, 1> v;
+  v.setConstant(a * b);
+  v *= r;
+  return v;
+}
+
+// The same defect when user code computes the products, and Eigen stores and scales them.
+template <typename Real>
+void mixed_stored_products() {
+  using Complex = std::complex<Real>;
+  using RealMatrix = Matrix<Real, 2, 2>;
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  const RealMatrix r = RealMatrix::NullaryExpr(small_integer);
+  // Row k holds the real or imaginary parts of the two factors of product k.
+  const RealMatrix re = RealMatrix::NullaryExpr(small_integer), im = RealMatrix::NullaryExpr(small_integer);
+  const Complex a(re(0, 0), im(0, 0)), b(re(0, 1), im(0, 1)), c(re(1, 0), im(1, 0)), d(re(1, 1), im(1, 1));
+  const Matrix<Real, 2, 1> p_re = re.rowwise().prod() - im.rowwise().prod();
+  const Matrix<Real, 2, 1> p_im = re.col(0).cwiseProduct(im.col(1)) + im.col(0).cwiseProduct(re.col(1));
+  const Matrix<Complex, 2, 2> diag = real_times_stored_products(r, a, b, c, d);
+  VERIFY_IS_CWISE_EQUAL(diag.real().eval(), (r * p_re.asDiagonal()).eval());
+  VERIFY_IS_CWISE_EQUAL(diag.imag().eval(), (r * p_im.asDiagonal()).eval());
+
+  const Matrix<Complex, 2, 1> functor = real_times_functor_products(r, Matrix<Complex, 2, 1>(a, c), b);
+  const Matrix<Real, 2, 1> q_re(p_re(0), re(1, 0) * re(0, 1) - im(1, 0) * im(0, 1));
+  const Matrix<Real, 2, 1> q_im(p_im(0), re(1, 0) * im(0, 1) + im(1, 0) * re(0, 1));
+  VERIFY_IS_CWISE_EQUAL(functor.real().eval(), (r * q_re).eval());
+  VERIFY_IS_CWISE_EQUAL(functor.imag().eval(), (r * q_im).eval());
+
+  const Matrix<Real, 2, 1> s = r.col(0);
+  const Matrix<Complex, 2, 1> scaled = stored_product_times_real(s, a, b);
+  VERIFY_IS_CWISE_EQUAL(scaled.real().eval(), (s * p_re(0)).eval());
+  VERIFY_IS_CWISE_EQUAL(scaled.imag().eval(), (s * p_im(0)).eval());
+
+  const Matrix<Complex, 2, 1> scaled_in_place = stored_product_times_real_in_place(s(0), a, b);
+  VERIFY_IS_CWISE_EQUAL(scaled_in_place.real().eval(), (Matrix<Real, 2, 1>::Constant(p_re(0) * s(0))));
+  VERIFY_IS_CWISE_EQUAL(scaled_in_place.imag().eval(), (Matrix<Real, 2, 1>::Constant(p_im(0) * s(0))));
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> construct_2(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                               const Matrix<Real, 2, 1>& r) {
+  const Matrix<std::complex<Real>, 2, 1> v(a * b, a * b);
+  return v.cwiseProduct(r);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 6, 1> construct_6(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                               const Matrix<Real, 6, 1>& r) {
+  using Vector6 = Matrix<std::complex<Real>, 6, 1>;
+  Matrix<std::complex<Real>, 12, 1> stacked;
+  stacked << Vector6(a * b, a * b, a * b, a * b, a * b, a * b), Vector6(a * b, a * b, a * b, a * b, a * b, a * b);
+  const Vector6 v = stacked.template tail<6>();
+  return v.cwiseProduct(r);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> comma_initialize_2(const std::complex<Real>& a,
+                                                                      const std::complex<Real>& b,
+                                                                      const Matrix<Real, 2, 1>& r) {
+  Matrix<std::complex<Real>, 2, 1> v;
+  v << a * b, a * b;
+  return v.cwiseProduct(r);
+}
+
+// GCC 15 miscompiles the next two as plain functions, but not as templates.
+EIGEN_DONT_INLINE Vector3cf construct_matrix_3(const std::complex<float>& a, const std::complex<float>& b,
+                                               const Vector3f& r) {
+  const Vector3cf v = RowVector3cf(a * b, a * b, a * b).transpose();
+  return v.cwiseProduct(r);
+}
+
+EIGEN_DONT_INLINE Vector3cf construct_array_3(const std::complex<float>& a, const std::complex<float>& b,
+                                              const Vector3f& r) {
+  const VectorXcf stored = Array3cf(a * b, a * b, a * b).matrix();
+  const Vector3cf v = stored;
+  return v.cwiseProduct(r);
+}
+
+// The same defect when user code passes one product for several coefficients; see EIGEN_GCC15_ISOLATE_COEFF.
+template <typename Real, int Size>
+void check_repeated_coefficients(Matrix<std::complex<Real>, Size, 1> (*scaled_products)(const std::complex<Real>&,
+                                                                                        const std::complex<Real>&,
+                                                                                        const Matrix<Real, Size, 1>&)) {
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  const Real a_re = small_integer(), a_im = small_integer(), b_re = small_integer(), b_im = small_integer();
+  const Real re = a_re * b_re - a_im * b_im, im = a_re * b_im + a_im * b_re;
+  const Matrix<Real, Size, 1> r = Matrix<Real, Size, 1>::NullaryExpr(small_integer);
+  const Matrix<std::complex<Real>, Size, 1> actual =
+      scaled_products(std::complex<Real>(a_re, a_im), std::complex<Real>(b_re, b_im), r);
+  for (Index i = 0; i < Size; ++i) VERIFY_IS_EQUAL(actual(i), std::complex<Real>(re * r(i), im * r(i)));
+}
+
+template <typename Real>
+void repeated_coefficients() {
+  check_repeated_coefficients(construct_2<Real>);
+  check_repeated_coefficients(construct_6<Real>);
+  check_repeated_coefficients(comma_initialize_2<Real>);
+}
+
+void repeated_coefficients_3() {
+  check_repeated_coefficients(construct_matrix_3);
+  check_repeated_coefficients(construct_array_3);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE void rotate_products(const Matrix<std::complex<Real>, 3, 1>& u, const std::complex<Real>& b,
+                                       const JacobiRotation<Real>& rot, Matrix<std::complex<Real>, 3, 1>& res) {
+  Matrix<std::complex<Real>, 3, 1> v;
+  for (Index i = 0; i < 3; ++i) v(i) = u(i) * b;
+  res = v;
+  res.applyOnTheLeft(1, 2, rot);
+}
+
+// Rotating short strided vectors, here column-major rows and row-major columns, relies on EIGEN_GCC15_ISOLATE_COEFF.
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 2> rotate_rows(const Matrix<std::complex<Real>, 2, 1>& u,
+                                                               const Matrix<std::complex<Real>, 2, 1>& b,
+                                                               const JacobiRotation<Real>& rot) {
+  Matrix<std::complex<Real>, 4, 2> v = Matrix<std::complex<Real>, 4, 2>::Zero();
+  for (Index j = 0; j < 2; ++j)
+    for (Index i = 0; i < 2; ++i) v(i + 1, j) = u(i) * b(j);
+  v.applyOnTheLeft(1, 2, rot);
+  return v.template middleRows<2>(1);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 2> rotate_row_major_columns(const Matrix<std::complex<Real>, 2, 1>& u,
+                                                                            const Matrix<std::complex<Real>, 2, 1>& b,
+                                                                            const JacobiRotation<Real>& rot) {
+  Matrix<std::complex<Real>, 2, 2, RowMajor> v;
+  for (Index j = 0; j < 2; ++j)
+    for (Index i = 0; i < 2; ++i) v(j, i) = u(i) * b(j);
+  v.applyOnTheRight(0, 1, rot.transpose());
+  return v.transpose();
+}
+
+// GCC 15.1 and 15.2 with FMA miscompiled a real rotation of complex products computed in the same function; see
+// EIGEN_GCC15_NO_SLP. Small integers, also in place of the cosine and the sine, keep every result exact.
+template <typename Real>
+void rotated_stored_products() {
+  using Complex = std::complex<Real>;
+  using RealVector = Matrix<Real, 3, 1>;
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  const RealVector u_re = RealVector::NullaryExpr(small_integer), u_im = RealVector::NullaryExpr(small_integer);
+  const Real b_re = small_integer(), b_im = small_integer(), c = small_integer(), s = small_integer();
+  Matrix<Complex, 3, 1> u, res;
+  u.real() = u_re;
+  u.imag() = u_im;
+  rotate_products(u, Complex(b_re, b_im), JacobiRotation<Real>(c, s), res);
+
+  Matrix<Real, 3, 3> rot;
+  rot << 1, 0, 0, 0, c, s, 0, -s, c;
+  VERIFY_IS_CWISE_EQUAL(res.real().eval(), (rot * (u_re * b_re - u_im * b_im)).eval());
+  VERIFY_IS_CWISE_EQUAL(res.imag().eval(), (rot * (u_re * b_im + u_im * b_re)).eval());
+
+  const Matrix<Complex, 2, 1> p = u.template head<2>();
+  Matrix<Complex, 2, 1> q;
+  q << Complex(b_re, b_im), Complex(small_integer(), small_integer());
+  const Matrix<Real, 2, 2> rot_2 = rot.template bottomRightCorner<2, 2>();
+  const Matrix<Real, 2, 2> re = p.real() * q.real().transpose() - p.imag() * q.imag().transpose();
+  const Matrix<Real, 2, 2> im = p.real() * q.imag().transpose() + p.imag() * q.real().transpose();
+  // GCC 10 cannot deduce the element type of a braced list of function templates.
+  using Rotate = Matrix<Complex, 2, 2> (*)(const Matrix<Complex, 2, 1>&, const Matrix<Complex, 2, 1>&,
+                                           const JacobiRotation<Real>&);
+  const Rotate rotations[] = {rotate_rows<Real>, rotate_row_major_columns<Real>};
+  for (const Rotate rotate : rotations) {
+    const Matrix<Complex, 2, 2> strided = rotate(p, q, JacobiRotation<Real>(c, s));
+    VERIFY_IS_CWISE_EQUAL(strided.real().eval(), (rot_2 * re).eval());
+    VERIFY_IS_CWISE_EQUAL(strided.imag().eval(), (rot_2 * im).eval());
+  }
+}
+
+template <typename Real>
+using ComplexMatrix = Matrix<std::complex<Real>, Dynamic, Dynamic>;
+
+template <typename Real>
+EIGEN_DONT_INLINE ComplexMatrix<Real> dynamic_outer_product(const std::complex<Real>& a, const VectorX<Real>& v,
+                                                            const RowVectorX<std::complex<Real>>& w) {
+  return v * (a * w);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE void add_dynamic_outer_product(const std::complex<Real>& a, const VectorX<Real>& v,
+                                                 const RowVectorX<std::complex<Real>>& w, ComplexMatrix<Real>& res) {
+  res += v * (a * w);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 3, 3> triangular_products(const std::complex<Real>& a,
+                                                                       const std::complex<Real>& b,
+                                                                       const Matrix<Real, 3, 3>& r) {
+  return ((a * b) * r).template triangularView<Lower>();
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 2> rank_1_update(const std::complex<Real>& a,
+                                                                 const std::complex<Real>& b) {
+  Matrix<std::complex<Real>, 2, 2> m = Matrix<std::complex<Real>, 2, 2>::Zero();
+  m.template selfadjointView<Lower>().rankUpdate(Matrix<std::complex<Real>, 2, 1>::Constant(a * b));
+  return m;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<Real, 4, 1> real_view_of_products(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                           const Matrix<Real, 2, 1>& r) {
+  return ((a * b) * r).realView();
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<Real, 4, 1> diagonal_times_real_view(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                              const Matrix<Real, 2, 1>& r,
+                                                              const Matrix<Real, 4, 1>& d) {
+  return d.asDiagonal() * ((a * b) * r).realView();
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<Real, 4, 1> sum_real_view(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                   const Matrix<Real, 2, 2, ColMajor>& r) {
+  return ((a * b) * r).realView().rowwise().sum();
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<Real, 6, 1> concatenate_real_view(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                           const Matrix<Real, 2, 1>& r, const Matrix<Real, 2, 1>& x) {
+  return vcat(((a * b) * r).realView(), x);
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<Real, 4, 2> triangular_real_view(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                          const Matrix<Real, 2, 2, ColMajor>& r) {
+  return ((a * b) * r).realView().template triangularView<Lower>();
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> assign_parts(const std::complex<Real>& a,
+                                                                const std::complex<Real>& b,
+                                                                const Matrix<Real, 2, 1>& r) {
+  const std::complex<Real> p = a * b;
+  Matrix<std::complex<Real>, 2, 1> v;
+  v.real() = p.real() * r;
+  v.imag() = p.imag() * r;
+  return v;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> assign_blocks_of_parts(const std::complex<Real>& a,
+                                                                          const std::complex<Real>& b,
+                                                                          const Matrix<Real, 2, 1>& r) {
+  const std::complex<Real> p = a * b;
+  Matrix<std::complex<Real>, 2, 1> v;
+  v.real().template head<2>() = p.real() * r;
+  v.imag().template head<2>() = p.imag() * r;
+  return v;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> scale_real_view(const std::complex<Real>& a,
+                                                                   const std::complex<Real>& b, Real s) {
+  Matrix<std::complex<Real>, 2, 1> v = Matrix<std::complex<Real>, 2, 1>::Constant(a * b);
+  v.realView().array() *= s;
+  return v;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Array<std::complex<Real>, 11, 1> add_product(const std::complex<Real>& a, const std::complex<Real>& b,
+                                                               const Array<std::complex<Real>, 11, 1>& w) {
+  return w + a * b;
+}
+
+// The same defect in assignments that do not go through a complex dense assignment kernel, or only for the coefficients
+// that packets leave over.
+template <typename Real>
+void products_in_other_assignments() {
+  using Complex = std::complex<Real>;
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  const Real a_re = small_integer(), a_im = small_integer(), b_re = small_integer(), b_im = small_integer();
+  const Complex a(a_re, a_im), b(b_re, b_im);
+  // The parts of a * b, in integers because GCC 15 can miscompile stores of this product here, too.
+  const Real re = Real(int(a_re) * int(b_re) - int(a_im) * int(b_im));
+  const Real im = Real(int(a_re) * int(b_im) + int(a_im) * int(b_re));
+
+  const VectorX<Real> v = VectorX<Real>::NullaryExpr(8, small_integer);
+  const RowVectorX<Real> w_re = RowVectorX<Real>::NullaryExpr(2, small_integer);
+  const RowVectorX<Real> w_im = RowVectorX<Real>::NullaryExpr(2, small_integer);
+  RowVectorX<Complex> w(2);
+  w.real() = w_re;
+  w.imag() = w_im;
+  const MatrixX<Real> outer_re = v * (a_re * w_re - a_im * w_im), outer_im = v * (a_re * w_im + a_im * w_re);
+  ComplexMatrix<Real> outer = dynamic_outer_product(a, v, w);
+  VERIFY_IS_CWISE_EQUAL(outer.real().eval(), outer_re);
+  VERIFY_IS_CWISE_EQUAL(outer.imag().eval(), outer_im);
+  outer.setZero();
+  add_dynamic_outer_product(a, v, w, outer);
+  VERIFY_IS_CWISE_EQUAL(outer.real().eval(), outer_re);
+  VERIFY_IS_CWISE_EQUAL(outer.imag().eval(), outer_im);
+
+  const Matrix<Real, 3, 3> r = Matrix<Real, 3, 3>::NullaryExpr(small_integer);
+  const Matrix<Real, 3, 3> r_lower = r.template triangularView<Lower>();
+  const Matrix<Complex, 3, 3> triangular = triangular_products(a, b, r);
+  VERIFY_IS_CWISE_EQUAL(triangular.real().eval(), (re * r_lower).eval());
+  VERIFY_IS_CWISE_EQUAL(triangular.imag().eval(), (im * r_lower).eval());
+
+  const Real p_abs2 = re * re + im * im;
+  Matrix<Complex, 2, 2> rank_1;
+  rank_1 << p_abs2, Real(0), p_abs2, p_abs2;
+  VERIFY_IS_CWISE_EQUAL(rank_1_update(a, b), rank_1);
+
+  const Matrix<Real, 2, 2, ColMajor> r2 = r.template topLeftCorner<2, 2>();
+  const Matrix<Real, 2, 1> r0 = r2.col(0), y = r.template topRightCorner<2, 1>();
+  const Real s0 = r0(0), s1 = r0(1);
+  const Matrix<Real, 4, 1> parts(re * s0, im * s0, re * s1, im * s1);
+  VERIFY_IS_CWISE_EQUAL(real_view_of_products(a, b, r0), parts);
+  const Matrix<Real, 4, 1> d = Matrix<Real, 4, 1>::NullaryExpr(small_integer);
+  VERIFY_IS_CWISE_EQUAL(diagonal_times_real_view(a, b, r0, d), d.cwiseProduct(parts).eval());
+  const Real t0 = s0 + r2(0, 1), t1 = s1 + r2(1, 1);
+  VERIFY_IS_CWISE_EQUAL(sum_real_view(a, b, r2), (Matrix<Real, 4, 1>(re * t0, im * t0, re * t1, im * t1)));
+  Matrix<Real, 6, 1> concatenated;
+  concatenated << parts, y;
+  VERIFY_IS_CWISE_EQUAL(concatenate_real_view(a, b, r0, y), concatenated);
+  Matrix<Real, 4, 2> lower;
+  lower << parts, Matrix<Real, 4, 1>(Real(0), im * r2(0, 1), re * r2(1, 1), im * r2(1, 1));
+  VERIFY_IS_CWISE_EQUAL(triangular_real_view(a, b, r2), lower);
+  VERIFY_IS_CWISE_EQUAL(assign_parts(a, b, r0).realView().eval(), parts);
+  VERIFY_IS_CWISE_EQUAL(assign_blocks_of_parts(a, b, r0).realView().eval(), parts);
+  // GCC 15 miscompiled this one with EIGEN_DONT_VECTORIZE.
+  VERIFY_IS_CWISE_EQUAL(scale_real_view(a, b, s0), (Matrix<Complex, 2, 1>::Constant(Complex(re * s0, im * s0)).eval()));
+
+  const Array<Real, 11, 1> x_re = Array<Real, 11, 1>::NullaryExpr(small_integer);
+  const Array<Real, 11, 1> x_im = Array<Real, 11, 1>::NullaryExpr(small_integer);
+  Array<Complex, 11, 1> x;
+  x.real() = x_re;
+  x.imag() = x_im;
+  const Array<Complex, 11, 1> sum = add_product(a, b, x);
+  VERIFY_IS_CWISE_EQUAL(sum.real().eval(), (x_re + re).eval());
+  VERIFY_IS_CWISE_EQUAL(sum.imag().eval(), (x_im + im).eval());
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 2, 1> rotate_products(const Matrix<std::complex<Real>, 2, 1>& u,
+                                                                   const std::complex<Real>& b,
+                                                                   const JacobiRotation<std::complex<Real>>& rot) {
+  Matrix<std::complex<Real>, 2, 1> v;
+  for (Index i = 0; i < 2; ++i) v(i) = u(i) * b;
+  v.applyOnTheLeft(0, 1, rot);
+  return v;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 4, 4, RowMajor> rank_2_update(const Matrix<std::complex<Real>, 4, 1>& u,
+                                                                           const Matrix<std::complex<Real>, 4, 1>& v) {
+  Matrix<std::complex<Real>, 4, 4, RowMajor> m = Matrix<std::complex<Real>, 4, 4, RowMajor>::Zero();
+  m.template selfadjointView<Lower>().rankUpdate(u, v);
+  return m;
+}
+
+template <typename Real>
+EIGEN_DONT_INLINE Matrix<std::complex<Real>, 4, 1> scale_segment(const std::complex<Real>& a,
+                                                                 const std::complex<Real>& b, Real s) {
+  Matrix<std::complex<Real>, 4, 1> v = Matrix<std::complex<Real>, 4, 1>::Constant(a * b);
+  v.segment(1, 2) *= s;
+  return v;
+}
+
+// GCC 15 miscompiled these only with -ffast-math.
+template <typename Real>
+void products_with_fast_math() {
+  using Complex = std::complex<Real>;
+  const auto small_integer = [] { return Real(internal::random<int>(-4, 4)); };
+  const auto small_complex = [&] { return Complex(small_integer(), small_integer()); };
+  // Complex products in integers, which GCC 15 compiles correctly.
+  const auto mul = [](const Complex& x, const Complex& y) {
+    const int x_re = int(x.real()), x_im = int(x.imag()), y_re = int(y.real()), y_im = int(y.imag());
+    return Complex(Real(x_re * y_re - x_im * y_im), Real(x_re * y_im + x_im * y_re));
+  };
+  const Complex b = small_complex(), c = small_complex(), s = small_complex();
+  const Matrix<Complex, 2, 1> u = Matrix<Complex, 2, 1>::NullaryExpr(small_complex);
+  const Complex x = mul(u(0), b), y = mul(u(1), b);
+  const Matrix<Complex, 2, 1> rotated = rotate_products(u, b, JacobiRotation<Complex>(c, s));
+  VERIFY_IS_EQUAL(rotated(0), mul(c, x) + mul(numext::conj(s), y));
+  VERIFY_IS_EQUAL(rotated(1), mul(numext::conj(c), y) - mul(s, x));
+
+  const Matrix<Complex, 4, 1> p = Matrix<Complex, 4, 1>::NullaryExpr(small_complex);
+  const Matrix<Complex, 4, 1> q = Matrix<Complex, 4, 1>::NullaryExpr(small_complex);
+  const Matrix<Complex, 4, 4, RowMajor> rank_2 = rank_2_update(p, q);
+  for (Index j = 0; j < 4; ++j)
+    for (Index i = j; i < 4; ++i)
+      VERIFY_IS_EQUAL(rank_2(i, j), mul(p(i), numext::conj(q(j))) + mul(q(i), numext::conj(p(j))));
+
+  const Real t = small_integer();
+  const Matrix<Complex, 4, 1> scaled = scale_segment(u(0), b, t);
+  for (Index i = 0; i < 4; ++i) VERIFY_IS_EQUAL(scaled(i), i == 1 || i == 2 ? mul(x, Complex(t)) : x);
+}
+
+template <typename Real>
+void mixed_repeated_complex_products() {
+  mixed_outer_product<Real, 1, 2, 2>();
+  mixed_outer_product<Real, 1, 3, 2>();
+  mixed_outer_product<Real, 1, 3, 3>();
+  mixed_outer_product<Real, 2, 1, 2>();
+  mixed_outer_product<Real, 2, 2, 2>();
+  mixed_inverse_product<Real>();
+  mixed_stored_products<Real>();
+}
+
 template <typename Real>
 void mixed_packet_tests() {
   mixed_proxy_packets<Real, ColMajor>();
@@ -555,7 +1051,22 @@ EIGEN_DECLARE_TEST(product_mixed_gemv) {
     CALL_SUBTEST_1(complex_gemv_value_rhs<false>());
     CALL_SUBTEST_1(complex_gemv_value_rhs<true>());
     CALL_SUBTEST_1(mixed_packet_tests<float>());
+    CALL_SUBTEST_1(mixed_repeated_complex_products<float>());
+    CALL_SUBTEST_1(products_in_other_assignments<float>());
+    CALL_SUBTEST_1(products_with_fast_math<float>());
     CALL_SUBTEST_2(mixed_gemv<double>());
     CALL_SUBTEST_2(mixed_packet_tests<double>());
+    CALL_SUBTEST_2(mixed_repeated_complex_products<double>());
+    CALL_SUBTEST_2(products_in_other_assignments<double>());
+    CALL_SUBTEST_2(products_with_fast_math<double>());
+    CALL_SUBTEST_3(repeated_coefficients<float>());
+    CALL_SUBTEST_3(repeated_coefficients<double>());
+    CALL_SUBTEST_3(repeated_coefficients_3());
+    CALL_SUBTEST_3(products_in_other_assignments<float>());
+    CALL_SUBTEST_3(products_in_other_assignments<double>());
+    CALL_SUBTEST_3(products_with_fast_math<float>());
+    CALL_SUBTEST_3(products_with_fast_math<double>());
+    CALL_SUBTEST_3(rotated_stored_products<float>());
+    CALL_SUBTEST_3(rotated_stored_products<double>());
   }
 }

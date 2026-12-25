@@ -391,6 +391,7 @@ void EIGEN_DEVICE_FUNC outer_product_selector_run_small(Dst& dst, const Lhs& lhs
       } else {
         func.assignCoeff(dst.coeffRef(i, j), internal::mul(actual_lhs.coeff(i, Index(0)), rhs_j));
       }
+      EIGEN_GCC15_ISOLATE_COEFF(dst.coeffRef(i, j));
     }
   }
 }
@@ -410,6 +411,7 @@ void EIGEN_DEVICE_FUNC outer_product_selector_run_small(Dst& dst, const Lhs& lhs
       } else {
         func.assignCoeff(dst.coeffRef(i, j), internal::mul(lhs_i, actual_rhs.coeff(Index(0), j)));
       }
+      EIGEN_GCC15_ISOLATE_COEFF(dst.coeffRef(i, j));
     }
   }
 }

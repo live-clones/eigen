@@ -18,14 +18,6 @@ namespace Eigen {
 
 namespace internal {
 
-// GCC 15.1 and 15.2 at -O3 with AVX2 miscompile run() for a real matrix times a complex vector: the SLP vectorizer
-// breaks copies of it specialized for a constant size (#3214); see EIGEN_GCC15_SLP_BUG.
-#if EIGEN_GCC15_SLP_BUG
-#define EIGEN_TRMV_DONT_INLINE EIGEN_DONT_INLINE __attribute__((optimize("no-tree-slp-vectorize")))
-#else
-#define EIGEN_TRMV_DONT_INLINE EIGEN_DONT_INLINE
-#endif
-
 template <typename Index, int Mode, typename LhsScalar, bool ConjLhs, typename RhsScalar, bool ConjRhs,
           int StorageOrder, int Version = Specialized>
 struct triangular_matrix_vector_product;
@@ -36,9 +28,10 @@ struct triangular_matrix_vector_product<Index, Mode, LhsScalar, ConjLhs, RhsScal
   static constexpr bool IsLower = (Mode & Lower) == Lower;
   static constexpr bool HasUnitDiag = (Mode & UnitDiag) == UnitDiag;
   static constexpr bool HasZeroDiag = (Mode & ZeroDiag) == ZeroDiag;
-  static EIGEN_TRMV_DONT_INLINE void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
-                                         const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_, Index resIncr,
-                                         const RhsScalar& alpha);
+  // GCC 15.1 and 15.2 miscompile the copies of run() that they specialize for a constant size (#3214).
+  static EIGEN_DONT_INLINE EIGEN_GCC15_NO_SLP void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
+                                                       const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_,
+                                                       Index resIncr, const RhsScalar& alpha);
 };
 
 template <typename Index, int Mode, typename LhsScalar, bool ConjLhs, typename RhsScalar, bool ConjRhs, int Version>
@@ -159,9 +152,9 @@ struct triangular_matrix_vector_product<Index, Mode, LhsScalar, ConjLhs, RhsScal
   static constexpr bool IsLower = (Mode & Lower) == Lower;
   static constexpr bool HasUnitDiag = (Mode & UnitDiag) == UnitDiag;
   static constexpr bool HasZeroDiag = (Mode & ZeroDiag) == ZeroDiag;
-  static EIGEN_TRMV_DONT_INLINE void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
-                                         const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_, Index resIncr,
-                                         const ResScalar& alpha);
+  static EIGEN_DONT_INLINE EIGEN_GCC15_NO_SLP void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
+                                                       const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_,
+                                                       Index resIncr, const ResScalar& alpha);
 };
 
 template <typename Index, int Mode, typename LhsScalar, bool ConjLhs, typename RhsScalar, bool ConjRhs, int Version>
@@ -221,8 +214,6 @@ EIGEN_DONT_INLINE void triangular_matrix_vector_product<Index, Mode, LhsScalar, 
     }
   }
 }
-
-#undef EIGEN_TRMV_DONT_INLINE
 
 /***************************************************************************
  * Wrapper to product_triangular_vector

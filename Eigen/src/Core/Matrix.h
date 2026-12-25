@@ -375,7 +375,9 @@ class Matrix : public PlainObjectBase<Matrix<Scalar_, Rows_, Cols_, Options_, Ma
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Matrix(const Scalar& x, const Scalar& y, const Scalar& z) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(Matrix, 3)
     m_storage.data()[0] = x;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[0]);
     m_storage.data()[1] = y;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[1]);
     m_storage.data()[2] = z;
   }
   /** \brief Constructs an initialized 4D vector with given coefficients
@@ -385,8 +387,11 @@ class Matrix : public PlainObjectBase<Matrix<Scalar_, Rows_, Cols_, Options_, Ma
                                                          const Scalar& w) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(Matrix, 4)
     m_storage.data()[0] = x;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[0]);
     m_storage.data()[1] = y;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[1]);
     m_storage.data()[2] = z;
+    EIGEN_GCC15_ISOLATE_COEFF(m_storage.data()[2]);
     m_storage.data()[3] = w;
   }
 

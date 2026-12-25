@@ -585,8 +585,33 @@ EIGEN_DEVICE_FUNC void inline apply_rotation_in_the_plane(DenseBase<VectorX>& xp
   if (numext::is_exactly_one(c) && numext::is_exactly_zero(s)) return;
 
   constexpr int Alignment = (std::min)(int(evaluator<VectorX>::Alignment), int(evaluator<VectorY>::Alignment));
-  apply_rotation_in_the_plane_selector<Scalar, OtherScalar, VectorX::SizeAtCompileTime, Alignment, Vectorizable>::run(
-      x, incrx, y, incry, size, c, s);
+  using Selector =
+      apply_rotation_in_the_plane_selector<Scalar, OtherScalar, VectorX::SizeAtCompileTime, Alignment, Vectorizable>;
+#if EIGEN_GCC15_FMADDSUB_BUG
+  // PR 124802 breaks a real rotation of complex products that are computed in the same function, and with
+  // -fassociative-math, which -ffast-math implies, a complex one too.
+#ifdef __ASSOCIATIVE_MATH__
+  constexpr bool AffectedByGcc15Bug = NumTraits<Scalar>::IsComplex;
+#else
+  constexpr bool AffectedByGcc15Bug = NumTraits<Scalar>::IsComplex && !NumTraits<OtherScalar>::IsComplex;
+#endif
+  // For up to 8 strided coefficients, barriers are faster than gcc15_run_without_slp().
+  constexpr bool IsolateCoeffs = AffectedByGcc15Bug && VectorX::InnerStrideAtCompileTime != 1 &&
+                                 VectorX::SizeAtCompileTime != Dynamic && VectorX::SizeAtCompileTime <= 8;
+  EIGEN_IF_CONSTEXPR (IsolateCoeffs) {
+    for (Index i = 0; i < size; ++i) {
+      const Scalar xi = x[i * incrx];
+      const Scalar yi = y[i * incry];
+      x[i * incrx] = c * xi + numext::conj(s) * yi;
+      EIGEN_GCC15_ISOLATE_COEFF(x[i * incrx]);
+      y[i * incry] = -s * xi + numext::conj(c) * yi;
+      EIGEN_GCC15_ISOLATE_COEFF(y[i * incry]);
+    }
+  } else EIGEN_IF_CONSTEXPR (AffectedByGcc15Bug)
+    gcc15_run_without_slp<Selector>(x, incrx, y, incry, size, c, s);
+  else
+#endif
+    Selector::run(x, incrx, y, incry, size, c, s);
 }
 
 template <typename MatrixType, typename RealScalar, typename Index>

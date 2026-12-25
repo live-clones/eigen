@@ -970,6 +970,23 @@
 #define EIGEN_GCC15_SLP_BUG 0
 #endif
 
+// EIGEN_GCC15_NO_SLP protects a function from PR 124802: without SLP, and out of line because inlining would compile it
+// with the caller's options. EIGEN_GCC15_ISOLATE_COEFF(x) after a store of x is cheaper for a few coefficients, but
+// stops loop vectorization. The bug needs the FMADDSUB instructions of x86, which GCC enables at 512 bits for AVX512F
+// alone; EIGEN_DONT_VECTORIZE undefines EIGEN_VECTORIZE_FMA but does not avoid it. TopicVectorization.dox lists the
+// limits.
+#if EIGEN_GCC15_SLP_BUG && EIGEN_ARCH_i386_OR_x86_64 && (defined(__FMA__) || defined(__FMA4__) || defined(__AVX512F__))
+#define EIGEN_GCC15_FMADDSUB_BUG 1
+#define EIGEN_GCC15_NO_SLP __attribute__((noinline, optimize("no-tree-slp-vectorize")))
+#define EIGEN_GCC15_ISOLATE_COEFF(X)    \
+  Eigen::internal::gcc15_isolate_coeff( \
+      X, Eigen::internal::bool_constant<Eigen::NumTraits<std::decay_t<decltype(X)>>::IsComplex>())
+#else
+#define EIGEN_GCC15_FMADDSUB_BUG 0
+#define EIGEN_GCC15_NO_SLP
+#define EIGEN_GCC15_ISOLATE_COEFF(X) static_cast<void>(0)
+#endif
+
 #ifndef EIGEN_DONT_INLINE
 #if EIGEN_COMP_GNUC
 #define EIGEN_DONT_INLINE __attribute__((noinline))
