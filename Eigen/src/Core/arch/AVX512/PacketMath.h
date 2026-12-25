@@ -1240,6 +1240,18 @@ EIGEN_DEVICE_FUNC inline Packet8d pgather<double, Packet8d>(const Packet8d& src,
   return _mm512_mask_i32gather_pd(src, mask, indices, from, 8);
 }
 
+// A gather merges into its destination register, so it depends on the register's previous value even when all lanes are
+// loaded. GCC does not break this dependency, and it discards an explicit zero source when it can see that the mask is
+// full: a gather can then wait for the result computed from the previous packet. Hiding the mask keeps the zero source.
+template <typename Mask>
+EIGEN_STRONG_INLINE Mask avx512_full_gather_mask() {
+  int mask = -1;
+#if EIGEN_COMP_GNUC_STRICT || (EIGEN_COMP_MINGW && !EIGEN_COMP_CLANG)
+  EIGEN_OPTIMIZATION_BARRIER(mask)
+#endif
+  return static_cast<Mask>(mask);
+}
+
 template <>
 EIGEN_DEVICE_FUNC inline Packet16f pgather<float, Packet16f>(const float* from, Index stride) {
   if (stride == 2) {
@@ -1254,7 +1266,7 @@ EIGEN_DEVICE_FUNC inline Packet16f pgather<float, Packet16f>(const float* from, 
   Packet16i stride_multiplier = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
   Packet16i indices = _mm512_mullo_epi32(stride_vector, stride_multiplier);
 
-  return _mm512_i32gather_ps(indices, from, 4);
+  return _mm512_mask_i32gather_ps(_mm512_setzero_ps(), avx512_full_gather_mask<__mmask16>(), indices, from, 4);
 }
 template <>
 EIGEN_DEVICE_FUNC inline Packet8d pgather<double, Packet8d>(const double* from, Index stride) {
@@ -1269,7 +1281,7 @@ EIGEN_DEVICE_FUNC inline Packet8d pgather<double, Packet8d>(const double* from, 
   Packet8i stride_multiplier = _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0);
   Packet8i indices = _mm256_mullo_epi32(stride_vector, stride_multiplier);
 
-  return _mm512_i32gather_pd(indices, from, 8);
+  return _mm512_mask_i32gather_pd(_mm512_setzero_pd(), avx512_full_gather_mask<__mmask8>(), indices, from, 8);
 }
 template <>
 EIGEN_DEVICE_FUNC inline Packet8l pgather<int64_t, Packet8l>(const int64_t* from, Index stride) {
@@ -1278,7 +1290,7 @@ EIGEN_DEVICE_FUNC inline Packet8l pgather<int64_t, Packet8l>(const int64_t* from
   Packet8i stride_multiplier = _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0);
   Packet8i indices = _mm256_mullo_epi32(stride_vector, stride_multiplier);
 
-  return _mm512_i32gather_epi64(indices, from, 8);
+  return _mm512_mask_i32gather_epi64(_mm512_setzero_si512(), avx512_full_gather_mask<__mmask8>(), indices, from, 8);
 }
 template <>
 EIGEN_DEVICE_FUNC inline Packet16i pgather<int, Packet16i>(const int* from, Index stride) {
@@ -1286,7 +1298,7 @@ EIGEN_DEVICE_FUNC inline Packet16i pgather<int, Packet16i>(const int* from, Inde
   Packet16i stride_vector = _mm512_set1_epi32(convert_index<int>(stride));
   Packet16i stride_multiplier = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
   Packet16i indices = _mm512_mullo_epi32(stride_vector, stride_multiplier);
-  return _mm512_i32gather_epi32(indices, from, 4);
+  return _mm512_mask_i32gather_epi32(_mm512_setzero_si512(), avx512_full_gather_mask<__mmask16>(), indices, from, 4);
 }
 
 template <typename Scalar, typename Packet>
