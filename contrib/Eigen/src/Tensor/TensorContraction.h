@@ -74,9 +74,10 @@ struct TensorContractionBlockMemAllocator {
     eigen_assert(lhs_block);
     eigen_assert(rhs_block);
     BlockSizes sz = ComputeLhsRhsBlockSizes(bm, bk, bn);
-    char* block_mem = static_cast<char*>(d.allocate(combinedBytes(sz.lhs_size, sz.rhs_size)));
-    *lhs_block = reinterpret_cast<LhsScalar*>(block_mem);
-    *rhs_block = reinterpret_cast<RhsScalar*>(block_mem + sz.lhs_size);
+    void* block_mem = d.allocate(combinedBytes(sz.lhs_size, sz.rhs_size));
+    void* rhs_mem = static_cast<char*>(block_mem) + sz.lhs_size;
+    *lhs_block = static_cast<LhsScalar*>(block_mem);
+    *rhs_block = static_cast<RhsScalar*>(rhs_mem);
     return block_mem;
   }
 
@@ -95,21 +96,21 @@ struct TensorContractionBlockMemAllocator {
     const auto bytes = checked_extent_product<std::size_t>(combinedBytes(lhs_bytes, rhs_bytes), num_slices);
     void* block_mem = d.allocate(allocation_bytes<char>(bytes));
     eigen_assert(block_mem);
-    char* mem = static_cast<char*>(block_mem);
+    void* mem = block_mem;
 
     for (Index x = 0; x < num_slices; x++) {
       if (num_lhs > 0) {
         lhs_blocks[x].resize(static_cast<std::size_t>(num_lhs));
         for (auto& block : lhs_blocks[x]) {
-          block = reinterpret_cast<LhsScalar*>(mem);
-          mem += sz.lhs_size;
+          block = static_cast<LhsScalar*>(mem);
+          mem = static_cast<char*>(mem) + sz.lhs_size;
         }
       }
       if (num_rhs > 0) {
         rhs_blocks[x].resize(static_cast<std::size_t>(num_rhs));
         for (auto& block : rhs_blocks[x]) {
-          block = reinterpret_cast<RhsScalar*>(mem);
-          mem += sz.rhs_size;
+          block = static_cast<RhsScalar*>(mem);
+          mem = static_cast<char*>(mem) + sz.rhs_size;
         }
       }
     }

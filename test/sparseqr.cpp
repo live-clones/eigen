@@ -805,7 +805,7 @@ void test_sparseqr_long_narrow_column() {
       const float norm = float(x) * std::sqrt(float(rows));
       VERIFY(std::abs(std::abs(float(qr.matrixR().coeff(0, 0))) - norm) <= tolerance * norm);
       const Column q = qr.matrixQ() * Column::Unit(rows, 0);
-      VERIFY(std::abs(q.template cast<double>().norm() - 1) <= tolerance);
+      VERIFY(std::abs(q.template cast<double>().norm() - 1) <= double(tolerance));
     }
   }
 }
