@@ -285,6 +285,7 @@ class SelfAdjointView : public TriangularBase<SelfAdjointView<MatrixType_, UpLo>
    *
    * Note that to perform \f$ this = this + \alpha ( u^* u ) \f$ you can simply
    * call this function with u.adjoint().
+   * A row vector \a u with as many coefficients as \c *this has rows is treated as a column vector.
    * For built-in floating-point and complex scalars, zero \a alpha leaves the matrix unchanged without
    * reading coefficients of \a u, even if those coefficients are nonfinite.
    *

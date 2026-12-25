@@ -148,6 +148,12 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, true> {
     // (s w) (s w)^* = s conj(s) w w^*
     const Scalar otherFactor = OtherBlasTraits::extractScalarFactor(other.derived());
     if (OtherBlasTraits::hasZeroScalarFactor(other.derived())) return;
+    // A row vector u updates a 1x1 matrix by u u^*, and a larger matrix as the column u^T.
+    if (OtherType::RowsAtCompileTime == 1 && mat.rows() == 1) {
+      mat.coeffRef(0, 0) += alpha * Scalar(other.squaredNorm());
+      return;
+    }
+    eigen_assert(other.size() == mat.rows() && "the size of the vector must match the size of the matrix");
     // The rank-1 kernel below addresses mat with a unit inner stride.
     if (MatrixType::InnerStrideAtCompileTime != 1 && mat.innerStride() != 1) {
       const Matrix<Scalar, Dynamic, 1> u = other.reshaped();

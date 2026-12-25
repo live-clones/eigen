@@ -54,10 +54,33 @@ void rank_update_shape_checks() {
   VERIFY_IS_EQUAL(Matrix2d(updated.selfadjointView<Lower>()), (b * b.transpose()).eval());
   MatrixXd wrong = MatrixXd::Ones(3, 2);
   VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(wrong));
+  // A row vector of matching size stands for a column.
+  const RowVector2d row(1, 2);
+  updated.setZero();
+  updated.selfadjointView<Lower>().rankUpdate(row);
+  VERIFY_IS_EQUAL(Matrix2d(updated.selfadjointView<Lower>()), (row.transpose() * row).eval());
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(VectorXd::Ones(3)));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Upper>().rankUpdate(RowVectorXd::Ones(3)));
 #ifdef EIGEN_NO_STATIC_ASSERT
   Matrix<double, 3, 2> fixed_wrong = wrong;
   VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(fixed_wrong));
 #endif
+}
+
+// The update of a 1x1 matrix by a row vector u is u u^* (issue 3439).
+template <typename Scalar, int Size>
+void rank_update_of_1x1_by_row_vector() {
+  using MatrixType = Matrix<Scalar, Size, Size>;
+  const Matrix<Scalar, 1, Dynamic> u = Matrix<Scalar, 1, Dynamic>::Random(30);
+  const Scalar alpha = internal::random<Scalar>();
+  const MatrixType initial = MatrixType::Random(1, 1);
+  MatrixType updated = initial;
+  updated.template selfadjointView<Lower>().rankUpdate(u, alpha);
+  VERIFY_IS_APPROX(updated, (initial + alpha * u * u.adjoint()).eval());
+  updated = initial;
+  updated.template selfadjointView<Upper>().rankUpdate(Scalar(2) * u.conjugate(), alpha);
+  VERIFY_IS_APPROX(updated, (initial + Scalar(4) * alpha * u * u.adjoint()).eval());
+  VERIFY_RAISES_ASSERT(updated.template selfadjointView<Lower>().rankUpdate(u.transpose()));
 }
 
 void product_coefficient_shape_checks() {
@@ -93,6 +116,9 @@ void product_shape_checks() {
   transpose_shape_checks();
   product_coefficient_shape_checks();
   rank_update_shape_checks();
+  rank_update_of_1x1_by_row_vector<double, Dynamic>();
+  rank_update_of_1x1_by_row_vector<std::complex<float>, Dynamic>();
+  rank_update_of_1x1_by_row_vector<double, 1>();
   ShapeProbe<2, 2> a, b;
   const auto product = a * b;
   EIGEN_UNUSED_VARIABLE(product);
