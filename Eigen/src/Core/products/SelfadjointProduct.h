@@ -150,7 +150,8 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, true> {
     // The rank-1 kernel below addresses mat with a unit inner stride.
     if (MatrixType::InnerStrideAtCompileTime != 1 && mat.innerStride() != 1) {
       const Matrix<Scalar, Dynamic, 1> u = other.reshaped();
-      mat.template triangularView<UpLo>() += typename MatrixType::PlainObject(alpha * u * u.adjoint());
+      mat.template triangularView<UpLo>() +=
+          typename internal::gemm_product_workspace<MatrixType>::type(alpha * u * u.adjoint());
       return;
     }
     Scalar actualAlpha = alpha * otherFactor * numext::conj(otherFactor);
@@ -185,31 +186,42 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, true> {
 template <typename MatrixType, typename OtherType, int UpLo>
 struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, false> {
   static void run(MatrixType& mat, const OtherType& other, const typename MatrixType::Scalar& alpha) {
-    using Scalar = typename MatrixType::Scalar;
+    if (internal::is_identically_zero(alpha) || internal::blas_traits<OtherType>::hasZeroScalarFactor(other.derived()))
+      return;
+    EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE(mat, other);
+    if (mat.cols() == 0 || other.cols() == 0) return;
+    run_packed(mat, other, alpha);
+  }
+
+ private:
+  template <typename Dest, std::enable_if_t<!internal::has_direct_access<Dest>::value, bool> = true>
+  static void run_packed(Dest& mat, const OtherType& other, const typename Dest::Scalar& alpha) {
+    internal::run_on_plain_triangle_copy<UpLo>(mat, [&](auto& plain) { run_packed(plain, other, alpha); });
+  }
+
+  template <typename Dest, std::enable_if_t<internal::has_direct_access<Dest>::value, bool> = true>
+  static EIGEN_ALWAYS_INLINE void run_packed(Dest& mat, const OtherType& other, const typename Dest::Scalar& alpha) {
+    using Scalar = typename Dest::Scalar;
     using OtherBlasTraits = internal::blas_traits<OtherType>;
     using ActualOtherType = typename OtherBlasTraits::DirectLinearAccessType;
     using ActualOtherType_ = internal::remove_all_t<ActualOtherType>;
 
     // (s W) (s W)^* = s conj(s) W W^*
-    if (internal::is_identically_zero(alpha) || OtherBlasTraits::hasZeroScalarFactor(other.derived())) return;
     const Scalar otherFactor = OtherBlasTraits::extractScalarFactor(other.derived());
     Scalar actualAlpha = alpha * otherFactor * numext::conj(otherFactor);
     internal::add_const_on_value_type_t<ActualOtherType> actualOther = OtherBlasTraits::extract(other.derived());
 
     enum {
-      IsRowMajor = (internal::traits<MatrixType>::Flags & RowMajorBit) ? 1 : 0,
+      IsRowMajor = (internal::traits<Dest>::Flags & RowMajorBit) ? 1 : 0,
       OtherIsRowMajor = ActualOtherType_::Flags & RowMajorBit ? 1 : 0
     };
 
     Index size = mat.cols();
     Index depth = actualOther.cols();
-    EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE(mat, actualOther);
-    if (size == 0 || depth == 0) return;
 
     using BlockingType =
-        internal::gemm_blocking_space<IsRowMajor ? RowMajor : ColMajor, Scalar, Scalar,
-                                      MatrixType::MaxColsAtCompileTime, MatrixType::MaxColsAtCompileTime,
-                                      ActualOtherType_::MaxColsAtCompileTime>;
+        internal::gemm_blocking_space<IsRowMajor ? RowMajor : ColMajor, Scalar, Scalar, Dest::MaxColsAtCompileTime,
+                                      Dest::MaxColsAtCompileTime, ActualOtherType_::MaxColsAtCompileTime>;
 
     BlockingType blocking(size, size, depth, 1, false);
 
@@ -217,9 +229,9 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, false> {
         Index, Scalar, OtherIsRowMajor ? RowMajor : ColMajor,
         OtherBlasTraits::NeedToConjugate && NumTraits<Scalar>::IsComplex, Scalar, OtherIsRowMajor ? ColMajor : RowMajor,
         (!OtherBlasTraits::NeedToConjugate) && NumTraits<Scalar>::IsComplex, IsRowMajor ? RowMajor : ColMajor,
-        MatrixType::InnerStrideAtCompileTime, UpLo>::run(size, depth, actualOther.data(), actualOther.outerStride(),
-                                                         actualOther.data(), actualOther.outerStride(), mat.data(),
-                                                         mat.innerStride(), mat.outerStride(), actualAlpha, blocking);
+        Dest::InnerStrideAtCompileTime, UpLo>::run(size, depth, actualOther.data(), actualOther.outerStride(),
+                                                   actualOther.data(), actualOther.outerStride(), mat.data(),
+                                                   mat.innerStride(), mat.outerStride(), actualAlpha, blocking);
   }
 };
 

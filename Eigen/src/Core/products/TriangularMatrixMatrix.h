@@ -367,8 +367,6 @@ template <int Mode, bool LhsIsTriangular, typename Lhs, typename Rhs>
 struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
   template <typename Dest>
   static void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
-    using LhsScalar = typename Lhs::Scalar;
-    using RhsScalar = typename Rhs::Scalar;
     using Scalar = typename Dest::Scalar;
 
     if (a_lhs.rows() == 0 || a_lhs.cols() == 0 || a_rhs.cols() == 0) return;
@@ -397,7 +395,21 @@ struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
       }
       return;
     }
+    run_packed(dst, a_lhs, a_rhs, alpha);
+  }
 
+ private:
+  template <typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
+  static void run_packed(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
+    run_on_plain_copy(dst, [&](auto& plain) { run_packed(plain, a_lhs, a_rhs, alpha); });
+  }
+
+  template <typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
+  static EIGEN_ALWAYS_INLINE void run_packed(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs,
+                                             const typename Dest::Scalar& alpha) {
+    using LhsScalar = typename Lhs::Scalar;
+    using RhsScalar = typename Rhs::Scalar;
+    using Scalar = typename Dest::Scalar;
     using LhsBlasTraits = internal::blas_traits<Lhs>;
     using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
     using ActualLhsTypeCleaned = internal::remove_all_t<ActualLhsType>;

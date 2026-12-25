@@ -944,18 +944,6 @@ struct gemm_operand_traits<
 template <typename Xpr>
 struct gemm_operand_traits<const Xpr> : gemm_operand_traits<Xpr> {};
 
-template <typename Xpr, int Order = Xpr::Flags & RowMajorBit>
-struct gemm_product_workspace {
-  static constexpr bool Fits =
-      Xpr::MaxSizeAtCompileTime != Dynamic &&
-      (EIGEN_STACK_ALLOCATION_LIMIT == 0 ||
-       std::size_t(Xpr::MaxSizeAtCompileTime) <= EIGEN_STACK_ALLOCATION_LIMIT / sizeof(typename Xpr::Scalar));
-  using type =
-      Matrix<typename Xpr::Scalar, Fits ? Xpr::RowsAtCompileTime : Dynamic, Fits ? Xpr::ColsAtCompileTime : Dynamic,
-             Fits && Xpr::RowsAtCompileTime == 1 && Xpr::ColsAtCompileTime != 1 ? RowMajor : Order,
-             Fits ? Xpr::MaxRowsAtCompileTime : Dynamic, Fits ? Xpr::MaxColsAtCompileTime : Dynamic>;
-};
-
 template <typename Lhs, typename Rhs,
           bool Commutative = blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>::value>
 struct gemm_product_impl;
@@ -1174,7 +1162,13 @@ struct gemm_product_impl<Lhs, Rhs, true>
  private:
   // One body for both: `overwrite` is a runtime flag, so that assignment and accumulation share one
   // instantiation.
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
+  static void scaleAndAddOrEvalTo(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha, bool overwrite) {
+    if (evalWithoutGemm(dst, a_lhs, a_rhs, alpha, overwrite)) return;
+    run_on_plain_copy(dst, [&](auto& plain) { scaleAndAddOrEvalTo(plain, a_lhs, a_rhs, alpha, overwrite); });
+  }
+
+  template <typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
   static void scaleAndAddOrEvalTo(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha, bool overwrite) {
     scaleAndAddOrEvalTo(gemm_accumulates_in_float<LhsScalar, RhsScalar>(), dst, a_lhs, a_rhs, alpha, overwrite);
   }

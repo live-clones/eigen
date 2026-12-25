@@ -295,6 +295,48 @@ void syrk_empty_update(Index size) {
   VERIFY_IS_APPROX(m, ref);
 }
 
+// A fixed-size map may be larger than EIGEN_STACK_ALLOCATION_LIMIT, so updates of its triangle must not copy it to a
+// fixed-size temporary. With a run-time inner stride of 2 they do use a temporary.
+template <int UpLo, int Order, typename StrideType>
+void syrk_large_fixed_size_map(const StrideType& stride) {
+  constexpr int Size = 200;
+  STATIC_CHECK(std::size_t(Size * Size) * sizeof(float) > 128 * 1024);
+  using Fixed = Matrix<float, Size, Size, Order>;
+  using Vector = Matrix<float, Size, 1>;
+  using Dense = Matrix<float, Dynamic, Dynamic, Order>;
+  const VectorXf vectors = VectorXf::Random(2 * Size);
+  const Map<const Vector> u(vectors.data()), v(vectors.data() + Size);
+  const VectorXf x = u, y = v;
+  const MatrixXf lhs = MatrixXf::Random(Size, 3), rhs = MatrixXf::Random(3, Size);
+  VectorXf buffer = VectorXf::Random(2 * Size * Size);
+  Map<Fixed, 0, StrideType> m(buffer.data(), stride);
+  Dense expected = m;
+
+  m.template selfadjointView<UpLo>().rankUpdate(u, 0.5f);
+  expected.template triangularView<UpLo>() += Dense(0.5f * x * x.transpose());
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template selfadjointView<UpLo>().rankUpdate(u, v, 0.5f);
+  expected.template triangularView<UpLo>() += Dense(0.5f * (x * y.transpose() + y * x.transpose()));
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template selfadjointView<UpLo>().rankUpdate(lhs, 0.5f);
+  expected.template triangularView<UpLo>() += Dense(0.5f * lhs * lhs.transpose());
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template triangularView<UpLo>() -= u * v.transpose();
+  expected.template triangularView<UpLo>() -= Dense(x * y.transpose());
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template triangularView<UpLo>() = lhs * rhs;
+  expected.template triangularView<UpLo>() = Dense(lhs * rhs);
+  VERIFY_IS_APPROX(Dense(m), expected);
+}
+
+template <int Order>
+void syrk_large_fixed_size_maps() {
+  syrk_large_fixed_size_map<Lower, Order>(Stride<0, 0>());
+  syrk_large_fixed_size_map<Upper, Order>(Stride<0, 0>());
+  syrk_large_fixed_size_map<Lower, Order>(Stride<Dynamic, Dynamic>(400, 2));
+  syrk_large_fixed_size_map<Upper, Order>(Stride<Dynamic, Dynamic>(400, 2));
+}
+
 EIGEN_DECLARE_TEST(product_syrk) {
   using RowMajorMatrixXd EIGEN_UNUSED = Matrix<double, Dynamic, Dynamic, RowMajor>;
 
@@ -315,5 +357,7 @@ EIGEN_DECLARE_TEST(product_syrk) {
 
     CALL_SUBTEST_6(syrk_empty_update<MatrixXd>(48));
     CALL_SUBTEST_7(syrk_empty_update<RowMajorMatrixXd>(48));
+    CALL_SUBTEST_6(syrk_large_fixed_size_maps<ColMajor>());
+    CALL_SUBTEST_7(syrk_large_fixed_size_maps<RowMajor>());
   }
 }

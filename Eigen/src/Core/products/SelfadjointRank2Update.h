@@ -204,8 +204,8 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjoi
 
   // The rank-2 kernel below addresses the matrix with a unit inner stride.
   if (MatrixType::InnerStrideAtCompileTime != 1 && nestedExpression().innerStride() != 1) {
-    nestedExpression().template triangularView<UpLo>() +=
-        typename MatrixType::PlainObject(alpha * u * v.adjoint() + numext::conj(alpha) * v * u.adjoint());
+    nestedExpression().template triangularView<UpLo>() += typename internal::gemm_product_workspace<MatrixType>::type(
+        alpha * u * v.adjoint() + numext::conj(alpha) * v * u.adjoint());
     return *this;
   }
   Scalar actualAlpha = alpha * uFactor * numext::conj(vFactor);

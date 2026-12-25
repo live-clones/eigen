@@ -211,6 +211,31 @@ void gemv_static_buffer() {
   r.col(0).noalias() -= m.adjoint().template selfadjointView<Upper>() * m.row(0).adjoint();
 }
 
+// The RealView of a strided complex map has no direct access, so the product kernels run on a copy of it. The copy of a
+// fixed-size view is a static buffer, like the packed blocks.
+template <typename Scalar>
+void strided_realview_fixed_no_malloc() {
+  using Mat = Matrix<Scalar, 24, 24>;
+  using Vec = Matrix<Scalar, 24, 1>;
+  const Mat a = Mat::Random(), b = Mat::Random();
+  const Vec x = Vec::Random();
+  Matrix<std::complex<Scalar>, 25, 24> buffer = Matrix<std::complex<Scalar>, 25, 24>::Random();
+  Map<Matrix<std::complex<Scalar>, 12, 24>, 0, Stride<25, 2>> z(buffer.data());
+  auto r = z.realView();
+  Mat expected = r;
+  const auto update = [&a, &b, &x](auto& dst) {
+    dst.noalias() += a * b;
+    dst.noalias() += a.template triangularView<Lower>() * b;
+    dst.noalias() += a.template selfadjointView<Lower>() * b;
+    dst.template triangularView<Lower>() += a * b;
+    dst.template selfadjointView<Lower>().rankUpdate(a);
+    dst.col(1).noalias() += a * x;
+  };
+  update(r);
+  update(expected);
+  VERIFY_IS_APPROX(Mat(r), expected);
+}
+
 // A rank-2 update and a selfadjoint matrix-vector product with unit-stride operands read them in place: no packing
 // buffer is needed, also where the temporaries are heap allocated (EIGEN_NO_ALLOCA) and over-aligned.
 template <typename Scalar>
@@ -385,6 +410,8 @@ EIGEN_DECLARE_TEST(nomalloc) {
 
   CALL_SUBTEST_5(test_zerosized());
   CALL_SUBTEST_13(gemv_static_buffer());
+  CALL_SUBTEST_13(strided_realview_fixed_no_malloc<float>());
+  CALL_SUBTEST_13(strided_realview_fixed_no_malloc<double>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<float>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<double>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<std::complex<float>>());

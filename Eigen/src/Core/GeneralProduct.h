@@ -400,6 +400,50 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void gemv_prepare_rhs(
   }
 }
 
+// A plain matrix with the dimensions of Xpr. A fixed size is kept only if it fits on the stack.
+template <typename Xpr, int Order = Xpr::Flags & RowMajorBit>
+struct gemm_product_workspace {
+  static constexpr bool Fits =
+      Xpr::MaxSizeAtCompileTime != Dynamic &&
+      (EIGEN_STACK_ALLOCATION_LIMIT == 0 ||
+       std::size_t(Xpr::MaxSizeAtCompileTime) <= EIGEN_STACK_ALLOCATION_LIMIT / sizeof(typename Xpr::Scalar));
+  using type =
+      Matrix<typename Xpr::Scalar, Fits ? Xpr::RowsAtCompileTime : Dynamic, Fits ? Xpr::ColsAtCompileTime : Dynamic,
+             Fits && Xpr::RowsAtCompileTime == 1 && Xpr::ColsAtCompileTime != 1 ? RowMajor : Order,
+             Fits ? Xpr::MaxRowsAtCompileTime : Dynamic, Fits ? Xpr::MaxColsAtCompileTime : Dynamic>;
+};
+
+// Storage for a plain copy of Xpr inside the object if the size is bounded and fits on the stack; otherwise data() is
+// null, and the caller allocates.
+template <typename Xpr>
+using plain_copy_buffer =
+    gemv_static_vector_if<typename Xpr::Scalar, Xpr::SizeAtCompileTime,
+                          gemm_product_workspace<Xpr>::Fits ? int(Xpr::MaxSizeAtCompileTime) : int(Dynamic), true>;
+
+// The product kernels write through a destination's data() and strides. Without direct access these do not address its
+// coefficients, as in the RealView of a strided complex expression, or do not exist, as in a column of that view. Run
+// the kernel on a plain copy instead and write the result back.
+template <typename Dest, typename Kernel>
+void run_on_plain_copy(Dest& dst, const Kernel& kernel) {
+  plain_copy_buffer<Dest> buffer;
+  ei_declare_aligned_stack_constructed_variable(typename Dest::Scalar, plain_data, dst.size(), buffer.data());
+  Map<typename Dest::PlainObject> plain(plain_data, dst.rows(), dst.cols());
+  plain = dst;
+  kernel(plain);
+  dst = plain;
+}
+
+// The same for a kernel that updates one triangle: dst is read and written only in its UpLo part.
+template <unsigned int UpLo, typename Dest, typename Kernel>
+void run_on_plain_triangle_copy(Dest& dst, const Kernel& kernel) {
+  plain_copy_buffer<Dest> buffer;
+  ei_declare_aligned_stack_constructed_variable(typename Dest::Scalar, plain_data, dst.size(), buffer.data());
+  Map<typename Dest::PlainObject> plain(plain_data, dst.rows(), dst.cols());
+  plain.template triangularView<UpLo>() = dst.template triangularView<UpLo>();
+  kernel(plain);
+  dst.template triangularView<UpLo>() = plain.template triangularView<UpLo>();
+}
+
 // The caller has already established commutative coefficient multiplication.
 template <int StorageOrder, bool BlasCompatible>
 struct gemv_dense_selector<OnTheLeft, StorageOrder, BlasCompatible> {
@@ -451,7 +495,12 @@ struct gemv_single_column<true, ConjugateLhs, ConjugateRhs> {
 
 template <>
 struct gemv_dense_selector<OnTheRight, ColMajor, true> {
-  template <typename Lhs, typename Rhs, typename Dest>
+  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
+  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
+    run_on_plain_copy(dest, [&](auto& plain) { run(lhs, rhs, plain, alpha); });
+  }
+
+  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
   static inline void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     using LhsScalar = typename Lhs::Scalar;
     using RhsScalar = typename Rhs::Scalar;
@@ -527,7 +576,12 @@ struct gemv_dense_selector<OnTheRight, ColMajor, true> {
 
 template <>
 struct gemv_dense_selector<OnTheRight, RowMajor, true> {
-  template <typename Lhs, typename Rhs, typename Dest>
+  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
+  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
+    run_on_plain_copy(dest, [&](auto& plain) { run(lhs, rhs, plain, alpha); });
+  }
+
+  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
   static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     using LhsScalar = typename Lhs::Scalar;
     using RhsScalar = typename Rhs::Scalar;
