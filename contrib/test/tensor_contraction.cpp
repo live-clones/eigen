@@ -473,6 +473,26 @@ static void test_matrix_transpose_vector() {
   test_matrix_transpose_vector_impl<double, DataLayout>();
 }
 
+template <typename LhsScalar, typename RhsScalar, int DataLayout>
+static void test_mixed_scalars() {
+  using ResScalar = std::complex<float>;
+  Tensor<LhsScalar, 2, DataLayout> lhs(30, 50);
+  Tensor<RhsScalar, 2, DataLayout> rhs(50, 20);
+  lhs.setRandom();
+  rhs.setRandom();
+  const Tensor<ResScalar, 2, DataLayout> clhs = lhs.template cast<ResScalar>(), crhs = rhs.template cast<ResScalar>();
+
+  const Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+  const Tensor<ResScalar, 2, DataLayout> mat = lhs.contract(rhs, dims), mat_ref = clhs.contract(crhs, dims);
+  const Tensor<ResScalar, 1, DataLayout> col = lhs.contract(rhs.chip(3, 1), dims), col_ref = mat_ref.chip(3, 1);
+  const Eigen::array<DimPair, 1> dims1{{DimPair(0, 0)}};
+  const Tensor<ResScalar, 1, DataLayout> row = lhs.chip(7, 0).contract(rhs, dims1), row_ref = mat_ref.chip(7, 0);
+
+  for (Index i = 0; i < mat.size(); ++i) VERIFY_IS_APPROX(mat.data()[i], mat_ref.data()[i]);
+  for (Index i = 0; i < col.size(); ++i) VERIFY_IS_APPROX(col(i), col_ref(i));
+  for (Index i = 0; i < row.size(); ++i) VERIFY_IS_APPROX(row(i), row_ref(i));
+}
+
 template <int DataLayout>
 static void test_tensor_vector() {
   Tensor<float, 3, DataLayout> t_left(7, 13, 17);
@@ -912,6 +932,10 @@ EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_6(test_matrix_vector<RowMajor>());
   CALL_SUBTEST_6(test_matrix_transpose_vector<ColMajor>());
   CALL_SUBTEST_6(test_matrix_transpose_vector<RowMajor>());
+  CALL_SUBTEST_6((test_mixed_scalars<float, std::complex<float>, ColMajor>()));
+  CALL_SUBTEST_6((test_mixed_scalars<float, std::complex<float>, RowMajor>()));
+  CALL_SUBTEST_6((test_mixed_scalars<std::complex<float>, float, ColMajor>()));
+  CALL_SUBTEST_6((test_mixed_scalars<std::complex<float>, float, RowMajor>()));
   CALL_SUBTEST_6(test_tensor_vector<ColMajor>());
   CALL_SUBTEST_6(test_tensor_vector<RowMajor>());
   CALL_SUBTEST_6(test_tensor_vector_reordered<ColMajor>());
