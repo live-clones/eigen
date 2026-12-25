@@ -872,21 +872,41 @@ predux_half(const Packet2Xbf& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xbf pcast<Packet1Xs, Packet1Xbf>(const Packet1Xs& a) {
-  return __riscv_vreinterpret_v_i16m1_bf16m1(a);
-}
-
-template <>
-EIGEN_STRONG_INLINE Packet2Xbf pcast<Packet2Xs, Packet2Xbf>(const Packet2Xs& a) {
-  return __riscv_vreinterpret_v_i16m2_bf16m2(a);
+  return F32ToBf16(__riscv_vfwcvt_f_x_v_f32m2(a, unpacket_traits<Packet1Xs>::size));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xs pcast<Packet1Xbf, Packet1Xs>(const Packet1Xbf& a) {
+  return __riscv_vfncvt_rtz_x_f_w_i16m1(Bf16ToF32(a), unpacket_traits<Packet1Xbf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xbf preinterpret<Packet1Xbf, Packet1Xs>(const Packet1Xs& a) {
+  return __riscv_vreinterpret_v_i16m1_bf16m1(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xs preinterpret<Packet1Xs, Packet1Xbf>(const Packet1Xbf& a) {
   return __riscv_vreinterpret_v_bf16m1_i16m1(a);
 }
 
 template <>
+EIGEN_STRONG_INLINE Packet2Xbf pcast<Packet2Xs, Packet2Xbf>(const Packet2Xs& a) {
+  return F32ToBf16(__riscv_vfwcvt_f_x_v_f32m4(a, unpacket_traits<Packet2Xs>::size));
+}
+
+template <>
 EIGEN_STRONG_INLINE Packet2Xs pcast<Packet2Xbf, Packet2Xs>(const Packet2Xbf& a) {
+  return __riscv_vfncvt_rtz_x_f_w_i16m2(Bf16ToF32(a), unpacket_traits<Packet2Xbf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xbf preinterpret<Packet2Xbf, Packet2Xs>(const Packet2Xs& a) {
+  return __riscv_vreinterpret_v_i16m2_bf16m2(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xs preinterpret<Packet2Xs, Packet2Xbf>(const Packet2Xbf& a) {
   return __riscv_vreinterpret_v_bf16m2_i16m2(a);
 }
 

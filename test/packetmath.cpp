@@ -2803,6 +2803,48 @@ std::enable_if_t<std::is_same<Scalar, float>::value, void> packetmath_flushed_su
 #endif
 }
 
+#if defined(EIGEN_VECTORIZE_RVV10BF16)
+// type_casting_traits leaves int16 <-> bfloat16 unvectorized, so test_cast skips this pair.
+template <typename Packet>
+void packetmath_rvv_bfloat16_short_cast() {
+  using ShortPacket = typename internal::unpacket_traits<Packet>::integer_packet;
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+  bfloat16 input[PacketSize], output[PacketSize];
+  int16_t shorts[PacketSize], result[PacketSize];
+  for (int first = 0; first < 65536; first += PacketSize) {
+    for (int i = 0; i < PacketSize; ++i) {
+      const uint16_t bits = static_cast<uint16_t>(first + i);
+      shorts[i] = numext::bit_cast<int16_t>(bits);
+      input[i] = numext::bit_cast<bfloat16>(bits);
+    }
+
+    internal::pstoreu(output, internal::pcast<ShortPacket, Packet>(internal::ploadu<ShortPacket>(shorts)));
+    for (int i = 0; i < PacketSize; ++i) {
+      VERIFY_IS_EQUAL(numext::bit_cast<uint16_t>(output[i]),
+                      numext::bit_cast<uint16_t>(static_cast<bfloat16>(shorts[i])));
+    }
+    internal::pstoreu(output, internal::preinterpret<Packet>(internal::ploadu<ShortPacket>(shorts)));
+    for (int i = 0; i < PacketSize; ++i) {
+      VERIFY_IS_EQUAL(numext::bit_cast<int16_t>(output[i]), shorts[i]);
+    }
+    internal::pstoreu(result, internal::preinterpret<ShortPacket>(internal::ploadu<Packet>(input)));
+    for (int i = 0; i < PacketSize; ++i) {
+      VERIFY_IS_EQUAL(result[i], shorts[i]);
+    }
+
+    // The conversion to int16 is undefined for NaN and out-of-range values.
+    for (int i = 0; i < PacketSize; ++i) {
+      const float value = static_cast<float>(input[i]);
+      if (!(value >= -32768.0f && value < 32768.0f)) input[i] = bfloat16(0);
+    }
+    internal::pstoreu(result, internal::pcast<Packet, ShortPacket>(internal::ploadu<Packet>(input)));
+    for (int i = 0; i < PacketSize; ++i) {
+      VERIFY_IS_EQUAL(result[i], static_cast<int16_t>(input[i]));
+    }
+  }
+}
+#endif
+
 #if defined(EIGEN_VECTORIZE_RVV10)
 // predux_half halves a packet whose size is a multiple of 8 and returns any other packet unchanged.
 template <typename Scalar, typename Packet>
@@ -4617,6 +4659,11 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_15(packetmath_bfloat16_sqrt_exhaustive<Bf16HalfPacket>(EIGEN_ARCH_ARM != 0));
   CALL_SUBTEST_15(packetmath_bfloat16_sqrt_exhaustive_flushed<Bf16Packet>());
   CALL_SUBTEST_15(packetmath_bfloat16_sqrt_exhaustive_flushed<Bf16HalfPacket>());
+#endif
+
+#if defined(EIGEN_VECTORIZE_RVV10BF16)
+  CALL_SUBTEST_15(packetmath_rvv_bfloat16_short_cast<internal::Packet1Xbf>());
+  CALL_SUBTEST_15(packetmath_rvv_bfloat16_short_cast<internal::Packet2Xbf>());
 #endif
 
 #if defined(EIGEN_VECTORIZE_RVV10)
