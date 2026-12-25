@@ -1696,7 +1696,8 @@ struct DirectEvalScalar {
   float v = 0.0f;
   DirectEvalScalar() = default;
   DirectEvalScalar(float val) : v(val) {}
-  DirectEvalScalar operator+(const DirectEvalScalar& o) const { return DirectEvalScalar(v + o.v); }
+  // GCC 13.3 for AArch64 stops with "unrecognizable insn" in (a + a).contract(b) when this is inlined.
+  EIGEN_DONT_INLINE DirectEvalScalar operator+(const DirectEvalScalar& o) const { return DirectEvalScalar(v + o.v); }
   DirectEvalScalar operator*(const DirectEvalScalar& o) const { return DirectEvalScalar(v * o.v); }
   DirectEvalScalar& operator+=(const DirectEvalScalar& o) {
     v += o.v;
