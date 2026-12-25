@@ -527,8 +527,10 @@ void narrow_pow_test() {
   Index size = 2 * internal::packet_traits<Scalar>::size + 1;
   ArrayX<Scalar> x(size), y(size);
   for (long n : {1L, 2L, 3L, 5L, 7L, 8L, 16L, 100L, 4097L, -1L, -2L, -3L, -8L, -100L}) {
-    // Powers within the normal range of the type: |x|^n in 2^(+-(max_exponent - 2)).
-    double limit = double(std::numeric_limits<Scalar>::max_exponent - 2) / double(numext::abs(n));
+    // Keep repeated squaring in the normal range even on flush-to-zero hardware. Rounding the base,
+    // its optional reciprocal and the products each costs at most epsilon in log2 per factor.
+    const double margin = (n < 0 ? 3.0 : 2.0) * double(NumTraits<Scalar>::epsilon());
+    const double limit = double(std::numeric_limits<Scalar>::max_exponent - 2) / double(numext::abs(n)) - margin;
     for (int i = 0; i < 32; ++i) {
       float base = float(std::exp2(internal::random<double>(-limit, limit)));
       x.setConstant(Scalar(i % 2 ? -base : base));

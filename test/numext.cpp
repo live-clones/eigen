@@ -1615,9 +1615,8 @@ struct check_rsqrt_impl<std::complex<T>> {
   }
 };
 
-// numext::hypot: the IEEE special cases, exact results over the whole exponent range (which covers the scaled branches
-// of the double version and subnormal operands and results), and random operands against a wider reference. float and
-// double are within 1 ulp; other types keep the division-based formula, within 2.
+// Check special cases and accuracy across the exponent range. Only use std::hypot as a reference
+// when long double is wider, since the IBM double-double implementation calls std::hypot itself.
 template <typename T>
 void check_hypot() {
   using Wide = long double;
@@ -1667,23 +1666,77 @@ void check_hypot() {
     }
   }
 
-  // Random significands; the larger operand anywhere in the range, the smaller up to digits + 2 binades below it.
-  const bool wide_reference = std::numeric_limits<Wide>::digits > digits;
-  const int budget = (tight ? 1 : 2) + (wide_reference ? 0 : 1);
+  // The division-based formula misses sqrt(253^2 + 7^2) by 2.55 ulps on IBM double-double.
+  // Use an independent reference since numext::hypot can call std::hypot.
+  {
+    T x = T(253);
+    EIGEN_OPTIMIZATION_BARRIER(x);
+    const T expected = T(253.096819418972549047449709639934959837329445891947L);
+    const T ulp = numext::ldexp(T(1), 8 - digits);
+    VERIFY(numext::abs(numext::hypot(x, T(7)) - expected) <= T(tight ? 1 : 2) * ulp);
+  }
+
+  // The division formula can slightly exceed two ulps for long double.
+  const T budget = tight ? T(1) : T(2.25);
+  const int half_digits = digits / 2;
+  const auto ulp = [&](T value) {
+    int exponent;
+    std::frexp(value, &exponent);
+    return numext::maxi(denorm_min, numext::ldexp(T(1), exponent - digits));
+  };
+  const auto random_integer = [](int bits) {
+    const numext::int64_t first = numext::int64_t(1) << (bits - 1);
+    return T(internal::random<numext::int64_t>(first, 2 * first - 1));
+  };
   for (int iter = 0; iter < 20000; ++iter) {
+    // Pythagorean triples stay exact under power-of-two scaling down to the smallest subnormal unit.
+    {
+      const int bits = internal::random<int>(2, half_digits - 2);
+      const T m = random_integer(bits), n = random_integer(internal::random<int>(1, bits - 1));
+      const int k = internal::random<int>(std::numeric_limits<T>::min_exponent - digits,
+                                          std::numeric_limits<T>::max_exponent - 2 * bits - 2);
+      const T x = numext::ldexp(m * m - n * n, k);
+      const T y = numext::ldexp(T(2) * m * n, k);
+      const T expected = numext::ldexp(m * m + n * n, k);
+      const T h = numext::hypot(x, y);
+      VERIFY(numext::abs(h - expected) <= budget * ulp(expected));
+      VERIFY_IS_EQUAL(numext::hypot(y, -x), h);
+    }
+
+    // x^2 + y^2 and hi^2 are exact. Split h to recover the rounding error from
+    // (x^2 + y^2 - h^2) / (2h) without losing the low bits of h^2.
+    {
+      const int bits = half_digits - 1;
+      const T x = random_integer(bits), y = random_integer(internal::random<int>(1, bits));
+      const int k = internal::random<int>(std::numeric_limits<T>::min_exponent - bits,
+                                          std::numeric_limits<T>::max_exponent - bits - 2);
+      const T h = numext::ldexp(numext::hypot(numext::ldexp(x, k), numext::ldexp(y, k)), -k);
+      VERIFY((numext::isfinite)(h) && h > T(0));
+      int e;
+      std::frexp(h, &e);
+      const T hi = numext::ldexp(numext::rint(numext::ldexp(h, half_digits - e)), e - half_digits);
+      const T lo = h - hi;
+      const T residual = ((x * x + y * y) - hi * hi) - T(2) * hi * lo - lo * lo;
+      VERIFY(numext::abs(residual) <= T(2) * h * (budget * ulp(h)));
+    }
+
+    // With this gap, y^2 / (2x) is less than a quarter ulp of x even for full-width significands.
     const int e = internal::random<int>(std::numeric_limits<T>::min_exponent, std::numeric_limits<T>::max_exponent - 2);
-    const int gap = internal::random<int>(0, digits + 2);
     const T x = numext::ldexp(T(1) + internal::random<T>(T(0), T(1)), e);
+    const int gap = internal::random<int>(half_digits + 3, digits + 2);
     const T y = numext::ldexp(T(1) + internal::random<T>(T(0), T(1)), e - gap);
     const T h = numext::hypot(x, y);
-    const T ref = static_cast<T>(std::hypot(static_cast<Wide>(x), static_cast<Wide>(y)));
-    T lo = ref, hi = ref;
-    for (int i = 0; i < budget; ++i) {
-      lo = numext::nextafter(lo, T(0));
-      hi = numext::nextafter(hi, inf);
-    }
-    VERIFY(h >= lo && h <= hi);
+    VERIFY(numext::abs(h - x) <= budget * ulp(x));
     VERIFY_IS_EQUAL(numext::hypot(y, -x), h);
+
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<Wide>::digits > std::numeric_limits<T>::digits) {
+      const int shift = internal::random<int>(0, digits + 2);
+      const T z = numext::ldexp(T(1) + internal::random<T>(T(0), T(1)), e - shift);
+      const T result = numext::hypot(x, z);
+      const T ref = static_cast<T>(std::hypot(static_cast<Wide>(x), static_cast<Wide>(z)));
+      VERIFY(result >= numext::nextafter(ref, T(0)) && result <= numext::nextafter(ref, inf));
+      VERIFY_IS_EQUAL(numext::hypot(z, -x), result);
+    }
   }
 }
 

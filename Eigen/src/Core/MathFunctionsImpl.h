@@ -158,7 +158,7 @@ struct generic_sqrt_newton_step {
 };
 
 // sqrt(x^2 + y^2) for x, y >= 0. The generic version divides, so that no intermediate over- or underflows; it is
-// within 2 ulps. float and double have their own below.
+// within 2 ulps with correctly rounded IEEE arithmetic. float and double have their own below.
 template <typename RealScalar, typename EnableIf = void>
 struct positive_real_hypot_impl {
   EIGEN_DEVICE_FUNC static constexpr EIGEN_STRONG_INLINE RealScalar run(const RealScalar& x, const RealScalar& y) {
@@ -176,9 +176,19 @@ struct positive_real_hypot_impl {
 };
 
 // Host code only: GPU and SYCL device code keeps the generic version. Double precision is slow or missing there,
-// and neither of the two below has been run on a device. They are partial specializations so that a platform whose
-// types fail the condition falls back to the generic version. Doxygen cannot resolve their scope and stops.
+// and the implementations below have not been tested on devices. The partial specializations let a platform whose
+// types fail the condition fall back to the generic version. Doxygen cannot resolve their scope and stops.
 #if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(EIGEN_SYCL_DEVICE_ONLY) && !defined(EIGEN_PARSED_BY_DOXYGEN)
+#if EIGEN_ARCH_PPC && defined(__LDBL_MANT_DIG__) && (__LDBL_MANT_DIG__ == 106)
+// IBM double-double arithmetic can accumulate more than two ulps of error in the division-based formula.
+template <>
+struct positive_real_hypot_impl<long double> {
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE long double run(const long double& x, const long double& y) {
+    return (std::hypot)(x, y);
+  }
+};
+#endif
+
 // float in double precision, where neither square rounds, over- or underflows: the sum of squares is rounded once
 // before the square root, and the result is the correctly rounded one except for a few inputs in a billion.
 template <typename T>

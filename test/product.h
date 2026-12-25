@@ -281,14 +281,26 @@ void product(const MatrixType& m) {
     RowSquareMatrixType ref(square);
     ColSquareMatrixType ref2(square2);
     ref = res = square;
-    VERIFY_IS_APPROX(res.block(0, 0, 1, rows).noalias() = m1.col(0).transpose() * square.transpose(),
-                     (ref.row(0) = m1.col(0).transpose() * square.transpose()));
-    VERIFY_IS_APPROX(res.block(0, 0, 1, rows).noalias() = m1.block(0, 0, rows, 1).transpose() * square.transpose(),
-                     (ref.row(0) = m1.col(0).transpose() * square.transpose()));
-    VERIFY_IS_APPROX(res.block(0, 0, 1, rows).noalias() = m1.col(0).transpose() * square,
-                     (ref.row(0) = m1.col(0).transpose() * square));
-    VERIFY_IS_APPROX(res.block(0, 0, 1, rows).noalias() = m1.block(0, 0, rows, 1).transpose() * square,
-                     (ref.row(0) = m1.col(0).transpose() * square));
+    const auto check_runtime_row = [&](const auto& rhs) {
+      ref.row(0) = m1.col(0).transpose() * rhs;
+      VERIFY_IS_APPROX(res.block(0, 0, 1, rows).noalias() = m1.col(0).transpose() * rhs, ref.row(0));
+      res.block(0, 0, 1, rows).noalias() = m1.block(0, 0, rows, 1).transpose() * rhs;
+      EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime != Dynamic && !NumTraits<Scalar>::IsComplex) {
+        // The fixed column and dynamic block can sum in different orders. Bound each short real
+        // dot product by twice gamma_k, with unit roundoff epsilon/2, even under cancellation.
+        const double ku = 0.5 * double(rows) * eps;
+        const double factor = 2 * ku / (1 - ku);
+        for (Index j = 0; j < rows; ++j) {
+          const double bound = factor * abs_inner_product(m1.col(0).transpose(), rhs, 0, j);
+          VERIFY((numext::isfinite)(bound));
+          VERIFY(double(numext::abs(res(0, j) - ref(0, j))) <= bound);
+        }
+      } else {
+        VERIFY_IS_APPROX(res.row(0), ref.row(0));
+      }
+    };
+    check_runtime_row(square.transpose());
+    check_runtime_row(square);
     ref2 = res2 = square2;
     VERIFY_IS_APPROX(res2.block(0, 0, 1, cols).noalias() = m1.row(0) * square2.transpose(),
                      (ref2.row(0) = m1.row(0) * square2.transpose()));

@@ -15,6 +15,18 @@
 
 #include "main.h"
 
+// Two summation orders differ by at most 2*gamma_n*sum(abs(x)), including when the sum is near zero.
+// Account for rounding in the accumulated magnitude as well.
+template <typename RealScalar>
+static RealScalar sum_bound(Index n, RealScalar magnitude) {
+  const RealScalar rounding = RealScalar(2 * n) * NumTraits<RealScalar>::epsilon();
+  VERIFY(rounding < RealScalar(1));
+  VERIFY((numext::isfinite)(magnitude));
+  const RealScalar bound = rounding / (RealScalar(1) - rounding) * magnitude;
+  VERIFY((numext::isfinite)(bound));
+  return bound;
+}
+
 template <typename MatrixType>
 void matrixRedux(const MatrixType& m) {
   using Scalar = typename MatrixType::Scalar;
@@ -55,11 +67,8 @@ void matrixRedux(const MatrixType& m) {
     }
   const Scalar mean = s / Scalar(RealScalar(rows * cols));
 
-  // Two summation orders differ by <= 2*gamma_n*sum(abs(x)). Accounting for
-  // rounding in sum_abs gives 2*n*eps/(1-2*n*eps)*sum_abs; n+1 also covers mean's division.
-  const RealScalar rounding = RealScalar(rows * cols + 1) * NumTraits<RealScalar>::epsilon();
-  VERIFY(RealScalar(2) * rounding < RealScalar(1));
-  const RealScalar sum_error = RealScalar(2) * rounding / (RealScalar(1) - RealScalar(2) * rounding) * sum_abs;
+  // Allow one more rounding step for the division in mean().
+  const RealScalar sum_error = sum_bound(m1.size() + 1, sum_abs);
   VERIFY(numext::abs(m1.sum() - s) <= sum_error);
   VERIFY(numext::abs(m1.mean() - mean) <= sum_error / RealScalar(rows * cols));
   VERIFY_IS_APPROX(m1_for_prod.prod(), p);
@@ -93,8 +102,16 @@ void matrixRedux(const MatrixType& m) {
   Index c0 = internal::random<Index>(0, cols - 1);
   Index r1 = internal::random<Index>(r0 + 1, rows) - r0;
   Index c1 = internal::random<Index>(c0 + 1, cols) - c0;
-  VERIFY_IS_APPROX(m1.block(r0, c0, r1, c1).sum(), m1.block(r0, c0, r1, c1).eval().sum());
-  VERIFY_IS_APPROX(m1.block(r0, c0, r1, c1).mean(), m1.block(r0, c0, r1, c1).eval().mean());
+  const auto block_magnitude = [&](Index nr, Index nc) {
+    RealScalar magnitude(0);
+    for (Index j = 0; j < nc; ++j)
+      for (Index i = 0; i < nr; ++i) magnitude += numext::abs(m1(r0 + i, c0 + j));
+    return magnitude;
+  };
+  const auto slice = m1.block(r0, c0, r1, c1);
+  const RealScalar slice_error = sum_bound(slice.size() + 1, block_magnitude(r1, c1));
+  VERIFY(numext::abs(slice.sum() - slice.eval().sum()) <= slice_error);
+  VERIFY(numext::abs(slice.mean() - slice.eval().mean()) <= slice_error / RealScalar(slice.size()));
   VERIFY_IS_APPROX(m1_for_prod.block(r0, c0, r1, c1).prod(), m1_for_prod.block(r0, c0, r1, c1).eval().prod());
   VERIFY_IS_APPROX(m1.block(r0, c0, r1, c1).real().minCoeff(), m1.block(r0, c0, r1, c1).real().eval().minCoeff());
   VERIFY_IS_APPROX(m1.block(r0, c0, r1, c1).real().maxCoeff(), m1.block(r0, c0, r1, c1).real().eval().maxCoeff());
@@ -103,7 +120,9 @@ void matrixRedux(const MatrixType& m) {
   constexpr int R1 = MatrixType::RowsAtCompileTime >= 2 ? MatrixType::RowsAtCompileTime / 2 : 6;
   constexpr int C1 = MatrixType::ColsAtCompileTime >= 2 ? MatrixType::ColsAtCompileTime / 2 : 6;
   if (R1 <= rows - r0 && C1 <= cols - c0) {
-    VERIFY_IS_APPROX((m1.template block<R1, C1>(r0, c0).sum()), m1.block(r0, c0, R1, C1).sum());
+    const auto block = m1.block(r0, c0, R1, C1);
+    const Scalar fixed_sum = m1.template block<R1, C1>(r0, c0).sum();
+    VERIFY(numext::abs(fixed_sum - block.sum()) <= sum_bound(block.size() + 1, block_magnitude(R1, C1)));
   }
 
   // test empty objects
@@ -346,19 +365,22 @@ void redux_block_boundary() {
 // depending on stride and packet size.
 template <typename Scalar>
 void redux_strided() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
   const Index n = 64;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   Vec data = Vec::Random(2 * n);
   // Map with inner stride of 2 — every other element
   Map<Vec, 0, InnerStride<2>> strided(data.data(), n);
   Scalar ref_sum(0);
-  typename NumTraits<Scalar>::Real ref_min = numext::real(strided(0)), ref_max = numext::real(strided(0));
+  RealScalar sum_abs(0);
+  RealScalar ref_min = numext::real(strided(0)), ref_max = numext::real(strided(0));
   for (Index k = 0; k < n; ++k) {
     ref_sum += strided(k);
+    sum_abs += numext::abs(strided(k));
     ref_min = (std::min)(ref_min, numext::real(strided(k)));
     ref_max = (std::max)(ref_max, numext::real(strided(k)));
   }
-  VERIFY_IS_APPROX(strided.sum(), ref_sum);
+  VERIFY(numext::abs(strided.sum() - ref_sum) <= sum_bound(n, sum_abs));
   VERIFY_IS_APPROX(strided.real().minCoeff(), ref_min);
   VERIFY_IS_APPROX(strided.real().maxCoeff(), ref_max);
 
@@ -367,9 +389,14 @@ void redux_strided() {
   Mat m = Mat::Random(16, 16);
   for (Index bsz = 1; bsz <= 8; bsz *= 2) {
     Scalar block_sum(0);
-    for (Index j = 0; j < bsz; ++j)
-      for (Index i = 0; i < bsz; ++i) block_sum += m(1 + i, 1 + j);
-    VERIFY_IS_APPROX(m.block(1, 1, bsz, bsz).sum(), block_sum);
+    RealScalar block_sum_abs(0);
+    for (Index j = 0; j < bsz; ++j) {
+      for (Index i = 0; i < bsz; ++i) {
+        block_sum += m(1 + i, 1 + j);
+        block_sum_abs += numext::abs(m(1 + i, 1 + j));
+      }
+    }
+    VERIFY(numext::abs(m.block(1, 1, bsz, bsz).sum() - block_sum) <= sum_bound(bsz * bsz, block_sum_abs));
   }
 }
 
