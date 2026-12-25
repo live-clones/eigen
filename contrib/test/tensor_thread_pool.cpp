@@ -1092,8 +1092,9 @@ enum class ContractionPath { ParallelPack, ThreadLocalPack, ShardByInnerDim };
 
 // The path depends on the cache sizes, so the tests that check it pin them to typical x86 values.
 struct ScopedCacheSizes {
-  ScopedCacheSizes() : l1(l1CacheSize()), l2(l2CacheSize()), l3(l3CacheSize()) {
-    setCpuCacheSizes(32 * 1024, 1024 * 1024, 32 * 1024 * 1024);
+  explicit ScopedCacheSizes(std::ptrdiff_t new_l2 = 1024 * 1024, std::ptrdiff_t new_l3 = 32 * 1024 * 1024)
+      : l1(l1CacheSize()), l2(l2CacheSize()), l3(l3CacheSize()) {
+    setCpuCacheSizes(32 * 1024, new_l2, new_l3);
   }
   ~ScopedCacheSizes() { setCpuCacheSizes(l1, l2, l3); }
   std::ptrdiff_t l1, l2, l3;
@@ -1178,6 +1179,53 @@ static void test_multithread_contraction_require_initialization(Index m, Index k
   }
   VERIFY_IS_EQUAL(TrackedScalar::unconstructed_assignments.load(), 0);
   VERIFY_IS_EQUAL(TrackedScalar::instances.load(), 0);
+}
+
+// Issue #3436: with full queues, ThreadPool::Schedule() runs a task in place, so the next slice can be packed while the
+// kernels of the current one still need their thread-local packed block.
+template <int DataLayout, bool Async>
+static void test_contraction_with_full_queues(Index m, Index k, Index n) {
+  using DimPair = typename Tensor<float, 1>::DimensionPair;
+  // Small L2 and L3 caches, so that these shapes pack the sharded operand into thread-local blocks.
+  const ScopedCacheSizes cache_sizes(256 * 1024, 1024 * 1024);
+
+  // Small integers, so that all sums are exact.
+  Tensor<float, 2, DataLayout> left(m, k);
+  Tensor<float, 2, DataLayout> right(k, n);
+  for (Index i = 0; i < left.size(); ++i) left.data()[i] = static_cast<float>(i % 17 - 8);
+  for (Index i = 0; i < right.size(); ++i) right.data()[i] = static_cast<float>(i % 13 - 6);
+  Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+  const Tensor<float, 2, DataLayout> expected = left.contract(right, dims);
+  Tensor<float, 2, DataLayout> result(m, n);
+
+  const int num_threads = 4;
+  Eigen::Notification release;
+  Eigen::Barrier blocked(num_threads);
+  TestAllocator test_allocator;
+  PoolDevice pool(num_threads, &test_allocator);
+  // Block the workers and fill their queues, so that every task of the contraction runs inside Schedule().
+  for (int i = 0; i < num_threads; ++i) {
+    pool.pool.Schedule([&]() {
+      blocked.Notify();
+      release.Wait();
+    });
+  }
+  blocked.Wait();
+  const int queue_capacity = 1024;
+  for (int i = 0; i < num_threads; ++i) {
+    for (int j = 0; j < queue_capacity; ++j) pool.pool.ScheduleWithHint([]() {}, i, i + 1);
+  }
+
+  pool.assign<Async>(result, left.contract(right, dims));
+  release.Notify();
+
+  // A thread-local block can be overwritten only in ContractionPath::ThreadLocalPack, identified by its two
+  // allocations, and with more than one k slice. The slices then also share global packed blocks of the sharded
+  // operand, which are much larger than the thread-local ones.
+  VERIFY_IS_EQUAL(test_allocator.alloc_count(), 2);
+  const size_t sharded_bytes = static_cast<size_t>(k) * static_cast<size_t>(numext::maxi(m, n)) * sizeof(float);
+  VERIFY(test_allocator.alloc_bytes() > sharded_bytes / 4);
+  for (Index i = 0; i < result.size(); ++i) VERIFY_IS_EQUAL(result.data()[i], expected.data()[i]);
 }
 
 // A TestAllocator whose throw_countdown-th allocation on TrackedScalar::test_thread throws.
@@ -2006,11 +2054,19 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_5((test_multithread_contraction_agrees_with_singlethread<RowMajor, false>()));
   CALL_SUBTEST_5((test_multithread_contraction_with_output_kernel<ColMajor, false>()));
   CALL_SUBTEST_5((test_multithread_contraction_with_output_kernel<RowMajor, false>()));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<ColMajor, false>(16, 700, 8000)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<ColMajor, false>(8000, 700, 16)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<RowMajor, false>(16, 700, 8000)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<RowMajor, false>(8000, 700, 16)));
 
   CALL_SUBTEST_6((test_multithread_contraction_agrees_with_singlethread<ColMajor, true>()));
   CALL_SUBTEST_6((test_multithread_contraction_agrees_with_singlethread<RowMajor, true>()));
   CALL_SUBTEST_6((test_multithread_contraction_with_output_kernel<ColMajor, true>()));
   CALL_SUBTEST_6((test_multithread_contraction_with_output_kernel<RowMajor, true>()));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<ColMajor, true>(16, 700, 8000)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<ColMajor, true>(8000, 700, 16)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<RowMajor, true>(16, 700, 8000)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<RowMajor, true>(8000, 700, 16)));
   CALL_SUBTEST_6(test_async_contraction_eval_subexprs_dedup<ColMajor>());
   CALL_SUBTEST_6(test_async_contraction_eval_subexprs_dedup<RowMajor>());
 
