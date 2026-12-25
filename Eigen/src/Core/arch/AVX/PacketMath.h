@@ -2549,11 +2549,15 @@ EIGEN_STRONG_INLINE Packet8bf F32ToBf16(const Packet8f& a) {
   // input = input >> 16;
   lo = _mm_srli_epi32(lo, 16);
   hi = _mm_srli_epi32(hi, 16);
-  // Check NaN before converting back to bf16
-  __m256 mask = _mm256_cmp_ps(a, a, _CMP_ORD_Q);
+  // Test for NaN on the integer bits: the true lanes of a float compare mask are NaNs, which clang 19+ can turn into
+  // poison under -ffast-math when the mask is split with float-typed intrinsics.
+  __m128i abs_mask = _mm_set1_epi32(0x7fffffff);
+  __m128i inf = _mm_set1_epi32(0x7f800000);
+  __m128i lo_is_nan = _mm_cmpgt_epi32(_mm_and_si128(_mm256_extractf128_si256(input, 0), abs_mask), inf);
+  __m128i hi_is_nan = _mm_cmpgt_epi32(_mm_and_si128(_mm256_extractf128_si256(input, 1), abs_mask), inf);
   __m128i nan = _mm_set1_epi32(0x7fc0);
-  lo = _mm_blendv_epi8(nan, lo, _mm_castps_si128(_mm256_castps256_ps128(mask)));
-  hi = _mm_blendv_epi8(nan, hi, _mm_castps_si128(_mm256_extractf128_ps(mask, 1)));
+  lo = _mm_blendv_epi8(lo, nan, lo_is_nan);
+  hi = _mm_blendv_epi8(hi, nan, hi_is_nan);
   // output = numext::bit_cast<uint16_t>(input);
   return _mm_packus_epi32(lo, hi);
 #endif

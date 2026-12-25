@@ -11,12 +11,16 @@
 // inputs are built from raw bits and the expectations from the exponent and mantissa fields in integer arithmetic,
 // so nothing here can fold under -ffast-math: bfloat16_classification_fastmath compiles this file with that flag,
 // under which a classification of the widened float folds to "not NaN, not inf, finite".
+//
+// The array casts to and from float are checked the same way, since the other bfloat16 packet operations round trip
+// through them.
 
 #include "main.h"
 
 namespace {
 
 using Eigen::numext::uint16_t;
+using Eigen::numext::uint32_t;
 
 struct Classification {
   bool is_inf, is_nan, is_finite;
@@ -109,10 +113,41 @@ void bfloat16_array_classification() {
   }
 }
 
+EIGEN_DONT_INLINE void cast_to_float(const ArrayType& in, ArrayXf& out) { out = in.cast<float>(); }
+
+EIGEN_DONT_INLINE void cast_to_bfloat16(const ArrayXf& in, ArrayType& out) { out = in.cast<bfloat16>(); }
+
+void bfloat16_array_casts() {
+  ArrayType all(0x10000), result;
+  for (Index i = 0; i < all.size(); ++i) all[i] = from_bits(int(i));
+  ArrayXf floats;
+  cast_to_float(all, floats);
+  cast_to_bfloat16(floats, result);
+  for (Index i = 0; i < all.size(); ++i) {
+    if (classify(static_cast<uint16_t>(i)).is_nan) continue;
+    VERIFY_IS_EQUAL(bits_of(result[i]), static_cast<uint16_t>(i));
+  }
+
+  // Round to nearest even just below, at and just above the halfway point.
+  for (uint32_t low : {0x7fffu, 0x8000u, 0x8001u}) {
+    for (Index i = 0; i < floats.size(); ++i) {
+      floats[i] = numext::bit_cast<float>((static_cast<uint32_t>(i) << 16) | low);
+    }
+    cast_to_bfloat16(floats, result);
+    for (Index i = 0; i < floats.size(); ++i) {
+      const uint32_t bits = (static_cast<uint32_t>(i) << 16) | low;
+      if ((bits & 0x7fffffffu) > 0x7f800000u) continue;  // NaN
+      const bool round_up = low > 0x8000u || (low == 0x8000u && (i & 1) != 0);
+      VERIFY_IS_EQUAL(bits_of(result[i]), static_cast<uint16_t>((bits >> 16) + round_up));
+    }
+  }
+}
+
 }  // namespace
 
 EIGEN_DECLARE_TEST(bfloat16_classification) {
   CALL_SUBTEST(bfloat16_scalar_classification());
   CALL_SUBTEST(bfloat16_packet_classification());
   CALL_SUBTEST(bfloat16_array_classification());
+  CALL_SUBTEST(bfloat16_array_casts());
 }
