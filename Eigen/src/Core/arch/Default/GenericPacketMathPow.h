@@ -727,7 +727,7 @@ struct binary_exponent_scaling {
     return exponent_bits_sub(two_bias_plus_one, exponent_bits);
   }
 
-  // x * 2^e for the scaled power, whose |x| lies within 2^(+-62): beyond the clamp the result is infinite or zero
+  // x * 2^e for the scaled power, whose |x| is below 2^62: beyond the clamp the result is infinite or zero
   // either way, and the scalar pldexp converts the exponent to int. Below kZeroBelow the result rounds to zero,
   // which multiplying by zero gives exactly, whereas pldexp would underflow through several subnormal
   // intermediates, each a microcode assist on x86.
@@ -816,40 +816,20 @@ struct repeated_squaring_ops {
     Packet out = por(pcmp_lt(pmul(abs_x, bound), pset1<Packet>(Scalar(1))), pcmp_lt_or_nan(bound, abs_x));
     return !predux_any(out);
   }
-  // The double word of m or of 1/m = q + (1 - q*m)/m, where 1 - q*m is formed from the exact product
-  // q*m = p_hi + p_lo (1 - p_hi is exact as p_hi is within rounding of 1); renormalizing makes hi the correctly
-  // rounded reciprocal.
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void power_base(const Packet& m, bool reciprocal, Packet& hi,
-                                                               Packet& lo) {
-    if (!reciprocal) {
-      hi = m;
-      lo = pzero(m);
-      return;
-    }
-    Packet cst_pos_one = pset1<Packet>(Scalar(1));
-    Packet q = pdiv(cst_pos_one, m);
-    Packet p_hi, p_lo;
-    twoprod(q, m, p_hi, p_lo);
-    fast_twosum(q, pdiv(psub(psub(cst_pos_one, p_hi), p_lo), m), hi, lo);
-  }
   template <typename Count>
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE State base(const Packet& x, bool reciprocal, bool scaled, const Count&) {
     State b;
+    b.lo = pzero(x);
     if (!scaled) {
-      power_base(x, reciprocal, b.hi, b.lo);
+      b.hi = x;
       b.exponent = pzero(x);
       b.special = x;
       return b;
     }
     Packet lift, scale;
     Scaling::input_scale(x, lift, scale, b.exponent);
-    power_base(pmul(pmul(x, lift), scale), reciprocal, b.hi, b.lo);
-    if (reciprocal) {
-      b.exponent = pnegate(b.exponent);
-      b.special = pdiv(pset1<Packet>(Scalar(1)), x);
-    } else {
-      b.special = x;
-    }
+    b.hi = pmul(pmul(x, lift), scale);
+    b.special = reciprocal ? pdiv(pset1<Packet>(Scalar(1)), x) : x;
     return b;
   }
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void multiply(State& y, const State& b) {
@@ -864,15 +844,23 @@ struct repeated_squaring_ops {
     y.lo = pmul(y.lo, scale);
     y.exponent = padd(y.exponent, e);
   }
+  // 1/(hi + lo) = q + e*q with q = 1/hi and e = 1 - q*(hi + lo), where 1 - p_hi is exact as p_hi is within rounding
+  // of 1.
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void invert(State& y, bool) {
+    Packet cst_pos_one = pset1<Packet>(Scalar(1));
+    Packet q = pdiv(cst_pos_one, y.hi);
+    Packet p_hi, p_lo;
+    twoprod(q, y.hi, p_hi, p_lo);
+    Packet e = psub(psub(psub(cst_pos_one, p_hi), p_lo), pmul(q, y.lo));
+    fast_twosum(q, pmul(e, q), y.hi, y.lo);
+    y.exponent = pnegate(y.exponent);
+  }
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet result(const Packet&, const State& y, const State& b, bool odd,
                                                              bool scaled) {
     if (!scaled) return y.hi;
     Packet use_special = por(pisnan(y.hi), pcmp_eq(y.hi, pzero(y.hi)));
     return pselect(use_special, odd ? b.special : pabs(b.special), Scaling::scale_result(y.hi, y.exponent));
   }
-  // With a scaled |base| in [1/4, 4) a step at most cubes the magnitude bound, so four steps keep it within 2^(+-62)
-  // and the residuals, u times smaller, normal.
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE int renormalization_steps(const Scalar&) { return 4; }
   // Zero, infinite and NaN bases are resolved by the special value in result().
   struct SpecialBases {
     static constexpr bool any = false;
@@ -1001,23 +989,12 @@ struct repeated_squaring_ops<Packet, true> {
   }
   // A complex power has no single-operation form for the scalar path to round differently.
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool any_below_normal(const Packet&, const Packet&) { return false; }
-  // Four steps between renormalizations let the power fall to 2^-62 of the scale when the base is a reciprocal in
-  // [1/4, 1/2), and the smaller component, of order r = |s/L| times the power, keeps normal residuals only for
-  // r >= 2^(min_exponent - 1 + digits + 62). Below that the base is separated (see base()), and first order is
-  // exact to within (n r)^2 / 2 <= u/4 for |n| <= 2^kFirstOrderLog2Limit: every n for double, 2^25 for float.
-  // Larger n renormalize at every step instead, which keeps the power above 2^-6 (a step from [2, 4), or from the
-  // base itself) and lets the separation drop 56 binades, where first order holds for any n.
-  static constexpr int kMinExponent = numext::numeric_limits<Real>::min_exponent;
-  static constexpr int kDigits = numext::numeric_limits<Real>::digits;
-  static constexpr int kSeparationExponent = kMinExponent + kDigits + 64;
-  static constexpr int kFirstOrderLog2Limit = (1 - kDigits - 2 * kSeparationExponent) / 2;
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool every_step(const Real& count) {
-    return kFirstOrderLog2Limit < 64 &&
-           count > Real(numext::uint64_t(1) << (kFirstOrderLog2Limit < 64 ? kFirstOrderLog2Limit : 0));
-  }
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE int renormalization_steps(const Real& count) {
-    return every_step(count) ? 1 : 4;
-  }
+  // The scaled power never falls below 2 in magnitude, like its base, whose larger component L is in [2, 4), so a
+  // smaller component s >= 2^kSeparationExponent keeps normal residuals through the loop and through invert(). Below
+  // that the base is separated (see base()): with |s / L| < 2^(kSeparationExponent - 1), first order is exact to within
+  // (n s / L)^2 / 2 < u/4 for every n < 2^64.
+  static constexpr int kSeparationExponent =
+      numext::numeric_limits<Real>::min_exponent + numext::numeric_limits<Real>::digits + 8;
   // Whether every lane's max(|re|, |im|), and min(|re|, |im|) unless zero, lie within [1/bound, bound], where the
   // power and its residuals stay normal without scaling. A zero component stays exactly zero in every power.
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool in_range(const Packet& x, const R& bound) {
@@ -1037,8 +1014,10 @@ struct repeated_squaring_ops<Packet, true> {
     Components::split(x, re, im);
     b.negative = reciprocal;
     b.any_zero = Components::any_zero(x);
+    b.re_lo = b.im_lo = pzero(re);
     if (!scaled) {
-      power_base(re, im, reciprocal, b);
+      b.re_hi = re;
+      b.im_hi = im;
       b.exponent = pzero(re);
       return b;
     }
@@ -1048,10 +1027,9 @@ struct repeated_squaring_ops<Packet, true> {
     // Both components take the larger one's scale, under which a nonzero smaller component s far below the larger
     // one L would lose its residuals (see kSeparationExponent). Then z = L (1 + delta) with |delta| tiny and
     // z^n = L^n (1 + n delta) to working precision: the power runs on L alone and result() adds L^n n delta, with
-    // delta = i b/a, or a/(bi) = -i a/b, and -delta for the reciprocal base.
-    int separation_exponent = every_step(Real(m)) ? kSeparationExponent - 56 : kSeparationExponent;
+    // delta = i b/a, or a/(bi) = -i a/b, and -delta for a negative exponent.
     R separation =
-        pset1frombits<R>(typename Scaling::Bits(Scaling::kBias + separation_exponent) << Scaling::kMantissaBits);
+        pset1frombits<R>(typename Scaling::Bits(Scaling::kBias + kSeparationExponent) << Scaling::kMantissaBits);
     R zero = pzero(wr);
     R re_separated = pandnot(pcmp_lt(pabs(wr), separation), pcmp_eq(re, zero));
     R im_separated = pandnot(pcmp_lt(pabs(wi), separation), pcmp_eq(im, zero));
@@ -1064,7 +1042,7 @@ struct repeated_squaring_ops<Packet, true> {
       // The count n is a double word too, as Real(n) is inexact beyond 2^digits: its leading digits, which Real
       // holds exactly, and the rest.
       numext::uint64_t n = numext::uint64_t(m);
-      numext::uint64_t unit = highest_set_bit(n) >> (kDigits - 1);
+      numext::uint64_t unit = highest_set_bit(n) >> (numext::numeric_limits<Real>::digits - 1);
       numext::uint64_t n_hi = unit > 1 ? n & ~(unit - 1) : n;
       R count_hi = pset1<R>(Real(n_hi)), count_lo = pset1<R>(Real(n - n_hi));
       R count_scale = Scaling::inverse_scale(count_hi, count_exponent);
@@ -1088,35 +1066,9 @@ struct repeated_squaring_ops<Packet, true> {
       wr = pselect(re_separated, zero, wr);
       wi = pselect(im_separated, zero, wi);
     }
-    power_base(wr, wi, reciprocal, b);
-    if (reciprocal) b.exponent = pnegate(b.exponent);
+    b.re_hi = wr;
+    b.im_hi = wi;
     return b;
-  }
-  // The double words of w or of 1/w = q + e*q with q = conj(w)/|w|^2 and e = 1 - q*w = er - t i. The norm cannot
-  // over- or underflow for max(|wr|, |wi|) in [2, 4) or within the unscaled range, and the few ulps of error in q
-  // are what the residual corrects: e is of order u and is formed from exact products so that e*q carries the
-  // correction to order u^2. 1 - s_hi is exact as s_hi is within rounding of 1. e is the residual of the rounded q, so
-  // q must not be fused into the sums that apply the correction.
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void power_base(const R& wr, const R& wi, bool reciprocal, State& b) {
-    b.re_lo = b.im_lo = pzero(wr);
-    if (!reciprocal) {
-      b.re_hi = wr;
-      b.im_hi = wi;
-      return;
-    }
-    R inv = pdiv(pset1<R>(typename NumTraits<Scalar>::Real(1)), pmadd(wr, wr, pmul(wi, wi)));
-    R qr = unfused_product(wr, inv), qi = pnegate(unfused_product(wi, inv));
-    R a_hi, a_lo, c_hi, c_lo, s_hi, s_lo, t_hi, t_lo;
-    twoprod(qr, wr, a_hi, a_lo);
-    twoprod(qi, wi, c_hi, c_lo);
-    twodiff(a_hi, a_lo, c_hi, c_lo, s_hi, s_lo);
-    twoprod(qr, wi, a_hi, a_lo);
-    twoprod(qi, wr, c_hi, c_lo);
-    twosum(a_hi, a_lo, c_hi, c_lo, t_hi, t_lo);
-    R er = psub(psub(pset1<R>(typename NumTraits<Scalar>::Real(1)), s_hi), s_lo);
-    R t = padd(t_hi, t_lo);
-    fast_twosum(qr, pmadd(er, qr, pmul(t, qi)), b.re_hi, b.re_lo);
-    fast_twosum(qi, pmsub(er, qi, pmul(t, qr)), b.im_hi, b.im_lo);
   }
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void square(State& y) {
     R a_hi, a_lo, c_hi, c_lo, p_hi, p_lo;
@@ -1146,6 +1098,30 @@ struct repeated_squaring_ops<Packet, true> {
     y.im_hi = pmul(y.im_hi, scale);
     y.im_lo = pmul(y.im_lo, scale);
     y.exponent = padd(y.exponent, e);
+  }
+  // 1/y = q + e*q with q = conj(w)/|w|^2 = qr - qi i for w = y_hi, and e = 1 - q*y = er - t i, of order u and formed
+  // from exact products. |w|^2 cannot over- or underflow for a renormalized or an unscaled power. Up to terms in y_lo:
+  //   er = 1 - (a + c), a = qr*wr >= 0, c = qi*wi >= 0: a + c is within a few ulps of 1, so 1 - s_hi is exact.
+  //   t = b - d, b = qr*wi, d = qi*wr: within a factor of 2 of each other or both zero, so b_hi - d_hi is exact.
+  // e is the residual of the rounded q, so q must not be fused into the sums that apply the correction.
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void invert(State& y, bool scaled) {
+    if (scaled) renormalize(y);
+    R one = pset1<R>(Real(1)), wr = y.re_hi, wi = y.im_hi;
+    R inv = pdiv(one, pmadd(wr, wr, pmul(wi, wi)));
+    R qr = unfused_product(wr, inv), qi = unfused_product(wi, inv);
+    R a_hi, a_lo, b_hi, b_lo, c_hi, c_lo, d_hi, d_lo, s_hi, s_lo;
+    twoprod(qr, wr, a_hi, a_lo);
+    twoprod(qi, wi, c_hi, c_lo);
+    twoprod(qr, wi, b_hi, b_lo);
+    twoprod(qi, wr, d_hi, d_lo);
+    fast_twosum(pmax(a_hi, c_hi), pmin(a_hi, c_hi), s_hi, s_lo);
+    R er_lo = padd(padd(a_lo, c_lo), pmadd(qr, y.re_lo, pmul(qi, y.im_lo)));
+    R t_lo = padd(psub(b_lo, d_lo), pmsub(qr, y.im_lo, pmul(qi, y.re_lo)));
+    R er = psub(psub(psub(one, s_hi), s_lo), er_lo);
+    R t = padd(psub(b_hi, d_hi), t_lo);
+    fast_twosum(qr, pmsub(er, qr, pmul(t, qi)), y.re_hi, y.re_lo);
+    fast_twosum(pnegate(qi), pnmsub(er, qi, pmul(t, qr)), y.im_hi, y.im_lo);
+    y.exponent = pnegate(y.exponent);
   }
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet result(const Packet& x, const State& y, const State& b, bool odd,
                                                              bool scaled) {
@@ -1279,18 +1255,22 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet int_pow_double_word(const Packet& x
   // normal: |x^n| <= 2^budget < max and u * |x^n| >= 2^(min_exponent - 1), the smallest normal, so the loop
   // needs neither scaling nor exponents and the result is hi itself. A complex base is tested on both nonzero
   // components, as every term a^k b^(n-k) of its power must stay normal too; its magnitude exceeds the larger one
-  // by up to sqrt(2), so B is one less to absorb sqrt(2)^n (an exhausted budget therefore admits nothing), and its
-  // reciprocal forms |w|^2, which bounds B by half the exponent range. Zero, infinity and NaN fail the test.
+  // by up to sqrt(2), so B is one less to absorb sqrt(2)^n (an exhausted budget therefore admits nothing). Its
+  // reciprocal power forms the norm |x^n|^2 <= 2^(2 kNormBudget), and has a smaller component of at least about
+  // |s / L| |L|^-n >= 2^(-(n + 2) B), which must keep its residual normal too. Zero, infinity and NaN fail the test.
   using Real = typename NumTraits<Scalar>::Real;
   using RealBits = std::make_unsigned_t<typename make_integer<Real>::type>;
   constexpr int kBudget = -(numext::numeric_limits<Real>::min_exponent + numext::numeric_limits<Real>::digits);
   constexpr int kMantissaBits = numext::numeric_limits<Real>::digits - 1;
   constexpr RealBits kBiasBits = RealBits(numext::numeric_limits<Real>::max_exponent - 1);
-  int b = numext::uint64_t(m) > numext::uint64_t(kBudget) ? 0 : kBudget / int(m);
-  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex)
-    b = numext::mini(b - 1, (numext::numeric_limits<Real>::max_exponent - 1) / 2);
-  // A flushing packet always scales: the budget keeps the unscaled power normal, but not all of its residuals, nor the
-  // components and the norm of a complex reciprocal.
+  constexpr int kNormBudget = (numext::numeric_limits<Real>::max_exponent - 1) / 2;
+  int n = numext::uint64_t(m) > numext::uint64_t(kBudget) ? kBudget + 1 : int(m);
+  int b = kBudget / n;
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+    if (negative) b = numext::mini(kNormBudget / n, kBudget / (n + 2));
+    b -= 1;
+  }
+  // A flushing packet always scales: the budget keeps the unscaled power normal, but not all of its residuals.
   EIGEN_IF_CONSTEXPR (flushes_subnormals<Packet>::value) b = -1;
   typename Ops::Bound bound =
       pset1frombits<typename Ops::Bound>(RealBits(kBiasBits + RealBits(b < 0 ? 0 : b)) << kMantissaBits);
@@ -1302,16 +1282,20 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet int_pow_double_word(const Packet& x
 
   typename Ops::State base = Ops::base(x_regular, negative, scaled, m);
   typename Ops::State y = base;
-  int renormalization_steps = Ops::renormalization_steps(Real(m));
+  // The scaled base and a renormalized power, whose larger component is in [2, 4), are below 2^c for c = 2, or 2.5 if
+  // complex. A step takes |y| < 2^e to |y| < 2^(2 e + c), so four steps keep |y| below 2^62, or 2^78 if complex.
+  constexpr int kRenormalizationSteps = 4;
   int steps_since_renormalization = 0;
   for (AbsExponentType bit = top >> 1; bit != 0; bit >>= 1) {
     Ops::square(y);
     if ((m & bit) != 0) Ops::multiply(y, base);
-    if (scaled && ++steps_since_renormalization == renormalization_steps) {
+    if (scaled && ++steps_since_renormalization == kRenormalizationSteps) {
       Ops::renormalize(y);
       steps_since_renormalization = 0;
     }
   }
+  // Not (1/x)^n, which would multiply the relative error of the double word 1/x, of order u^2, by n.
+  if (negative) Ops::invert(y, scaled);
   return Ops::with_special_bases(Ops::result(x_regular, y, base, odd, scaled), special, negative);
 }
 

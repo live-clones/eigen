@@ -89,6 +89,14 @@ void check_real_pow(const std::vector<Scalar>& bases, const std::vector<long>& e
   }
 }
 
+// An exponent n < 0 that is a multiple of 4 and exact in double, with 20 leading ones for k = 1, for which
+// (1 - k u)^n is about e^64 for float and e^512 for double.
+template <typename Scalar>
+long long large_negative_exponent(int k) {
+  constexpr int shift = std::is_same<Scalar, float>::value ? 10 : 42;
+  return -((((1LL << 20) - 1) / k) << shift);
+}
+
 template <typename Scalar>
 void real_pow_test() {
   // Exponents on both sides of the squaring cutoffs: the plain-squaring range [-3, 7] of other scalar types, the
@@ -183,6 +191,17 @@ void real_pow_test() {
     check_real_pow<Scalar, int>(bases, huge_exponents, 3.0);
     for (long n : huge_exponents)
       if (n == long(Scalar(n))) check_real_pow<Scalar, Scalar>(bases, {n}, 3.0);
+  }
+  // Large negative exponents of x = 1 - k u with odd k, where the low word of 1/x is about -u, half an ulp: a power of
+  // 1/x would carry its relative error of order u^2 times |n|.
+  EIGEN_IF_CONSTEXPR (has_double_word) {
+    for (int k : {1, 3, 5}) {
+      const Scalar base = Scalar(1) - Scalar(k) * (NumTraits<Scalar>::epsilon() / Scalar(2));
+      const long long n = large_negative_exponent<Scalar>(k);
+      const Scalar reference = Scalar(std::pow(double(base), double(n)));
+      ArrayX<Scalar> y = ArrayX<Scalar>::Constant(2 * internal::packet_traits<Scalar>::size + 1, base).pow(n);
+      for (Index i = 0; i < y.size(); ++i) VERIFY(within_ulps(y(i), reference, 2.0));
+    }
   }
   // Exceptional values and signed zeros, exactly as std::pow.
   {
@@ -304,6 +323,14 @@ void complex_pow_test() {
     VERIFY((z.pow(4) == Complex(-4, 0)).all());
     VERIFY((z.pow(-2) == Complex(0, Real(-0.5))).all());
     VERIFY((z.pow(-4) == Complex(Real(-0.25), 0)).all());
+    // The packets and the scalar tail agree on the sign of an imaginary part that cancels to zero.
+    for (int n : {4, 8, 12, -4, -8, -12}) {
+      ArrayX<Complex> y = z.pow(n);
+      for (Index k = 0; k < size; ++k) {
+        VERIFY(numext::imag(y(k)) == Real(0));
+        VERIFY_IS_EQUAL(bool(numext::signbit(numext::imag(y(k)))), bool(numext::signbit(numext::imag(y(0)))));
+      }
+    }
     VERIFY((z.pow(0) == Complex(1, 0)).all());
     VERIFY((z.pow(1) == Complex(1, 1)).all());
     // (1+i)^(8k+7) = 2^(4k+3) (1 - i): exact, with a magnitude of sqrt(2) times a finite component. The unscaled
@@ -369,13 +396,15 @@ void complex_pow_test() {
   }
   // Separated components near |z| = 1, with a large |n|: (a + bi)^n = a^n (1 + i n b/a) and
   // (b + ai)^n = i^n a^n (1 - i n b/a) to working precision, both components to double-word accuracy. The smaller
-  // component is subnormal, or normal but small enough that a negative power, which shrinks between
-  // renormalizations, would take its residuals below the normal range.
+  // component is subnormal, normal with residuals below the normal range, around the separation threshold, or far above
+  // it. The threshold, 2^(min_exponent + digits + 8) for a larger component in [2, 4), is half that for a in [1, 2).
   const Complex i_powers[4] = {Complex(1, 0), Complex(0, 1), Complex(-1, 0), Complex(0, -1)};
-  for (int b_exponent : {std::numeric_limits<Real>::min_exponent - 6, std::numeric_limits<Real>::min_exponent + 4}) {
+  constexpr int lowest = std::numeric_limits<Real>::min_exponent;
+  constexpr int threshold = lowest + std::numeric_limits<Real>::digits + 7;
+  for (int b_exponent : {lowest - 6, lowest + 4, threshold - 1, threshold, threshold + 1, threshold + 40}) {
     Real a = Real(1) + Real(std::ldexp(1.0, -10));
     Real b = Real(std::ldexp(1.0, b_exponent));
-    for (long n : {100L, 101L, 1000L, 1003L, -99L, -100L, -1000L, -1001L}) {
+    for (long n : {3L, 100L, 101L, 1000L, 1003L, -3L, -99L, -100L, -1000L, -1001L}) {
       if (!has_complex_reference<Real>(n)) continue;
       Real power = numext::real(reference_complex_pow(Complex(a), n));
       Real term = Real(n) * numext::real(reference_complex_pow(Complex(a), n - 1)) * b;
@@ -390,8 +419,8 @@ void complex_pow_test() {
       }
     }
   }
-  // (1 + 2^-40 i)^n with n = 2^30 + 1, where n r = 2^-10 makes first order 8 ulp off for float: such an n
-  // renormalizes at every step instead. The reference is the binomial series in double, whose terms
+  // (1 + 2^-40 i)^n with n = 2^30 + 1, where n r = 2^-10 makes first order 8 ulp off for float, so that this base
+  // must not be separated. The reference is the binomial series in double, whose terms
   // C(n, k) r^k fall by 2^-10 each.
   EIGEN_IF_CONSTEXPR (std::is_same<Real, float>::value) {
     const long n = (1L << 30) + 1;
@@ -423,6 +452,23 @@ void complex_pow_test() {
       for (Index k = 0; k < size; ++k) VERIFY(y(k) == Complex(1, Real(sign) * im));
     }
   }
+  // Large negative exponents, as in the real test: x^n = (i x)^n for a multiple n of 4, and z^-n z^n = 1 for a base off
+  // the axes.
+  {
+    const Real x = Real(1) - NumTraits<Real>::epsilon() / Real(2);
+    const long long n = large_negative_exponent<Real>(1);
+    const Real reference = Real(std::pow(double(x), double(n)));
+    for (const Complex& base : {Complex(x, 0), Complex(0, x)}) {
+      ArrayX<Complex> y = ArrayX<Complex>::Constant(size, base).pow(n);
+      for (Index k = 0; k < size; ++k) {
+        VERIFY(within_ulps(numext::real(y(k)), reference, 2.0));
+        VERIFY(numext::imag(y(k)) == Real(0));
+      }
+    }
+    ArrayX<Complex> z = ArrayX<Complex>::Constant(size, Complex(Real(0.6), Real(0.8)));
+    ArrayX<Complex> product = z.pow(n) * z.pow(-n);
+    for (Index k = 0; k < size; ++k) VERIFY(complex_within_ulps(product(k), Complex(1, 0), 4.0));
+  }
   // An element's power does not depend on its packet neighbours, one of which here forces the scaled loop: the
   // unscaled loop, whose residuals would underflow in the smaller component (here 8 a b^7, subnormal), requires
   // both components in range, so this base takes the scaled loop either way.
@@ -436,6 +482,24 @@ void complex_pow_test() {
       for (Index k = 1; k < size; k += 2) mixed(k) = Complex((std::numeric_limits<Real>::max)() / 4, 1);
       ArrayX<Complex> y_alone = alone.pow(8), y_mixed = mixed.pow(8);
       for (Index k = 0; k < size; k += 2) VERIFY(y_alone(k) == y_mixed(k));
+    }
+    // Nor does a reciprocal power whose smaller component, n s / L^(n + 1) for a base L + s i, is near or below the
+    // smallest normal, down to the sign of a component that underflows to zero.
+    for (int n : {1, 2, 3}) {
+      for (int i = 0; i < 256; ++i) {
+        const int l_exponent = std::numeric_limits<Real>::max_exponent / (2 * n + 2) - 1;
+        const int s_exponent = min_exponent + (n + 1) * l_exponent + internal::random<int>(-40, 4);
+        Real l = std::ldexp(internal::random<Real>(Real(1), Real(2)), l_exponent) * Real(i % 2 ? -1 : 1);
+        Real s = std::ldexp(internal::random<Real>(Real(1), Real(2)), s_exponent) * Real(i % 4 < 2 ? -1 : 1);
+        ArrayX<Complex> alone = ArrayX<Complex>::Constant(size, i % 8 < 4 ? Complex(l, s) : Complex(s, l));
+        ArrayX<Complex> mixed = alone;
+        for (Index k = 1; k < size; k += 2) mixed(k) = Complex((std::numeric_limits<Real>::max)() / 4, 1);
+        ArrayX<Complex> y_alone = alone.pow(-n), y_mixed = mixed.pow(-n);
+        for (Index k = 0; k < size; k += 2) {
+          VERIFY(within_ulps(numext::real(y_alone(k)), numext::real(y_mixed(k)), 0.0));
+          VERIFY(within_ulps(numext::imag(y_alone(k)), numext::imag(y_mixed(k)), 0.0));
+        }
+      }
     }
   }
   // Random bases at magnitudes where the reference cannot under- or overflow; the exponent runs past the
