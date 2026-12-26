@@ -61,7 +61,7 @@ macro(ei_add_test_internal testname testname_with_suffix)
     # These options are host (MSVC) flags in either spelling: nvcc reads a bare
     # /option as an input file and rejects MSVC's -options, so both go through
     # -Xcompiler. Definitions must reach both compilation passes. nvcc's own
-    # options belong in CMAKE_CUDA_FLAGS.
+    # options belong in EigenGpuTesting.cmake.
     foreach(option IN LISTS test_compile_options)
       if(option MATCHES "^[/-]D(.+)")
         target_compile_definitions(${targetname} PRIVATE "${CMAKE_MATCH_1}")

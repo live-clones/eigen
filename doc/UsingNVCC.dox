@@ -33,6 +33,9 @@ Define \c EIGEN_NO_HIP to disable this. Internally, both CUDA and HIP are unifie
 
 \section TopicCUDA_KnownIssues Known issues
 
+ - Pass \c --expt-relaxed-constexpr to \c nvcc if device code uses complex scalars. The members of \c std::complex are
+   \c constexpr host functions, and without the option \c nvcc only warns about calls to them (\c \#20013-D and
+   \c \#20015-D) and the kernel gives wrong results. Clang does not need the option.
  - On 64-bit systems %Eigen uses \c std::ptrdiff_t, a 64-bit type, as the default type for indexes and sizes.
    On CUDA/HIP devices, it would make sense to default to 32-bit \c int.
    However, to keep host and device code compatible, this cannot be done automatically by %Eigen,

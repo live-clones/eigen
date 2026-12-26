@@ -37,7 +37,7 @@ endfunction()
 set(custom_flags "/d2ReducedOptimizeHugeFunctions;/DEIGEN_STRONG_INLINE=inline;/Os;-DKEEP=1")
 set(test_flags "/W4 /DLOCAL_DEF=2")
 set(msvc_options "-bigobj;/W4;/DLOCAL_DEF=2;/d2ReducedOptimizeHugeFunctions;/DEIGEN_STRONG_INLINE=inline;/Os;-DKEEP=1")
-set(nvcc_options "-Xcompiler=-bigobj;-Xcompiler=-W4;-Xcompiler=-d2ReducedOptimizeHugeFunctions;-Xcompiler=-Os")
+set(nvcc_options "--expt-relaxed-constexpr;-Xcompiler=-bigobj;-Xcompiler=-W4;-Xcompiler=-d2ReducedOptimizeHugeFunctions;-Xcompiler=-Os")
 set(definitions "EIGEN_TEST_MAX_SIZE=320")
 check_options(nvcc cuda-language NVIDIA cu TRUE "${nvcc_options}"
               "${definitions};LOCAL_DEF=2;EIGEN_STRONG_INLINE=inline;KEEP=1")
@@ -45,8 +45,13 @@ check_options(host cuda-language NVIDIA cpp TRUE "${msvc_options}" "${definition
 check_options(clang cuda-language Clang cu TRUE "${msvc_options}" "${definitions}")
 check_options(cuda_as_cxx cuda-as-cxx NVIDIA cu TRUE "${msvc_options}" "${definitions}")
 check_options(non_msvc cuda-language NVIDIA cu FALSE
+              "--expt-relaxed-constexpr;/W4;/DLOCAL_DEF=2;/d2ReducedOptimizeHugeFunctions;/DEIGEN_STRONG_INLINE=inline;/Os;-DKEEP=1"
+              "${definitions}")
+set(EIGEN_GPU_TEST_WITHOUT_RELAXED_CONSTEXPR ON)
+check_options(no_relaxed_constexpr cuda-language NVIDIA cu FALSE
               "/W4;/DLOCAL_DEF=2;/d2ReducedOptimizeHugeFunctions;/DEIGEN_STRONG_INLINE=inline;/Os;-DKEEP=1"
               "${definitions}")
+unset(EIGEN_GPU_TEST_WITHOUT_RELAXED_CONSTEXPR)
 
 # The spelling CI passes, which sccache can cache: nvcc still gets every -option as a host flag.
 set(custom_flags "-d2ReducedOptimizeHugeFunctions;-DEIGEN_STRONG_INLINE=inline;-Os")
