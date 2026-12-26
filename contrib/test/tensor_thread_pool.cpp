@@ -1186,7 +1186,8 @@ static void test_multithread_contraction_require_initialization(Index m, Index k
 template <int DataLayout, bool Async>
 static void test_contraction_with_full_queues(Index m, Index k, Index n) {
   using DimPair = typename Tensor<float, 1>::DimensionPair;
-  // Small L2 and L3 caches, so that these shapes pack the sharded operand into thread-local blocks.
+  // Small L2 and L3 caches, so that these shapes pack the sharded operand into thread-local blocks. That path also
+  // needs 32 tasks along the sharded dimension: the generic packets give 31 for a size of 8000 and 52 for 16000.
   const ScopedCacheSizes cache_sizes(256 * 1024, 1024 * 1024);
 
   // Small integers, so that all sums are exact.
@@ -2057,19 +2058,19 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_5((test_multithread_contraction_agrees_with_singlethread<RowMajor, false>()));
   CALL_SUBTEST_5((test_multithread_contraction_with_output_kernel<ColMajor, false>()));
   CALL_SUBTEST_5((test_multithread_contraction_with_output_kernel<RowMajor, false>()));
-  CALL_SUBTEST_5((test_contraction_with_full_queues<ColMajor, false>(16, 700, 8000)));
-  CALL_SUBTEST_5((test_contraction_with_full_queues<ColMajor, false>(8000, 700, 16)));
-  CALL_SUBTEST_5((test_contraction_with_full_queues<RowMajor, false>(16, 700, 8000)));
-  CALL_SUBTEST_5((test_contraction_with_full_queues<RowMajor, false>(8000, 700, 16)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<ColMajor, false>(16, 700, 16000)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<ColMajor, false>(16000, 700, 16)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<RowMajor, false>(16, 700, 16000)));
+  CALL_SUBTEST_5((test_contraction_with_full_queues<RowMajor, false>(16000, 700, 16)));
 
   CALL_SUBTEST_6((test_multithread_contraction_agrees_with_singlethread<ColMajor, true>()));
   CALL_SUBTEST_6((test_multithread_contraction_agrees_with_singlethread<RowMajor, true>()));
   CALL_SUBTEST_6((test_multithread_contraction_with_output_kernel<ColMajor, true>()));
   CALL_SUBTEST_6((test_multithread_contraction_with_output_kernel<RowMajor, true>()));
-  CALL_SUBTEST_6((test_contraction_with_full_queues<ColMajor, true>(16, 700, 8000)));
-  CALL_SUBTEST_6((test_contraction_with_full_queues<ColMajor, true>(8000, 700, 16)));
-  CALL_SUBTEST_6((test_contraction_with_full_queues<RowMajor, true>(16, 700, 8000)));
-  CALL_SUBTEST_6((test_contraction_with_full_queues<RowMajor, true>(8000, 700, 16)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<ColMajor, true>(16, 700, 16000)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<ColMajor, true>(16000, 700, 16)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<RowMajor, true>(16, 700, 16000)));
+  CALL_SUBTEST_6((test_contraction_with_full_queues<RowMajor, true>(16000, 700, 16)));
   CALL_SUBTEST_6(test_async_contraction_eval_subexprs_dedup<ColMajor>());
   CALL_SUBTEST_6(test_async_contraction_eval_subexprs_dedup<RowMajor>());
 

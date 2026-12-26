@@ -66,14 +66,19 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet16f psqrt<Packet16f>(c
   // x r is NaN for x = +-0 and x = +inf, whose square root is x. A masked compare in place of two compares and an OR
   // of their masks leaves the multiplier's port to the arithmetic.
   const __mmask16 nonzero = _mm512_cmp_ps_mask(x, _mm512_setzero_ps(), _CMP_NEQ_UQ);
-  const __mmask16 keep = _mm512_mask_cmp_ps_mask(nonzero, x, _mm512_set1_ps(NumTraits<float>::infinity()), _CMP_NEQ_UQ);
+  // The infinity is compared by its bits: under -ffinite-math-only clang folds an infinite constant to poison, and
+  // the result with it.
+  const __mmask16 keep = _mm512_mask_cmpneq_epi32_mask(nonzero, _mm512_castps_si512(x), _mm512_set1_epi32(0x7f800000));
   const Packet16f res = _mm512_mask_mov_ps(x, keep, s);
   // For a small x the residual, of the order of 2^-13 x, is subnormal: it loses the bits the correction needs, and
   // all of them when subnormal results are flushed to zero (FTZ), which left the result with the 14 bits of x r.
   // Below 2^-92 a flushed residual could move the result by more than 2^-11 ulp: those lanes take the square root
   // instruction. Zeros, which are common, are masked out and stay on the fast path.
   const __mmask16 redo = _mm512_mask_cmplt_epu32_mask(nonzero, _mm512_castps_si512(x), _mm512_set1_epi32(0x11800000));
-  return EIGEN_PREDICT_TRUE(redo == 0) ? res : _mm512_mask_sqrt_ps(res, redo, x);
+  if (EIGEN_PREDICT_TRUE(redo == 0)) return res;
+  // The explicit rounding mode keeps the instruction: clang may replace _mm512_mask_sqrt_ps by an rsqrt14 estimate
+  // under -ffast-math.
+  return _mm512_mask_sqrt_round_ps(res, redo, x, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
 }
 
 template <>
@@ -94,7 +99,9 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet8d psqrt<Packet8d>(con
   const Packet8d h = _mm512_fmadd_pd(h0, e, h0);
   const Packet8d s = _mm512_fmadd_pd(h, _mm512_fnmadd_pd(g, g, x), g);
   const __mmask8 nonzero = _mm512_cmp_pd_mask(x, _mm512_setzero_pd(), _CMP_NEQ_UQ);
-  const __mmask8 keep = _mm512_mask_cmp_pd_mask(nonzero, x, _mm512_set1_pd(NumTraits<double>::infinity()), _CMP_NEQ_UQ);
+  // The infinity is compared by its bits, as for float.
+  const __mmask8 keep =
+      _mm512_mask_cmpneq_epi64_mask(nonzero, _mm512_castpd_si512(x), _mm512_set1_epi64(0x7ff0000000000000ll));
   const Packet8d res = _mm512_mask_mov_pd(x, keep, s);
   // Below 2^-956 a residual flushed to zero could move the result by more than 2^-14 ulp.
   const __mmask8 redo =

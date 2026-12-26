@@ -359,19 +359,19 @@ class SparseQR : public SparseSolverBase<SparseQR<MatrixType_, OrderingType_> > 
   static constexpr bool HasWideNorm = !std::is_same<NormReal, RealScalar>::value;
   using WideScalar = std::conditional_t<HasWideNorm, NormReal, Scalar>;  // half and bfloat16 are real
 
-  // norm, or v.stableNorm() where the squares summed into norm may be inaccurate.
-  static RealScalar _checked_norm(RealScalar norm, const Ref<const ScalarVector>& v) {
-    const RealScalar minAccurateNorm =
-        numext::sqrt<RealScalar>((std::numeric_limits<RealScalar>::min)() / NumTraits<RealScalar>::epsilon());
-    // Fast-math compares the squares, so the square of this bound must be finite.
-    const RealScalar maxAccurateNorm = numext::sqrt<RealScalar>(NumTraits<RealScalar>::highest() / RealScalar(2));
-    if (!HasWideNorm && norm >= minAccurateNorm && norm <= maxAccurateNorm) return norm;
+  // The norm of v from its squared norm, or v.stableNorm() where the summed squares may be inaccurate. The squares are
+  // compared, not their root: under fast-math the root of an overflowed sum can be NaN, and a NaN can pass this test.
+  // The upper bound is below highest() because compilers then fold x <= highest() to true.
+  static RealScalar _checked_norm(RealScalar squaredNorm, const Ref<const ScalarVector>& v) {
+    const RealScalar minAccurate = (std::numeric_limits<RealScalar>::min)() / NumTraits<RealScalar>::epsilon();
+    const RealScalar maxAccurate = NumTraits<RealScalar>::highest() / RealScalar(2);
+    if (!HasWideNorm && squaredNorm >= minAccurate && squaredNorm <= maxAccurate) return numext::sqrt(squaredNorm);
     return v.stableNorm();
   }
 
   // Norm of column j of m_pmat, which is uncompressed.
   RealScalar _column_norm(Index j) const {
-    return _checked_norm(m_pmat.col(j).norm(),
+    return _checked_norm(m_pmat.col(j).squaredNorm(),
                          ScalarVector::Map(m_pmat.valuePtr() + m_pmat.outerIndexPtr()[j], m_pmat.innerNonZeroPtr()[j]));
   }
 
@@ -769,7 +769,7 @@ void SparseQR<MatrixType, OrderingType>::factorize(const MatrixType& mat) {
               candidateTail -= replacementBasis.col(replacement).dot(candidateTail) * replacementBasis.col(replacement);
             }
 
-            const RealScalar candidateNorm = _checked_norm(candidateTail.norm(), candidateTail);
+            const RealScalar candidateNorm = _checked_norm(candidateTail.squaredNorm(), candidateTail);
             if (candidateNorm >= replaceablePivotThreshold) {
               replacementBasis.col(replacementCount) = candidateTail / candidateNorm;
               ++replacementCount;

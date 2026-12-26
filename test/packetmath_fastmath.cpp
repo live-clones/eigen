@@ -440,6 +440,26 @@ void verify_sqrt_special_lanes() {
   }
 }
 
+#if defined(EIGEN_VECTORIZE_AVX512) && EIGEN_FAST_MATH
+// Positive floats below 2^-92, subnormals included, take the square root instruction and are correctly rounded. clang
+// replaced the plain intrinsic by an estimate, which left results off by up to 2 ulps and, from clang 19 on, returned 0
+// for subnormals. The step is prime, and sqrt in double followed by a rounding to float is correctly rounded.
+void verify_sqrt_small_avx512() {
+  using Bits = Eigen::numext::uint32_t;
+  const Eigen::ScopedFlushToZero gradual(Eigen::FlushToZeroMode::None);
+  float input[16], output[16];
+  for (Bits bits = 1; bits < Bits(0x11800000);) {
+    for (int i = 0; i < 16; ++i, bits += 1009) input[i] = Eigen::numext::bit_cast<float>(bits);
+    sqrt_packet<float, Eigen::internal::Packet16f>(input, output);
+    for (int i = 0; i < 16; ++i) {
+      if (Eigen::numext::bit_cast<Bits>(input[i]) >= Bits(0x11800000)) break;
+      VERIFY_IS_EQUAL(Eigen::numext::bit_cast<Bits>(output[i]),
+                      Eigen::numext::bit_cast<Bits>(float(std::sqrt(double(input[i])))));
+    }
+  }
+}
+#endif
+
 template <typename Packet>
 EIGEN_DONT_INLINE void finite_sqrt_packet(const float* a, float* output) {
   Eigen::internal::pstoreu<float, Packet>(output, Eigen::internal::psqrt(Eigen::internal::ploadu<Packet>(a)));
@@ -642,6 +662,9 @@ EIGEN_DECLARE_TEST(packetmath_fastmath) {
 #if defined(EIGEN_VECTORIZE_AVX512)
   CALL_SUBTEST((verify_sqrt_special_lanes<float, Eigen::internal::Packet16f>()));
   CALL_SUBTEST((verify_sqrt_special_lanes<double, Eigen::internal::Packet8d>()));
+#if EIGEN_FAST_MATH
+  CALL_SUBTEST(verify_sqrt_small_avx512());
+#endif
 #if !defined(EIGEN_VECTORIZE_AVX512FP16)
   CALL_SUBTEST((verify_16bit_reductions<Eigen::half, Eigen::internal::Packet16h>()));
 #endif
