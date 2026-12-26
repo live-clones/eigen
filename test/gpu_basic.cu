@@ -88,6 +88,17 @@ struct coeff_wise {
   }
 };
 
+// pow with a scalar exponent constructs its functor on the device.
+template <typename Scalar>
+struct scalar_exponent_pow {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
+    using ArrayType = Eigen::Array<Scalar, 4, 1>;
+    const ArrayType x = Eigen::Map<const Eigen::Array4f>(in + i).cast<Scalar>().abs();
+    const ArrayType y = x.pow(Scalar(2.5)) + x.pow(3);
+    Eigen::Map<Eigen::Array4f>(out + 4 * i) = y.template cast<float>();
+  }
+};
+
 // The static Map() helpers of the plain types are device-callable.
 template <typename T>
 struct static_map {
@@ -1119,6 +1130,8 @@ EIGEN_DECLARE_TEST(gpu_basic) {
 
   CALL_SUBTEST(run_and_compare_to_gpu(coeff_wise<Vector3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(coeff_wise<Array44f>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scalar_exponent_pow<float>(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(scalar_exponent_pow<double>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(static_map<Matrix3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(transform_times_diagonal(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(transform_scaling(), nthreads, in, out));

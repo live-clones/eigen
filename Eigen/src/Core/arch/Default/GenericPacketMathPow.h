@@ -194,225 +194,270 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_double(const Pa
 }
 
 //----------------------------------------------------------------------
-// Power Functions (accurate_log2, generic_pow, unary_pow)
+// Power Functions (generic_pow, unary_pow)
 //----------------------------------------------------------------------
 
-// This function computes log2(x) and returns the result as a double word.
-template <typename Scalar>
-struct accurate_log2 {
-  template <typename Packet>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void operator()(const Packet& x, Packet& log2_x_hi, Packet& log2_x_lo) const {
-    log2_x_hi = plog2(x);
-    log2_x_lo = pzero(x);
-  }
-};
+// pow(x, y) = 2^(y log2(x)) for x = 2^e m with m in [sqrt(1/2), sqrt(2)). With r = (m - 1) / (m + 1) and t = r^2,
+//   log2(m) = 2 atanh(r) / ln(2) = r L(t),  0 <= t <= (3 - 2 sqrt(2))^2.
+// Except for 2^f in float, the polynomials are minimax fits by Sollya 8.0 with prec = 200,
+// T = [1b-60; (3 - 2 * sqrt(2))^2] and E = [-1/2; 1/2]:
+//   L = fpminimax(2 * atanh(sqrt(x)) / (sqrt(x) * log(2)), n, formats, T, relative, floating);
 
-// This specialization uses a more accurate algorithm to compute log2(x) for
-// floats in [1/sqrt(2);sqrt(2)] with a relative accuracy of ~6.56508e-10.
-// This additional accuracy is needed to counter the error-magnification
-// inherent in multiplying by a potentially large exponent in pow(x,y).
-// The minimax polynomial used was calculated using the Rminimax tool,
-// see https://gitlab.inria.fr/sfilip/rminimax.
-// Command line:
-//   $ ratapprox --function="log2(1+x)/x"  --dom='[-0.2929,0.41422]'
-//   --type=[10,0]
-//       --numF="[D,D,SG]" --denF="[SG]" --log --dispCoeff="dec"
-//
-// The resulting implementation of pow(x,y) is accurate to 3 ulps.
-template <>
-struct accurate_log2<float> {
-  template <typename Packet>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void operator()(const Packet& z, Packet& log2_x_hi, Packet& log2_x_lo) const {
-    // Split the two lowest order constant coefficient into double-word representation.
-    constexpr double kC0 = 1.442695041742110273474963832995854318141937255859375e+00;
-    constexpr float kC0_hi = static_cast<float>(kC0);
-    constexpr float kC0_lo = static_cast<float>(kC0 - static_cast<double>(kC0_hi));
-    const Packet c0_hi = pset1<Packet>(kC0_hi);
-    const Packet c0_lo = pset1<Packet>(kC0_lo);
-
-    constexpr double kC1 = -7.2134751588268664068692714863573201000690460205078125e-01;
-    constexpr float kC1_hi = static_cast<float>(kC1);
-    constexpr float kC1_lo = static_cast<float>(kC1 - static_cast<double>(kC1_hi));
-    const Packet c1_hi = pset1<Packet>(kC1_hi);
-    const Packet c1_lo = pset1<Packet>(kC1_lo);
-
-    constexpr float c[] = {
-        9.7010828554630279541015625e-02,  -1.6896486282348632812500000e-01, 1.7200836539268493652343750e-01,
-        -1.7892272770404815673828125e-01, 2.0505344867706298828125000e-01,  -2.4046677350997924804687500e-01,
-        2.8857553005218505859375000e-01,  -3.6067414283752441406250000e-01, 4.8089790344238281250000000e-01};
-
-    // Evaluate the higher order terms in the polynomial using
-    // standard arithmetic.
-    const Packet one = pset1<Packet>(1.0f);
-    const Packet x = psub(z, one);
-    Packet p = ppolevl<Packet, 8>::run(x, c);
-    // Evaluate the final two steps in Horner's rule using double-word
-    // arithmetic.
-    Packet p_hi, p_lo;
-    twoprod(x, p, p_hi, p_lo);
-    fast_twosum(c1_hi, c1_lo, p_hi, p_lo, p_hi, p_lo);
-    twoprod(p_hi, p_lo, x, p_hi, p_lo);
-    fast_twosum(c0_hi, c0_lo, p_hi, p_lo, p_hi, p_lo);
-    // Multiply by x to recover log2(z).
-    twoprod(p_hi, p_lo, x, log2_x_hi, log2_x_lo);
-  }
-};
-
-// This specialization uses a more accurate algorithm to compute log2(x) for
-// floats in [1/sqrt(2);sqrt(2)] with a relative accuracy of ~1.27e-18.
-// This additional accuracy is needed to counter the error-magnification
-// inherent in multiplying by a potentially large exponent in pow(x,y).
-// The minimax polynomial used was calculated using the Sollya tool.
-// See sollya.org.
-
-template <>
-struct accurate_log2<double> {
-  template <typename Packet>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void operator()(const Packet& x, Packet& log2_x_hi, Packet& log2_x_lo) const {
-    // We use a transformation of variables:
-    //    r = c * (x-1) / (x+1),
-    // such that
-    //    log2(x) = log2((1 + r/c) / (1 - r/c)) = f(r).
-    // The function f(r) can be approximated well using an odd polynomial
-    // of the form
-    //   P(r) = ((Q(r^2) * r^2 + C) * r^2 + 1) * r,
-    // For the implementation of log2<double> here, Q is of degree 6 with
-    // coefficient represented in working precision (double), while C is a
-    // constant represented in extra precision as a double word to achieve
-    // full accuracy.
-    //
-    // The polynomial coefficients were computed by the Sollya script:
-    //
-    // c = 2 / log(2);
-    // trans = c * (x-1)/(x+1);
-    // itrans = (1+x/c)/(1-x/c);
-    // interval=[trans(sqrt(0.5)); trans(sqrt(2))];
-    // print(interval);
-    // f = log2(itrans(x));
-    // p=fpminimax(f,[|1,3,5,7,9,11,13,15,17|],[|1,DD,double...|],interval,relative,floating);
-    const Packet q12 = pset1<Packet>(2.87074255468000586e-9);
-    const Packet q10 = pset1<Packet>(2.38957980901884082e-8);
-    const Packet q8 = pset1<Packet>(2.31032094540014656e-7);
-    const Packet q6 = pset1<Packet>(2.27279857398537278e-6);
-    const Packet q4 = pset1<Packet>(2.31271023278625638e-5);
-    const Packet q2 = pset1<Packet>(2.47556738444535513e-4);
-    const Packet q0 = pset1<Packet>(2.88543873228900172e-3);
-    const Packet C_hi = pset1<Packet>(0.0400377511598501157);
-    const Packet C_lo = pset1<Packet>(-4.77726582251425391e-19);
-    const Packet one = pset1<Packet>(1.0);
-
-    const Packet cst_2_log2e_hi = pset1<Packet>(2.88539008177792677);
-    const Packet cst_2_log2e_lo = pset1<Packet>(4.07660016854549667e-17);
-    // c * (x - 1)
-    Packet t_hi, t_lo;
-    // t = c * (x-1)
-    twoprod(cst_2_log2e_hi, cst_2_log2e_lo, psub(x, one), t_hi, t_lo);
-    // r = c * (x-1) / (x+1). x + 1 = s_hi + s_lo exactly (fast_twosum, as x < 2): rounding it would limit r, and with
-    // it y * log2(x) in pow, to working precision. t / (s_hi + s_lo) = (t / s_hi) (1 - s_lo / s_hi) to relative u^2.
-    Packet s_hi, s_lo;
-    fast_twosum(one, x, s_hi, s_lo);
-    Packet q_hi, q_lo;
-    doubleword_div_fp(t_hi, t_lo, s_hi, q_hi, q_lo);
-    Packet r_hi, r_lo;
-    fast_twosum(q_hi, pnmadd(q_hi, pdiv(s_lo, s_hi), q_lo), r_hi, r_lo);
-
-    // r2 = r * r
-    Packet r2_hi, r2_lo;
-    twoprod(r_hi, r_lo, r_hi, r_lo, r2_hi, r2_lo);
-    // r4 = r2 * r2
-    Packet r4_hi, r4_lo;
-    twoprod(r2_hi, r2_lo, r2_hi, r2_lo, r4_hi, r4_lo);
-
-    // Evaluate Q(r^2) in working precision. We evaluate it in two parts
-    // (even and odd in r^2) to improve instruction level parallelism.
-    Packet q_even = pmadd(q12, r4_hi, q8);
-    Packet q_odd = pmadd(q10, r4_hi, q6);
-    q_even = pmadd(q_even, r4_hi, q4);
-    q_odd = pmadd(q_odd, r4_hi, q2);
-    q_even = pmadd(q_even, r4_hi, q0);
-    Packet q = pmadd(q_odd, r2_hi, q_even);
-
-    // Now evaluate the low order terms of P(x) in double word precision.
-    // In the following, due to the increasing magnitude of the coefficients
-    // and r being constrained to [-0.5, 0.5] we can use fast_twosum instead
-    // of the slower twosum.
-    // Q(r^2) * r^2
-    Packet p_hi, p_lo;
-    twoprod(r2_hi, r2_lo, q, p_hi, p_lo);
-    // Q(r^2) * r^2 + C
-    Packet p1_hi, p1_lo;
-    fast_twosum(C_hi, C_lo, p_hi, p_lo, p1_hi, p1_lo);
-    // (Q(r^2) * r^2 + C) * r^2
-    Packet p2_hi, p2_lo;
-    twoprod(r2_hi, r2_lo, p1_hi, p1_lo, p2_hi, p2_lo);
-    // ((Q(r^2) * r^2 + C) * r^2 + 1)
-    Packet p3_hi, p3_lo;
-    fast_twosum(one, p2_hi, p2_lo, p3_hi, p3_lo);
-
-    // log2(x) ~= ((Q(r^2) * r^2 + C) * r^2 + 1) * r
-    twoprod(p3_hi, p3_lo, r_hi, r_lo, log2_x_hi, log2_x_lo);
-  }
-};
-
-// This function implements the non-trivial case of pow(x,y) where x is
-// positive and y is (possibly) non-integer.
-// Formally, pow(x,y) = exp2(y * log2(x)), where exp2(x) is shorthand for 2^x.
-// TODO(rmlarsen): We should probably add this as a packet op 'ppow', to make it
-// easier to specialize or turn off for specific types and/or backends.
+// Splits a normal double x > 0 into 2^e m with m in [sqrt(1/2), sqrt(2)).
 template <typename Packet>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet generic_pow_impl(const Packet& x, const Packet& y) {
-  using Scalar = typename unpacket_traits<Packet>::type;
-  // Split x into exponent e_x and mantissa m_x.
-  Packet e_x;
-  Packet m_x = pfrexp(x, e_x);
-
-  // Adjust m_x to lie in [1/sqrt(2):sqrt(2)] to minimize absolute error in log2(m_x).
-  constexpr Scalar sqrt_half = Scalar(0.70710678118654752440);
-  const Packet m_x_scale_mask = pcmp_lt(m_x, pset1<Packet>(sqrt_half));
-  m_x = pselect(m_x_scale_mask, pmul(pset1<Packet>(Scalar(2)), m_x), m_x);
-  e_x = pselect(m_x_scale_mask, psub(e_x, pset1<Packet>(Scalar(1))), e_x);
-
-  // Compute log2(m_x) with 6 extra bits of accuracy.
-  Packet rx_hi, rx_lo;
-  accurate_log2<Scalar>()(m_x, rx_hi, rx_lo);
-
-  // Compute the two terms {y * e_x, y * r_x} in f = y * log2(x) with doubled
-  // precision using double word arithmetic.
-  Packet f1_hi, f1_lo, f2_hi, f2_lo;
-  twoprod(e_x, y, f1_hi, f1_lo);
-  twoprod(rx_hi, rx_lo, y, f2_hi, f2_lo);
-  // Sum the two terms in f using double word arithmetic. We know
-  // that |e_x| > |log2(m_x)|, except for the case where e_x==0.
-  // This means that we can use fast_twosum(f1,f2).
-  // In the case e_x == 0, e_x * y = f1 = 0, so we don't lose any
-  // accuracy by violating the assumption of fast_twosum, because
-  // it's a no-op.
-  Packet f_hi, f_lo;
-  fast_twosum(f1_hi, f1_lo, f2_hi, f2_lo, f_hi, f_lo);
-
-  // Split f into integer and fractional parts.
-  Packet n_z, r_z;
-  absolute_split(f_hi, n_z, r_z);
-  r_z = padd(r_z, f_lo);
-  Packet n_r;
-  absolute_split(r_z, n_r, r_z);
-  n_z = padd(n_z, n_r);
-
-  // We now have an accurate split of f = n_z + r_z and can compute
-  //   x^y = 2**{n_z + r_z) = exp2(r_z) * 2**{n_z}.
-  // Multiplication by the second factor can be done exactly using pldexp(), since
-  // it is an integer power of 2.
-  const Packet e_r = generic_exp2_reduced(r_z);
-
-  // Since we know that e_r is in [1/sqrt(2); sqrt(2)], we can use the fast version
-  // of pldexp to multiply by 2**{n_z} when |n_z| is sufficiently small.
-  constexpr Scalar kPldExpThresh = std::numeric_limits<Scalar>::max_exponent - 2;
-  const Packet pldexp_fast_unsafe = pcmp_lt(pset1<Packet>(kPldExpThresh), pabs(n_z));
-  if (predux_any(pldexp_fast_unsafe)) {
-    return pldexp(e_r, n_z);
-  }
-  return pldexp_fast(e_r, n_z);
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_split(const Packet& x, Packet& e) {
+  // Subtracting the fraction bits of sqrt(1/2) borrows one exponent unit exactly when the significand
+  // is below sqrt(2). The biased exponent left is e + 1022, and removing it leaves m with 1022 still to add.
+  const Packet shifted = unary_pow::exponent_bits_sub(x, pset1frombits<Packet>(numext::uint64_t(0x6a09e667f3bcdull)));
+  const Packet biased = unary_pow::exponent_bits_shift_right(shifted);
+  constexpr double kTwo52 = 4503599627370496.0;
+  e = psub(por(biased, pset1<Packet>(kTwo52)), pset1<Packet>(kTwo52 + 1022.0));
+  pbarrier(e);  // Keep -ffast-math from combining the bias with a small log2(m).
+  const Packet mask = pset1frombits<Packet>(numext::uint64_t(0x7ff0000000000000ull));
+  return por(unary_pow::exponent_bits_sub(x, pand(shifted, mask)), pset1<Packet>(0.5));
 }
+
+// even(x^2) + x odd(x^2), with the coefficients of the highest degree first as for ppolevl.
+template <typename Packet, std::size_t NumEven, std::size_t NumOdd>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_polynomial(const Packet& x, const double (&even)[NumEven],
+                                                            const double (&odd)[NumOdd]) {
+  const Packet x2 = pmul(x, x);
+  return pmadd(x, ppolevl<Packet, int(NumOdd) - 1>::run(x2, odd), ppolevl<Packet, int(NumEven) - 1>::run(x2, even));
+}
+
+// The low bits of shifted contain n + 1023. For float inputs n can lie far outside the double range.
+template <bool Clamp, typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_scale(const Packet& x, const Packet& n, Packet shifted) {
+#ifdef EIGEN_VECTORIZE_AVX512
+  // For Packet8d alone, pldexp_fast is a single vscalef.
+  EIGEN_IF_CONSTEXPR (std::is_same<Packet, Packet8d>::value) return pldexp_fast(x, n);
+#endif
+  EIGEN_UNUSED_VARIABLE(n);
+  EIGEN_IF_CONSTEXPR (Clamp) {
+    // Clamp n to [-1000, 1000]: the factor stays finite and nonzero, and the conversion to float raises FE_OVERFLOW or
+    // FE_UNDERFLOW.
+    const Packet lower = pset1<Packet>(6755399441055744.0 + 23.0);
+    const Packet upper = pset1<Packet>(6755399441055744.0 + 2023.0);
+    shifted = pmin(pmax(shifted, lower), upper);
+  }
+  return pmul(x, unary_pow::exponent_bits_shift_left(shifted));
+}
+
+// x^y for normal x > 0, both floats held in double. The logarithm error is amplified by at most
+// |y log2(x)| ln(2) <= 150 ln(2) for a finite nonzero float result.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_float_kernel(const Packet& x, const Packet& y) {
+  // n = 5, relative error 2.7e-14.
+  constexpr double kLog2Even[] = {0.3199057328843109, 0.5770779423684187, 2.88539008177785};
+  constexpr double kLog2Odd[] = {0.28289955656264054, 0.4122092517060287, 0.9617966941133506};
+  // 2^f = 1 + u P(u) with u = f + f^2 Q(f), P and Q fitted together. dirtyinfnorm(p / 2^x - 1, E) = 7.9e-14 for the
+  // expanded polynomial p.
+  constexpr double kExp2Q[] = {5.1971413618947606e-05, 0.0011945806286267919, 0.016845027932244884,
+                               0.17004029492975822};
+  constexpr double kExp2P[] = {0.0022145547669965705, 0.12236355594155907, 0.6931471805599453, 1.0};
+  const Packet one = pset1<Packet>(1.0);
+  Packet e, n, f;
+  const Packet m = pow_split(x, e);
+  const Packet r = pdiv(psub(m, one), padd(m, one));
+  const Packet t = pmul(r, r);
+  const Packet p = pmul(y, pmadd(r, pow_polynomial(t, kLog2Even, kLog2Odd), e));
+  const Packet shifted = absolute_split(p, n, f);
+  const Packet f2 = pmul(f, f);
+  const Packet q_hi = pmadd(f, pset1<Packet>(kExp2Q[0]), pset1<Packet>(kExp2Q[1]));
+  const Packet q_lo = pmadd(f, pset1<Packet>(kExp2Q[2]), pset1<Packet>(kExp2Q[3]));
+  const Packet u = pmadd(f2, pmadd(f2, q_hi, q_lo), f);
+  return pow_scale<true>(ppolevl<Packet, 3>::run(u, kExp2P), n, shifted);
+}
+
+// The double kernel keeps a number as hi + lo with hi truncated to 26 significant bits. A product of two such hi is
+// exact, with or without an FMA, and |lo| < 2^-25 |hi|, so the rounding errors of lo are at most about 2^-78 |hi|.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_head(const Packet& x) {
+  return pand(x, pset1frombits<Packet>(~numext::uint64_t(0) << 27));
+}
+
+// a - b, where -ffast-math may not merge it with the terms around it.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_exact_sub(const Packet& a, const Packet& b) {
+  Packet d = psub(a, b);
+  pbarrier(d);
+  return d;
+}
+
+// lo = (a + b) - hi, up to about 2^-78 |a + b|, for a head hi of a + b.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_tail(const Packet& hi, const Packet& a, const Packet& b) {
+  return pow_exact_sub(b, pow_exact_sub(hi, a));
+}
+
+// p_hi + p_lo = c + t (p_hi + p_lo), and p is the same sum to working precision, which shortens the dependency chain.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void pow_horner_step(const Packet& t, const Packet& t_hi, const Packet& t_lo,
+                                                           double c_hi, double c_lo, Packet& p, Packet& p_hi,
+                                                           Packet& p_lo) {
+  const Packet c = pset1<Packet>(c_hi);
+  const Packet s_hi = pmul(t_hi, p_hi);
+  const Packet s_lo = pmadd(t_hi, p_lo, pmadd(t_lo, p, pset1<Packet>(c_lo)));
+  p = pmadd(t, p, c);
+  p_hi = pow_head(p);
+  p_lo = padd(pow_tail(p_hi, c, s_hi), s_lo);
+}
+
+// x^y for x > 0 in double.
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pow_double_kernel(Packet x, const Packet& y) {
+  // n = 9, formats [|DD, DD, D...|], relative error 5.6e-23. The coefficients of t^2, t and 1 follow below.
+  constexpr double kLog2Even[] = {0.1737963280310344, 0.19240897058120843, 0.26230820298013613, 0.4121985831116319};
+  constexpr double kLog2Odd[] = {0.16831778099923259, 0.22195203307248837, 0.32059889786611373};
+  // 2^f = 1 + f ln(2) + f^2 / 4 + f^2 Q(f), n = 12: fpminimax(2^x, [|2, ..., 12|], [|D...|], E, relative, floating,
+  // 1 + x * round(log(2), DD, RN) + x^2 / 4), relative error 7.9e-20. Splitting off f^2 / 4 leaves |Q| < 0.04.
+  constexpr double kExp2Even[] = {2.569040473465393e-11,  7.054921727681832e-09, 1.3215486757726552e-06,
+                                  0.00015403530393405304, 0.009618129107628486,  -0.009773493040899289};
+  constexpr double kExp2Odd[] = {4.4562207686161577e-10, 1.0178054521758571e-07, 1.5252733847232048e-05,
+                                 0.0013333558146401544, 0.05550410866482164};
+  constexpr double kMaxExponent = numext::numeric_limits<double>::max_exponent;
+  const Packet one = pset1<Packet>(1.0);
+  const Packet x_is_subnormal = pcmp_lt(x, pset1<Packet>((numext::numeric_limits<double>::min)()));
+  const bool any_subnormal = predux_any(x_is_subnormal);
+  if (any_subnormal) {
+    // With the exponent of 1, the fraction bits of a subnormal x represent 1 + x * 2^1022.
+    const Packet lifted = por(one, pand(x_is_subnormal, x));
+    x = pselect(x_is_subnormal, psub(lifted, one), x);
+  }
+  Packet e;
+  const Packet m = pow_split(x, e);
+  if (any_subnormal) e = psub(e, pand(x_is_subnormal, pset1<Packet>(1022.0)));
+
+  // r_hi + r_lo = z / u for z = m - 1, which is exact, and u_hi + u_lo = m + 1.
+  const Packet z = pow_exact_sub(m, one);
+  const Packet u = padd(m, one);
+  const Packet u_hi = pow_head(u);
+  const Packet u_lo = pow_tail(u_hi, one, m);
+  const Packet u_inv = pdiv(one, u);
+  const Packet r = pmul(z, u_inv);
+  const Packet r_hi = pow_head(r);
+  const Packet r_lo = pmul(u_inv, pnmadd(r_hi, u_lo, pow_exact_sub(z, pmul(r_hi, u_hi))));
+
+  // l_hi + l_lo = L(t_hi + t_lo) with t = r^2.
+  const Packet t = pmul(r, r);
+  const Packet t_hi = pow_head(t);
+  const Packet t_lo = pmadd(r_lo, padd(r_hi, r), pow_exact_sub(pmul(r_hi, r_hi), t_hi));
+  const Packet c5 = pset1<Packet>(0.5770780163555842);
+  const Packet l_tail = pmul(t, pow_polynomial(t, kLog2Even, kLog2Odd));
+  Packet l = padd(c5, l_tail);
+  Packet l_hi = pow_head(l);
+  Packet l_lo = pow_tail(l_hi, c5, l_tail);
+  pow_horner_step(t, t_hi, t_lo, 0.9617966939259756, 5.163287871228501e-17, l, l_hi, l_lo);
+  pow_horner_step(t, t_hi, t_lo, 2.8853900817779268, 4.0710387636175984e-17, l, l_hi, l_lo);
+
+  // log_hi + log_lo = e + r L(r^2).
+  const Packet w = pmul(r_hi, l_hi);
+  const Packet log_hi = pow_head(pmadd(r, l, e));
+  const Packet log_lo = padd(pow_tail(log_hi, e, w), pmadd(r_hi, l_lo, pmul(r_lo, l)));
+
+  // p_hi + p_lo = y log2(x), and p_hi = n + p_frac.
+  const Packet y_hi = pow_head(y);
+  Packet p_hi = pmul(y_hi, log_hi);
+  Packet p_lo = pmadd(y, log_lo, pmul(pow_exact_sub(y, y_hi), log_hi));
+  const Packet p_abs = pabs(p_hi);
+  // Leave room for p_lo to take the exponent below -1022.
+  const bool extreme = predux_any(pcmp_lt(pset1<Packet>(kMaxExponent - 2.5), p_abs));
+  if (extreme) {
+    // Beyond this range the result is zero or infinity. Keep the rounding bias at most 2^54.
+    const Packet cap = pset1<Packet>(1076.0);
+    p_lo = pandnot(p_lo, pcmp_lt(cap, p_abs));
+    p_hi = pmin(pmax(p_hi, pnegate(cap)), cap);
+  }
+  Packet n, p_frac;
+  const Packet biased = absolute_split(p_hi, n, p_frac);
+
+  // Round f to a multiple h of 2^-25. With a = round(ln(2) * 2^27) * 2^-27, h (a + h/4) is a multiple
+  // of 2^-52, so g_hi = 1 + h (a + h/4) is exact. The remainder uses f^2 - h^2 = (f-h)(f+h).
+  const Packet f = padd(p_frac, p_lo);
+  const Packet shift = pset1<Packet>(201326592.0);  // 1.5 * 2^27
+  Packet shifted = padd(f, shift);
+  pbarrier(shifted);
+  const Packet h = pow_exact_sub(shifted, shift);
+  const Packet d = pow_tail(h, p_frac, p_lo);
+  const Packet quarter = pset1<Packet>(0.25);
+  const Packet k = pmadd(h, quarter, pset1<Packet>(0.693147182464599609375));
+  const Packet g_hi = pmadd(h, k, one);
+  const Packet ln2_lo = pset1<Packet>(-1.904654299957768e-9);  // ln(2) - a
+  Packet g_lo = pmadd(d, pmadd(f, quarter, k), pmul(f, ln2_lo));
+  g_lo = pmadd(pmul(f, f), pow_polynomial(f, kExp2Even, kExp2Odd), g_lo);
+  pbarrier(g_lo);
+  if (!extreme) return pow_scale<false>(padd(g_hi, g_lo), n, biased);
+
+  // For a subnormal result add 2^(-1022-n) before rounding, so the low bit after scaling is exactly
+  // 2^-1074. Recover the rounding error of adding the bias first.
+  const Packet offset = psub(pset1<Packet>(-1022.0), n);
+  const Packet under = pcmp_lt(f, offset);
+  const Packet bits = psub(pset1<Packet>(6755399441055744.0 + 1.0), n);  // low bits 1023 + offset
+  const Packet bias = pand(under, unary_pow::exponent_bits_shift_left(bits));
+  Packet sum = padd(bias, g_hi);
+  pbarrier(sum);
+  Packet tail = padd(g_lo, pow_tail(sum, bias, g_hi));
+  pbarrier(tail);  // -ffast-math would add g_lo to sum first and round twice.
+  Packet rounded = padd(sum, tail);
+  pbarrier(rounded);
+  // The scaled bias is the smallest normal. Subtract its bits to avoid subnormal arithmetic.
+  return unary_pow::exponent_bits_sub(pldexp(rounded, n),
+                                      pand(under, pset1<Packet>((numext::numeric_limits<double>::min)())));
+}
+
+template <typename Packet, typename Scalar = typename unpacket_traits<Packet>::type>
+struct pow_kernel {
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet run(const Packet& x, const Packet& y) {
+    return pow_double_kernel(x, y);
+  }
+};
+
+// Evaluates floats in the widest packet of double with no more lanes, or with std::pow where there is none.
+template <typename Packet>
+struct pow_kernel<Packet, float> {
+  static constexpr int kSize = unpacket_traits<Packet>::size;
+  static constexpr int kMaxSizeD = unpacket_traits<typename packet_traits<double>::type>::size;
+  using PacketD = typename find_packet_by_size<double, (kSize < kMaxSizeD ? kSize : kMaxSizeD)>::type;
+  static constexpr int kSizeD = unpacket_traits<PacketD>::size;
+  static constexpr bool kHasCasts = bool(type_casting_traits<float, double>::VectorizedCast) &&
+                                    bool(type_casting_traits<double, float>::VectorizedCast);
+  // The number of PacketD that cover a Packet, or 0 to convert through memory where the casts are missing.
+  using Halves = std::integral_constant<int, kHasCasts ? kSize / kSizeD : 0>;
+
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet run(const Packet& x, const Packet& y) {
+    return run(x, y, Halves());
+  }
+
+ private:
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketD run_lower(const Packet& x, const Packet& y) {
+    return pow_float_kernel(pcast<Packet, PacketD>(x), pcast<Packet, PacketD>(y));
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet run(const Packet& x, const Packet& y,
+                                                          std::integral_constant<int, 1>) {
+    return pcast<PacketD, Packet>(run_lower(x, y));
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet run(const Packet& x, const Packet& y,
+                                                          std::integral_constant<int, 2>) {
+    return pcast<PacketD, Packet>(run_lower(x, y), preverse(run_lower(preverse(x), preverse(y))));
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet run(const Packet& x, const Packet& y,
+                                                          std::integral_constant<int, 0>) {
+    EIGEN_ALIGN_MAX float xf[static_cast<std::size_t>(kSize)], yf[static_cast<std::size_t>(kSize)];
+    pstoreu(xf, x);
+    pstoreu(yf, y);
+    EIGEN_IF_CONSTEXPR (kSizeD == 1) {
+      for (int i = 0; i < kSize; ++i) xf[i] = numext::pow(xf[i], yf[i]);
+      return ploadu<Packet>(xf);
+    }
+    EIGEN_ALIGN_MAX double xd[static_cast<std::size_t>(kSize)], yd[static_cast<std::size_t>(kSize)];
+    for (int i = 0; i < kSize; ++i) xd[i] = double(xf[i]);
+    for (int i = 0; i < kSize; ++i) yd[i] = double(yf[i]);
+    for (int i = 0; i < kSize; i += kSizeD)
+      pstoreu(xd + i, pow_float_kernel(ploadu<PacketD>(xd + i), ploadu<PacketD>(yd + i)));
+    for (int i = 0; i < kSize; ++i) xf[i] = float(xd[i]);
+    return ploadu<Packet>(xf);
+  }
+};
 
 // Generic implementation of pow(x,y).
 template <typename Packet>
@@ -420,12 +465,36 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS std::enable_if_t<!is_scalar<
     const Packet& x, const Packet& y) {
   using Scalar = typename unpacket_traits<Packet>::type;
 
-  const Packet cst_inf = pinf<Packet>();
+  Packet cst_inf = pinf<Packet>();
+  EIGEN_FAST_MATH_CONSTANT_BARRIER(cst_inf);
   const Packet cst_zero = pset1<Packet>(Scalar(0));
   const Packet cst_one = pset1<Packet>(Scalar(1));
 
+  // From this |y| on, x^y is 0 or inf for every |x| != 1. The |x| nearest 1 is 1 - eps/2, with |log(x)| > eps/2,
+  // and |y| eps/2 >= (digits - min_exponent + 1) ln(2) takes x^y below half the smallest subnormal or past the
+  // largest finite value.
+  constexpr Scalar huge_exponent =
+      Scalar(2 * (numext::numeric_limits<Scalar>::digits - numext::numeric_limits<Scalar>::min_exponent + 1)) *
+      Scalar(EIGEN_LN2) / NumTraits<Scalar>::epsilon();
   const Packet x_abs = pabs(x);
-  Packet result = generic_pow_impl(x_abs, y);
+  const Packet y_abs = pabs(y);
+  const Packet y_abs_is_not_huge = pcmp_lt(y_abs, pset1<Packet>(huge_exponent));
+
+  Packet is_regular = pand(pand(pcmp_lt(cst_zero, x), pcmp_lt(x, cst_inf)), y_abs_is_not_huge);
+  EIGEN_FAST_MATH_CONSTANT_BARRIER(is_regular);
+  const bool all_regular = !predux_any(pandnot(ptrue(x), is_regular));
+  Packet kernel_x = x_abs, kernel_y = y;
+  if (!all_regular) {
+    // The kernel computes 1^0 in the lanes that are replaced below: it is slow for zeros, and NaN or huge values would
+    // raise spurious exceptions.
+    const Packet in_kernel = pand(pand(pcmp_lt(cst_zero, x_abs), pcmp_lt(x_abs, cst_inf)), y_abs_is_not_huge);
+    kernel_x = pselect(in_kernel, x_abs, cst_one);
+    kernel_y = pand(in_kernel, y);
+  }
+  Packet result = pow_kernel<Packet>::run(kernel_x, kernel_y);
+  // The kernel does not return x^1 = x where arithmetic flushes subnormals or the rounding mode is directed.
+  const Packet y_is_one = pcmp_eq(y, cst_one);
+  if (all_regular) return pselect(y_is_one, x, result);
 
   // In the following we enforce the special case handling prescribed in
   // https://en.cppreference.com/w/cpp/numeric/math/pow.
@@ -439,23 +508,14 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS std::enable_if_t<!is_scalar<
   const Packet x_abs_is_inf = pcmp_eq(x_abs, cst_inf);
 
   // Predicates for sign and magnitude of y.
-  const Packet y_abs = pabs(y);
   const Packet y_abs_is_inf = pcmp_eq(y_abs, cst_inf);
   const Packet y_is_negative = pcmp_lt(y, cst_zero);
   const Packet y_is_zero = pcmp_eq(y, cst_zero);
-  const Packet y_is_one = pcmp_eq(y, cst_one);
   // Predicates for whether y is integer and odd/even.
   const Packet y_is_int = pandnot(pcmp_eq(pfloor(y), y), y_abs_is_inf);
   const Packet y_div_2 = pmul(y, pset1<Packet>(Scalar(0.5)));
-  const Packet y_is_even = pcmp_eq(pround(y_div_2), y_div_2);
+  const Packet y_is_even = pcmp_eq(pfloor(y_div_2), y_div_2);
   const Packet y_is_odd_int = pandnot(y_is_int, y_is_even);
-  // From this |y| on, x^y is 0 or inf for every |x| != 1. The |x| nearest 1 is 1 - eps/2, with |log(x)| > eps/2,
-  // and |y| eps/2 >= (digits - min_exponent + 1) ln(2) takes x^y below half the smallest subnormal or past the
-  // largest finite value.
-  constexpr Scalar huge_exponent =
-      Scalar(2 * (numext::numeric_limits<Scalar>::digits - numext::numeric_limits<Scalar>::min_exponent + 1)) *
-      Scalar(EIGEN_LN2) / NumTraits<Scalar>::epsilon();
-  const Packet y_abs_is_huge = pcmp_le(pset1<Packet>(huge_exponent), y_abs);
 
   // *  pow(base, exp) returns NaN if base is finite and negative
   //    and exp is finite and non-integer.
@@ -486,7 +546,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS std::enable_if_t<!is_scalar<
   // * pow(-1, +-∞) = 1
   Packet inf_y_val = pand(pxor(y_is_negative, x_abs_gt_one), cst_inf);
   inf_y_val = pselect(pcmp_eq(x, pset1<Packet>(Scalar(-1.0))), cst_one, inf_y_val);
-  result = pselect(y_abs_is_huge, inf_y_val, result);
+  result = pselect(y_abs_is_not_huge, result, inf_y_val);
 
   // * pow(+∞, exp) returns +0 for any negative exp
   // * pow(+∞, exp) returns +∞ for any positive exp
@@ -500,8 +560,11 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS std::enable_if_t<!is_scalar<
   auto x_neg_inf_value = pselect(y_is_odd_int, pnegate(x_pos_inf_value), x_pos_inf_value);
   result = pselect(x_abs_is_inf, pselect(x_is_negative, x_neg_inf_value, x_pos_inf_value), result);
 
-  // All cases of NaN inputs return NaN, except the two below.
-  result = por(por(pisnan(x), pisnan(y)), result);
+  // All cases of NaN inputs return NaN, except the two below. Only for NaN do the bits of |x| exceed those of infinity;
+  // with -ffast-math, floating-point comparisons may take any value for NaN.
+  const Packet any_is_nan =
+      psignbit(por(unary_pow::exponent_bits_sub(cst_inf, x_abs), unary_pow::exponent_bits_sub(cst_inf, y_abs)));
+  result = por(any_is_nan, result);
 
   // * pow(base, 1) returns base.
   // * pow(base, +/-0) returns 1, regardless of base, even NaN.
@@ -519,14 +582,15 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS std::enable_if_t<is_scalar<S
 
 namespace unary_pow {
 
-// Integer exponents up to this magnitude use repeated squaring; larger ones take the log/exp path of generic_pow
-// where that can represent them. The crossover is where a squaring step per exponent bit stops being cheaper
-// than generic_pow, whose cost per element is about four times higher for double than for float (half the
-// lanes, longer polynomials): measured at 2^12 for float and 2^20 for double on AVX2 with FMA. Complex bases
-// take their real scalar's value; it only limits their scalar path, since no vectorized complex pow exists.
+// Integer exponents up to this magnitude use repeated squaring; larger ones take generic_pow where that can represent
+// them. Squaring takes one step per exponent bit and one per set bit: measured on SSE2, AVX2, AVX-512 and NEON,
+// generic_pow overtakes it between 15 and 64 for float and between 15 and 200 for double. Complex bases have no packet
+// generic_pow, so their limit applies to their scalar path alone.
 template <typename Scalar>
 constexpr numext::uint64_t max_squaring_exponent() {
-  return numext::uint64_t(1) << (std::is_same<typename NumTraits<Scalar>::Real, double>::value ? 20 : 12);
+  constexpr bool kIsDouble = std::is_same<typename NumTraits<Scalar>::Real, double>::value;
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) return kIsDouble ? 1 << 20 : 1 << 12;
+  return kIsDouble ? 128 : 64;
 }
 
 template <typename ScalarExponent, bool IsInteger = NumTraits<ScalarExponent>::IsInteger>
@@ -599,8 +663,8 @@ struct is_double_word_base : has_iec559_binary_encoding<Scalar> {};
 template <typename RealScalar>
 struct is_double_word_base<std::complex<RealScalar>> : is_double_word_base<RealScalar> {};
 
-// Whether exponent_bits_shift_right/exponent_bits_sub are available, not whether integer_packet itself is:
-// AVX/PacketMath.h supplies all three for Packet4d without AVX2, where there is no Packet4l.
+// Whether the exponent-bit shifts and subtraction are available, even without integer_packet.
+// AVX/PacketMath.h supplies them for Packet4d without AVX2, where there is no Packet4l.
 template <typename Packet, typename>
 struct has_exponent_bit_ops : false_type {};
 template <typename Packet>
@@ -624,6 +688,12 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_shift_right(const Pac
   using PacketI = typename unpacket_traits<Packet>::integer_packet;
   constexpr int kMantissaBits = numext::numeric_limits<typename unpacket_traits<Packet>::type>::digits - 1;
   return preinterpret<Packet>(plogical_shift_right<kMantissaBits>(preinterpret<PacketI>(bits)));
+}
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_shift_left(const Packet& bits) {
+  using PacketI = typename unpacket_traits<Packet>::integer_packet;
+  constexpr int kMantissaBits = numext::numeric_limits<typename unpacket_traits<Packet>::type>::digits - 1;
+  return preinterpret<Packet>(plogical_shift_left<kMantissaBits>(preinterpret<PacketI>(bits)));
 }
 template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_sub(const Packet& a_bits, const Packet& b_bits) {
@@ -1375,76 +1445,24 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar device_int_pow(const Scalar& x, con
 }
 #endif
 
-template <typename Packet>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::enable_if_t<!is_scalar<Packet>::value, Packet> gen_pow(
-    const Packet& x, const typename unpacket_traits<Packet>::type& exponent) {
-  const Packet exponent_packet = pset1<Packet>(exponent);
-  // generic_pow_impl requires positive x; sign/error handling is done by the caller.
-  return generic_pow_impl(pabs(x), exponent_packet);
+template <typename ScalarExponent, std::enable_if_t<NumTraits<ScalarExponent>::IsInteger, bool> = true>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_two(const ScalarExponent& exponent) {
+  // ScalarExponent(2) is 1 for bool.
+  return ScalarExponent(2) != ScalarExponent(1) && exponent == ScalarExponent(2);
 }
 
-template <typename Scalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::enable_if_t<is_scalar<Scalar>::value, Scalar> gen_pow(
-    const Scalar& x, const Scalar& exponent) {
-  return numext::pow(x, exponent);
+// Compares the bits: with -ffast-math, NaN == 2 can hold.
+template <typename ScalarExponent, std::enable_if_t<!NumTraits<ScalarExponent>::IsInteger, bool> = true>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_two(const ScalarExponent& exponent) {
+  using Bits = typename numext::get_integer_by_size<sizeof(ScalarExponent)>::unsigned_type;
+  return numext::bit_cast<Bits>(exponent) == numext::bit_cast<Bits>(ScalarExponent(2));
 }
 
-// Handle special cases for pow(x, exponent) where both base and exponent are
-// floating point and the exponent is a non-integer scalar (uniform across all
-// SIMD lanes). This allows us to use scalar branches on exponent properties.
-// Reached from packetOp only, so the comparison masks are all ones and select a NaN or an infinity bitwise.
+// Whether x^exponent is x * x correctly rounded. A complex product is not, and a flushing packet loses subnormals.
 template <typename Packet, typename ScalarExponent>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet handle_nonint_nonint_errors(const Packet& x, const Packet& powx,
-                                                                         const ScalarExponent& exponent) {
-  using Scalar = typename unpacket_traits<Packet>::type;
-  const Packet cst_zero = pzero(x);
-  const Packet cst_one = pset1<Packet>(Scalar(1));
-  const Packet cst_inf = pinf<Packet>();
-  const Packet cst_nan = pnan<Packet>();
-
-  const Packet abs_x = pabs(x);
-
-  // x < 0 with non-integer exponent -> NaN.
-  Packet result = por(pcmp_lt(x, cst_zero), powx);
-
-  if (!(numext::isfinite)(exponent)) {
-    if (exponent != exponent) {
-      // pow(x, NaN) = NaN, except pow(+1, NaN) = 1.
-      result = pselect(pcmp_eq(x, cst_one), cst_one, cst_nan);
-    } else {
-      // Exponent is +inf or -inf.
-      const Packet abs_x_is_one = pcmp_eq(abs_x, cst_one);
-      if (exponent > ScalarExponent(0)) {
-        // pow(x, +inf): |x| > 1 -> +inf, |x| < 1 -> 0, |x| == 1 -> 1.
-        result = pand(pcmp_lt(cst_one, abs_x), cst_inf);
-      } else {
-        // pow(x, -inf): |x| < 1 -> +inf, |x| > 1 -> 0, |x| == 1 -> 1.
-        result = pand(pcmp_lt(abs_x, cst_one), cst_inf);
-      }
-      // pow(+-1, +-inf) = 1.
-      result = pselect(abs_x_is_one, cst_one, result);
-    }
-  } else {
-    // Finite non-integer exponent.
-    const Packet x_is_zero = pcmp_eq(x, cst_zero);
-    const Packet abs_x_is_inf = pcmp_eq(abs_x, cst_inf);
-    if (exponent < ScalarExponent(0)) {
-      // pow(+-0, negative non-integer) = +inf. pow(+-inf, negative) = +0.
-      result = pselect(x_is_zero, cst_inf, result);
-      result = pselect(abs_x_is_inf, cst_zero, result);
-    } else {
-      // pow(+-0, positive non-integer) = +0. pow(+-inf, positive) = +inf.
-      result = pselect(x_is_zero, cst_zero, result);
-      result = pselect(abs_x_is_inf, cst_inf, result);
-    }
-  }
-
-  // NaN base produces NaN. This overrides all cases above, but pow(NaN, 0) = 1
-  // and pow(NaN, integer) are handled by the integer exponent path and never
-  // reach this function.
-  result = por(pisnan(x), result);
-
-  return result;
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool squares_directly(const ScalarExponent& exponent) {
+  return !NumTraits<typename unpacket_traits<Packet>::type>::IsComplex && !flushes_subnormals<Packet>::value &&
+         is_two(exponent);
 }
 
 template <typename Packet, typename ScalarExponent,
@@ -1493,15 +1511,11 @@ template <typename Packet, typename ScalarExponent, bool ExponentIsSigned>
 struct unary_pow_impl<Packet, ScalarExponent, false, false, ExponentIsSigned> {
   using Scalar = typename unpacket_traits<Packet>::type;
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet run(const Packet& x, const ScalarExponent& exponent) {
+    if (unary_pow::squares_directly<Packet>(exponent)) return pmul(x, x);
     const bool exponent_is_integer = (numext::isfinite)(exponent) && numext::round(exponent) == exponent;
-    if (exponent_is_integer) {
-      return unary_pow::use_repeated_squaring<Packet>(exponent) ? unary_pow::int_pow(x, exponent)
-                                                                : generic_pow(x, pset1<Packet>(exponent));
-    } else {
-      Packet result = unary_pow::gen_pow(x, exponent);
-      result = unary_pow::handle_nonint_nonint_errors(x, result, exponent);
-      return result;
-    }
+    return exponent_is_integer && unary_pow::use_repeated_squaring<Packet>(exponent)
+               ? unary_pow::int_pow(x, exponent)
+               : generic_pow(x, pset1<Packet>(exponent));
   }
 };
 
@@ -1513,6 +1527,7 @@ struct unary_pow_impl<Packet, ScalarExponent, false, true, ExponentIsSigned> {
   // bfloat16, the SYCL float and double packets) have no packet generic_pow either, so their squaring loop -- at
   // most 64 steps -- is all there is. CUDA and HIP device code has rules of its own, in device_int_pow.
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet run(const Packet& x, const ScalarExponent& exponent) {
+    if (unary_pow::squares_directly<Packet>(exponent)) return pmul(x, x);
     return run(x, exponent,
                bool_constant < unary_pow::use_double_word<Packet>::value && !NumTraits<Scalar>::IsComplex > ());
   }

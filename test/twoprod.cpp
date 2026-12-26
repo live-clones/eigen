@@ -4,9 +4,9 @@
 #include "main.h"
 #include "twoprod_helpers.h"
 
-// Checks twoprod, or fast_twoprod if `fast` is set, on {x_hi, x_lo, y_hi, y_lo, ref_hi, ref_lo, ref_tail}.
+// Checks fast_twoprod on {x_hi, x_lo, y_hi, y_lo, ref_hi, ref_lo, ref_tail}.
 template <typename Scalar, typename Packet>
-void check_doubleword_product(const Scalar (&data)[7], bool fast = false) {
+void check_doubleword_product(const Scalar (&data)[7]) {
   constexpr Index size = internal::unpacket_traits<Packet>::size;
   EIGEN_ALIGN_MAX Scalar hi[static_cast<std::size_t>(size)], lo[static_cast<std::size_t>(size)];
   const Scalar epsilon = NumTraits<Scalar>::epsilon();
@@ -24,11 +24,7 @@ void check_doubleword_product(const Scalar (&data)[7], bool fast = false) {
       Packet p_hi, p_lo;
       const Packet px_hi = internal::pset1<Packet>(x_hi), px_lo = internal::pset1<Packet>(x_lo);
       const Packet py_hi = internal::pset1<Packet>(y_hi), py_lo = internal::pset1<Packet>(y_lo);
-      if (fast) {
-        internal::fast_twoprod(px_hi, px_lo, py_hi, py_lo, p_hi, p_lo);
-      } else {
-        internal::twoprod(px_hi, px_lo, py_hi, py_lo, p_hi, p_lo);
-      }
+      internal::fast_twoprod(px_hi, px_lo, py_hi, py_lo, p_hi, p_lo);
       internal::pstore(hi, p_hi);
       internal::pstore(lo, p_lo);
       for (Index i = 0; i < size; ++i) {
@@ -77,23 +73,10 @@ EIGEN_DECLARE_TEST(twoprod) {
   check_twoprod_packet<FloatPacket>();
   check_twoprod_packet<DoublePacket>();
 
-  // {x_hi, x_lo, y_hi, y_lo, ref_hi, ref_lo, ref_tail}. The reference product is
-  // decomposed with 600-bit MPFR, rounding each word to the tested scalar type.
-  // These normalized inputs exceed the former 2*u^2 bound in both precisions.
-  const float float_data[] = {1.1675887107849121f,     -3.9186936362511915e-08f, 1.7997856140136719f,
-                              5.2592689314678864e-08f, 2.1014094352722168f,      -7.963821957446271e-08f,
-                              1.2973732602550997e-15f};
-  const double double_data[] = {1.4946183601517316,      9.493375847471864e-17, 1.4603476327002127,
-                                -8.3856771222625945e-17, 2.182662384037855,     1.9088477361435543e-16,
-                                -3.7615759087187478e-33};
-  check_doubleword_product<float, float>(float_data);
-  check_doubleword_product<double, double>(double_data);
-  check_doubleword_product<float, FloatPacket>(float_data);
-  check_doubleword_product<double, DoublePacket>(double_data);
-
   // Worst cases found by search for fast_twoprod: a chain of fused pmadds, with error up to 5*u^2, and (where pmadd
   // is not fused) Algorithm 10 of Joldes, Muller, & Popescu, which stays below 5*u^2 on these operands. An unfused
-  // pmadd chain reaches 6.9*u^2 on the "unfused" operands. References are decomposed as above.
+  // pmadd chain reaches 6.9*u^2 on the "unfused" operands. Each row is {x_hi, x_lo, y_hi, y_lo, ref_hi, ref_lo,
+  // ref_tail}, with the reference product from 600-bit MPFR rounded to the tested type word by word.
   const float fast_float_data[][7] = {
       // fused general.
       {-0.250000864f, -1.48879558e-08f, -0.508609235f, -2.97569827e-08f, 0.127152771f, -7.35021777e-09f,
@@ -131,13 +114,13 @@ EIGEN_DECLARE_TEST(twoprod) {
        1.6725363562404628e-14, -2.1609212338112685e-34},
   };
   for (const auto& data : fast_float_data) {
-    check_doubleword_product<float, float>(data, true);
-    check_doubleword_product<float, FloatPacket>(data, true);
+    check_doubleword_product<float, float>(data);
+    check_doubleword_product<float, FloatPacket>(data);
     check_fast_twoprod_scalar_matches_packet<float, FloatPacket>(data);
   }
   for (const auto& data : fast_double_data) {
-    check_doubleword_product<double, double>(data, true);
-    check_doubleword_product<double, DoublePacket>(data, true);
+    check_doubleword_product<double, double>(data);
+    check_doubleword_product<double, DoublePacket>(data);
     check_fast_twoprod_scalar_matches_packet<double, DoublePacket>(data);
   }
 }

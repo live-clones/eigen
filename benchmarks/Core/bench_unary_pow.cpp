@@ -11,8 +11,8 @@
 
 using namespace Eigen;
 
-// Integer powers by double-word repeated squaring, against the log/exp path of generic_pow that they replace for
-// large exponents. The "tiny" label puts the results about 2^-100 (float) or 2^-960 (double): normal numbers whose
+// Integer powers, by double-word repeated squaring up to max_squaring_exponent() and by generic_pow above it, against
+// generic_pow alone. The "tiny" label puts the results about 2^-100 (float) or 2^-960 (double): normal numbers whose
 // double-word residuals would be subnormal without the scaling of the running power.
 
 template <typename T>
@@ -57,6 +57,34 @@ static void BM_UnaryPowReal(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations() * size);
   state.SetLabel(tiny ? "tiny" : "ordinary");
 }
+
+template <typename T>
+static void BM_ArrayPow(benchmark::State& state) {
+  const Index size = state.range(0);
+  ArrayX<T> x = ArrayX<T>::Random(size).abs() * T(100) + T(0.01);
+  ArrayX<T> y = ArrayX<T>::Random(size) * T(8);
+  if (state.range(1)) {
+    x.setConstant(T(2));
+    y = y.abs() * T(-0.25) + T(2 - std::numeric_limits<T>::max_exponent);
+  }
+  ArrayX<T> z = x.pow(y);
+  for (Index i = 0; i < size; ++i) {
+    const T ref = std::pow(x(i), y(i));
+    const T ulp = std::nextafter(ref, std::numeric_limits<T>::infinity()) - ref;
+    if (!(std::abs(z(i) - ref) <= ulp)) return state.SkipWithError("pow differs from std::pow by more than one ulp");
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(x.data());
+    benchmark::DoNotOptimize(y.data());
+    z = x.pow(y);
+    benchmark::DoNotOptimize(z.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations() * size);
+  state.SetLabel(state.range(1) ? "subnormal" : "ordinary");
+}
+BENCHMARK_TEMPLATE(BM_ArrayPow, float)->ArgsProduct({{64, 1024}, {0, 1}});
+BENCHMARK_TEMPLATE(BM_ArrayPow, double)->ArgsProduct({{64, 1024}, {0, 1}});
 
 // The vectorized log/exp power on its own.
 template <typename T>
@@ -142,7 +170,7 @@ static void BM_StdComplexPow(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations() * size);
 }
 
-const std::vector<int64_t> kExponents = {2, 3, 8, 100, 1000, 1 << 20, -2, -3, -8, -100};
+const std::vector<int64_t> kExponents = {2, 3, 8, 64, 100, 128, 200, 1000, 1 << 20, -2, -3, -8, -100};
 BENCHMARK_TEMPLATE(BM_UnaryPowInt, float)->ArgsProduct({kExponents, {0, 1}});
 BENCHMARK_TEMPLATE(BM_UnaryPowInt, double)->ArgsProduct({kExponents, {0, 1}});
 BENCHMARK_TEMPLATE(BM_UnaryPowReal, float)->ArgsProduct({kExponents, {0, 1}});

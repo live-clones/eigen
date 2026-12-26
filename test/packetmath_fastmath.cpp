@@ -532,6 +532,96 @@ struct extended_scalar_constant_runner<Scalar, false> {
   }
 };
 
+template <typename Scalar>
+EIGEN_DONT_INLINE void array_pow(const Scalar* x, const Scalar* y, Scalar* output, Index n) {
+  using Array = Eigen::Array<Scalar, Eigen::Dynamic, 1>;
+  Eigen::Map<Array>(output, n) = Eigen::Map<const Array>(x, n).pow(Eigen::Map<const Array>(y, n));
+}
+
+template <typename Scalar>
+EIGEN_DONT_INLINE void array_pow_scalar(const Scalar* x, const Scalar& exponent, Scalar* output, Index n) {
+  using Array = Eigen::Array<Scalar, Eigen::Dynamic, 1>;
+  Eigen::Map<Array>(output, n) = Eigen::Map<const Array>(x, n).pow(exponent);
+}
+
+// pow keeps its special cases, tested on the bits, and stays within 2 ulps of std::pow, which libm evaluates without
+// -ffast-math. Reassociating the double-word sums costs from 40 ulps to all digits.
+template <typename Scalar>
+void verify_pow_fastmath() {
+  using Bits = typename Eigen::numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
+  constexpr Index n = 4 * Eigen::internal::packet_traits<Scalar>::size;
+  constexpr int max_exponent = std::numeric_limits<Scalar>::max_exponent;
+  const Bits infinity = Bits(2 * max_exponent - 1) << (std::numeric_limits<Scalar>::digits - 1);
+  const Scalar inf = Eigen::numext::bit_cast<Scalar>(infinity);
+  const Scalar nan = Eigen::numext::bit_cast<Scalar>(Bits(infinity | (infinity >> 1)));
+  const Scalar cases[][3] = {
+      {nan, Scalar(0.75), nan},    {nan, Scalar(-1.25), nan}, {Scalar(0.75), nan, nan}, {nan, Scalar(0), 1},
+      {Scalar(1), nan, 1},         {inf, Scalar(0.5), inf},   {inf, Scalar(-0.5), 0},   {Scalar(0), Scalar(-0.5), inf},
+      {Scalar(0), Scalar(0.5), 0}, {Scalar(2), inf, inf},     {Scalar(0.5), inf, 0},    {Scalar(-2), Scalar(0.5), nan},
+      {Scalar(-2), Scalar(3), -8}};
+  const auto is_nan = [&](Bits bits) { return Bits(bits << 1) > Bits(infinity << 1); };
+  constexpr std::size_t kLength = static_cast<std::size_t>(n);
+  Scalar x[kLength], y[kLength], output[kLength];
+  Bits expected_bits[kLength];
+  for (const auto& c : cases) {
+    // One special lane beside ordinary ones, then all lanes.
+    for (Index special = 0; special <= n; ++special) {
+      for (Index i = 0; i < n; ++i) {
+        const bool is_special = i == special || special == n;
+        x[i] = is_special ? c[0] : Scalar(4);
+        y[i] = is_special ? c[1] : Scalar(1.5);
+        expected_bits[i] = Eigen::numext::bit_cast<Bits>(is_special ? c[2] : Scalar(8));
+      }
+      array_pow(x, y, output, n);
+      for (Index i = 0; i < n; ++i) {
+        const Bits actual = Eigen::numext::bit_cast<Bits>(output[i]);
+        if (is_nan(expected_bits[i])) {
+          VERIFY(is_nan(actual));
+        } else {
+          VERIFY_IS_EQUAL(actual, expected_bits[i]);
+        }
+      }
+    }
+  }
+#if EIGEN_COMP_GNUC_STRICT  // Clang assumes that a scalar exponent is not NaN.
+  for (Index i = 0; i < n; ++i) x[i] = Scalar(i + 2);
+  array_pow_scalar(x, nan, output, n);
+  for (Index i = 0; i < n; ++i) VERIFY(is_nan(Eigen::numext::bit_cast<Bits>(output[i])));
+#endif
+  for (int k = 0; k < 1000; ++k) {
+    for (Index i = 0; i < n; ++i) {
+      x[i] = std::exp2(Eigen::internal::random<Scalar>(Scalar(-1), Scalar(1)));
+      const Scalar log2_x = std::log2(x[i]);
+      const Scalar target = Eigen::internal::random<Scalar>(Scalar(4 - max_exponent), Scalar(max_exponent - 2));
+      y[i] = target / (numext::abs(log2_x) < Scalar(1e-3) ? Scalar(1e-3) : log2_x);
+    }
+    array_pow(x, y, output, n);
+    for (Index i = 0; i < n; ++i) {
+      const Bits actual = Eigen::numext::bit_cast<Bits>(output[i]);
+      const Bits expected = Eigen::numext::bit_cast<Bits>(Scalar(std::pow(x[i], y[i])));
+      VERIFY((actual > expected ? actual - expected : expected - actual) <= Bits(2));
+    }
+  }
+}
+
+// A subnormal result is rounded once: 2^y = 2233265748775598.56 denorm_min, and reassociating the last sums of the
+// kernel gives ...598. The aligned arrays keep every lane in a packet, since std::pow may flush the result to zero.
+void verify_pow_subnormal_result_fastmath() {
+  if (!Eigen::internal::packet_traits<double>::HasPow) return;
+  using Bits = Eigen::numext::uint64_t;
+  constexpr Index n = 4 * Eigen::internal::packet_traits<double>::size;
+  EIGEN_ALIGN_MAX double x[n], y[n], output[n];
+  Bits expected_bits[n];
+  for (Index i = 0; i < n; ++i) {
+    const bool is_subnormal = i % 3 == 0;
+    x[i] = 2;
+    y[i] = is_subnormal ? -1023.0119236409664 : 3;
+    expected_bits[i] = is_subnormal ? Bits(2233265748775599) : Eigen::numext::bit_cast<Bits>(8.0);
+  }
+  array_pow(x, y, output, n);
+  for (Index i = 0; i < n; ++i) VERIFY_IS_EQUAL(Eigen::numext::bit_cast<Bits>(output[i]), expected_bits[i]);
+}
+
 EIGEN_DECLARE_TEST(packetmath_fastmath) {
   CALL_SUBTEST(verify_binary_sign_fastmath<float>());
   CALL_SUBTEST(verify_binary_sign_fastmath<double>());
@@ -545,6 +635,9 @@ EIGEN_DECLARE_TEST(packetmath_fastmath) {
   CALL_SUBTEST(expm1_near_overflow_runner<float>::run());
   CALL_SUBTEST(expm1_near_overflow_runner<double>::run());
   CALL_SUBTEST(verify_sqrt_rsqrt_finite_array());
+  CALL_SUBTEST(verify_pow_fastmath<float>());
+  CALL_SUBTEST(verify_pow_fastmath<double>());
+  CALL_SUBTEST(verify_pow_subnormal_result_fastmath());
 
 #if defined(EIGEN_VECTORIZE_AVX512)
   CALL_SUBTEST((verify_sqrt_special_lanes<float, Eigen::internal::Packet16f>()));

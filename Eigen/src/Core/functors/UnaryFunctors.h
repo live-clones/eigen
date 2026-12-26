@@ -1511,11 +1511,11 @@ struct is_floating_exactly_representable {
 template <typename Scalar, typename ExponentScalar>
 struct scalar_unary_pow_op<Scalar, ExponentScalar, false, false, false, false> {
   template <bool IsExactlyRepresentable = is_floating_exactly_representable<ExponentScalar, Scalar>::value>
-  std::enable_if_t<IsExactlyRepresentable, void> check_is_representable() const {}
+  EIGEN_DEVICE_FUNC std::enable_if_t<IsExactlyRepresentable, void> check_is_representable() const {}
 
   // Issue a deprecation warning if we do a narrowing conversion on the exponent.
   template <bool IsExactlyRepresentable = is_floating_exactly_representable<ExponentScalar, Scalar>::value>
-  EIGEN_DEPRECATED std::enable_if_t<!IsExactlyRepresentable, void> check_is_representable() const {}
+  EIGEN_DEPRECATED EIGEN_DEVICE_FUNC std::enable_if_t<!IsExactlyRepresentable, void> check_is_representable() const {}
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE scalar_unary_pow_op(const ExponentScalar& exponent)
       : m_exponent(static_cast<Scalar>(exponent)) {

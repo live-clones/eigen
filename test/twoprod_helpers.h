@@ -44,7 +44,7 @@ void check_twoprod_contraction() {
   for (int sign : {-1, 1}) {
     const T x = T(sign) * (one + epsilon), y = one - epsilon;
     T hi, lo;
-    internal::twoprod(x, T(0), y, hi, lo);
+    internal::fast_twoprod(x, T(0), y, T(0), hi, lo);
     VERIFY_IS_EQUAL(hi, T(sign));
     VERIFY_IS_EQUAL(lo, -T(sign) * epsilon * epsilon);
   }

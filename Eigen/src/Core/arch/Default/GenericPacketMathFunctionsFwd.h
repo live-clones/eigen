@@ -60,14 +60,14 @@ template <typename Packet>
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC Packet pldexp_fast(const Packet& a, const Packet& exponent);
 
 namespace unary_pow {
-// The two operations on a floating-point packet's raw bits that the integer-exponent pow needs: a right shift by
-// the mantissa width and a lane-wise subtraction, both of the exponent field. Defined in GenericPacketMathPow.h
-// in terms of unpacket_traits<Packet>::integer_packet. Override these, and has_exponent_bit_ops, where there is
-// no integer_packet but the two operations can still be expressed.
+// Shifts by the mantissa width and lane-wise subtraction on the raw bits of a floating-point packet.
+// Override these and has_exponent_bit_ops where there is no integer_packet.
 template <typename Packet, typename = void>
 struct has_exponent_bit_ops;
 template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_shift_right(const Packet& bits);
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_shift_left(const Packet& bits);
 template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_sub(const Packet& a_bits, const Packet& b_bits);
 }  // namespace unary_pow
