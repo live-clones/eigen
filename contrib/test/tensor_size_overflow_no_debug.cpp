@@ -21,7 +21,8 @@ static void check_workspace_overflow(const Expression& expression) {
 }
 
 static void check_tensor_workspace_sizes() {
-  const auto limit = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
+  // Keep the overflow boundary runtime-dependent so GCC does not diagnose an unreachable memcpy.
+  const volatile auto limit = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
   const auto too_many = static_cast<std::ptrdiff_t>(limit / sizeof(float) + 1);
   TensorMap<Tensor<float, 1, ColMajor, std::ptrdiff_t>> large(nullptr, too_many);
   check_workspace_overflow(large.eval());

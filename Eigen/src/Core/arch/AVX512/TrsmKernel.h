@@ -108,7 +108,8 @@ int64_t avx512_trsm_cutoff(int64_t L2Size, int64_t N, double L2Cap) {
   const int64_t MaxNb = 5 * U3;
   int64_t Nb = std::min(MaxNb, N);
   double cutoff_d =
-      (((L2Size * L2Cap) / (sizeof(Scalar))) - (EIGEN_AVX_MAX_NUM_ROW)*Nb) / ((EIGEN_AVX_MAX_NUM_ROW) + Nb);
+      (((static_cast<double>(L2Size) * L2Cap) / (sizeof(Scalar))) - static_cast<double>(EIGEN_AVX_MAX_NUM_ROW * Nb)) /
+      static_cast<double>(EIGEN_AVX_MAX_NUM_ROW + Nb);
   int64_t cutoff_l = static_cast<int64_t>(cutoff_d);
   return (cutoff_l / EIGEN_AVX_MAX_NUM_ROW) * EIGEN_AVX_MAX_NUM_ROW;
 }
@@ -975,7 +976,8 @@ void triSolve(Scalar* A_arr, Scalar* B_arr, int64_t M, int64_t numRHS, int64_t L
     sizeBTemp = (((std::min(kB, numRHS) + psize - 1) / psize + 4) * psize) * numM;
   }
 
-  EIGEN_IF_CONSTEXPR (!isBRowMajor) B_temp = (Scalar*)handmade_aligned_malloc(sizeof(Scalar) * sizeBTemp, 64);
+  EIGEN_IF_CONSTEXPR (!isBRowMajor)
+    B_temp = (Scalar*)handmade_aligned_malloc(sizeof(Scalar) * static_cast<std::size_t>(sizeBTemp), 64);
 
   for (int64_t k = 0; k < numRHS; k += kB) {
     int64_t bK = numRHS - k > kB ? kB : numRHS - k;

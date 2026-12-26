@@ -189,7 +189,7 @@ static void test_fft_real_input_energy() {
   input.resize(arr);
   input.setRandom();
 
-  array<ptrdiff_t, TensorRank> fft;
+  array<ptrdiff_t, static_cast<std::size_t>(TensorRank)> fft;
   for (int i = 0; i < TensorRank; ++i) {
     fft[static_cast<std::size_t>(i)] = i;
   }

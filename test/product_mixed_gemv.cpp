@@ -250,7 +250,7 @@ void mixed_infinite_segments(const Product& product, internal::true_type) {
   for (Index begin = 0; begin <= packet_size; ++begin) {
     for (Index count = 0; count <= packet_size - begin; ++count) {
       if (begin + count > product.size()) continue;
-      Scalar values[packet_size];
+      Scalar values[static_cast<std::size_t>(packet_size)];
       internal::pstoreu(values, evaluator.template packetSegment<Unaligned, Packet>(0, 0, begin, count));
       for (Index i = 0; i < packet_size; ++i) {
         if (i >= begin && i < begin + count) {

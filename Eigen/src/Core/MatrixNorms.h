@@ -203,7 +203,12 @@ struct selfadjoint_l1norm_packet_impl : Lanes {
     for (Index i = from; i < to; ++i) {
       Real a = abs(x0.coeff(i));
       Real b = abs(x1.coeff(i));
-      s.coeffRef(begin + i) += a + b;
+      auto& sum = s.coeffRef(begin + i);
+      EIGEN_IF_CONSTEXPR (std::is_integral<Real>::value) {
+        sum = static_cast<Scalar>(sum + (a + b));
+      } else {
+        sum += a + b;
+      }
       sum0 += a;
       sum1 += b;
     }
@@ -346,8 +351,10 @@ class selfadjoint_l1norm {
       L1NormAccumulator boundary = impl.abs(m.coeff(j1, j0));
       // Totals are materialized so that maxi compares two accumulators (an integer sum promotes,
       // an autodiff sum is an expression).
-      L1NormAccumulator col0 = numext::real(sums.coeff(j0)) + diagonalAbs(m.coeff(j0, j0)) + boundary;
-      L1NormAccumulator col1 = numext::real(sums.coeff(j1)) + diagonalAbs(m.coeff(j1, j1)) + boundary;
+      L1NormAccumulator col0 =
+          static_cast<L1NormAccumulator>(numext::real(sums.coeff(j0)) + diagonalAbs(m.coeff(j0, j0)) + boundary);
+      L1NormAccumulator col1 =
+          static_cast<L1NormAccumulator>(numext::real(sums.coeff(j1)) + diagonalAbs(m.coeff(j1, j1)) + boundary);
       norm = maxColumnSum(norm, col0);
       norm = maxColumnSum(norm, col1);
     }

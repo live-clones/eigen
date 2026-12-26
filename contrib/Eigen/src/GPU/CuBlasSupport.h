@@ -220,9 +220,12 @@ class CublasLtPlanEntry {
     const int64_t a_cols = (key.transA == CUBLAS_OP_N) ? key.k : key.m;
     const int64_t b_rows = (key.transB == CUBLAS_OP_N) ? key.k : key.n;
     const int64_t b_cols = (key.transB == CUBLAS_OP_N) ? key.n : key.k;
-    EIGEN_CUBLASLT_CHECK(cublasLtMatrixLayoutCreate(&layout_A, key.dtype, a_rows, a_cols, key.lda));
-    EIGEN_CUBLASLT_CHECK(cublasLtMatrixLayoutCreate(&layout_B, key.dtype, b_rows, b_cols, key.ldb));
-    EIGEN_CUBLASLT_CHECK(cublasLtMatrixLayoutCreate(&layout_C, key.dtype, key.m, key.n, key.ldc));
+    EIGEN_CUBLASLT_CHECK(cublasLtMatrixLayoutCreate(&layout_A, key.dtype, static_cast<uint64_t>(a_rows),
+                                                    static_cast<uint64_t>(a_cols), key.lda));
+    EIGEN_CUBLASLT_CHECK(cublasLtMatrixLayoutCreate(&layout_B, key.dtype, static_cast<uint64_t>(b_rows),
+                                                    static_cast<uint64_t>(b_cols), key.ldb));
+    EIGEN_CUBLASLT_CHECK(cublasLtMatrixLayoutCreate(&layout_C, key.dtype, static_cast<uint64_t>(key.m),
+                                                    static_cast<uint64_t>(key.n), key.ldc));
 
     cublasLtMatmulPreference_t preference = nullptr;
     EIGEN_CUBLASLT_CHECK(cublasLtMatmulPreferenceCreate(&preference));

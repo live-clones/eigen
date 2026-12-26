@@ -373,14 +373,14 @@ bool subnormalDivisionIsExact() {
   constexpr int packet_size = internal::packet_traits<Scalar>::size;
 
   volatile Scalar opaque_numerator;
-  Scalar numerators[packet_size];
+  Scalar numerators[static_cast<std::size_t>(packet_size)];
   for (int k = 0; k < packet_size; ++k) {
     opaque_numerator = Scalar(k + 1) * (std::numeric_limits<Scalar>::min)();
     numerators[k] = opaque_numerator;
   }
 
   const Packet divisor = internal::pset1<Packet>((std::numeric_limits<Scalar>::denorm_min)());
-  Scalar quotients[packet_size];
+  Scalar quotients[static_cast<std::size_t>(packet_size)];
   internal::pstoreu(quotients, internal::pdiv<Packet>(internal::ploadu<Packet>(numerators), divisor));
 
   // (k + 1) * min / denorm_min == (k + 1) * 2^(digits - 1) == (k + 1) / epsilon.
@@ -417,7 +417,7 @@ int fp_exceptions_raised_by(int mask, const Func& f) {
 // must be volatile: GCC 10 at -O3 drops volatile accesses through a pointer to non-volatile ones.
 template <int NumIn, int NumOut, typename Scalar, typename Op>
 int fp_exceptions_raised_by_staged(int mask, const Scalar* in, Scalar* out, Op op) {
-  Scalar operands[NumIn], results[NumOut];
+  Scalar operands[static_cast<std::size_t>(NumIn)], results[static_cast<std::size_t>(NumOut)];
   volatile unsigned char staged_operands[sizeof(operands)], staged_results[sizeof(results)];
   const unsigned char* in_bytes = reinterpret_cast<const unsigned char*>(in);
   for (std::size_t k = 0; k < sizeof(operands); ++k) staged_operands[k] = in_bytes[k];

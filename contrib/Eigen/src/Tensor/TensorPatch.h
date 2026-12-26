@@ -118,26 +118,21 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
     const PatchDim& patch_dims = op.patch_dims();
     // The number of patch positions along each input dimension. A patch larger than the input has no positions.
-    array<Index, NumDims - 1> patch_counts;
-    for (int i = 0; i < NumDims - 1; ++i) {
-      const Index patch_dim = internal::checked_tensor_dimension<Index>(patch_dims[i]);
+    constexpr bool kColMajor = static_cast<int>(Layout) == static_cast<int>(ColMajor);
+    array<Index, static_cast<std::size_t>(NumDims - 1)> patch_counts;
+    for (std::size_t i = 0; i < NumDims - 1; ++i) {
+      const Index patch_dim = internal::checked_tensor_dimension<Index>(internal::dimension_at(patch_dims, i));
       if (patch_dim < 0) internal::throw_std_bad_alloc();
+      m_dimensions[kColMajor ? i : i + 1] = patch_dim;
       patch_counts[i] =
           input_dims[i] < patch_dim ? Index(0) : internal::checked_extent_sum<Index>(input_dims[i] - patch_dim, 1);
     }
-    const Index num_patches = internal::checked_array_prod(patch_counts);
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = 0; i < NumDims - 1; ++i) m_dimensions[i] = patch_dims[i];
-      m_dimensions[NumDims - 1] = num_patches;
-    } else {
-      for (int i = 0; i < NumDims - 1; ++i) m_dimensions[i + 1] = patch_dims[i];
-      m_dimensions[0] = num_patches;
-    }
+    m_dimensions[kColMajor ? NumDims - 1 : 0] = internal::checked_array_prod(patch_counts);
 
     // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
     if (internal::checked_array_prod(m_dimensions) == 0) {
-      for (int i = 0; i < NumDims; ++i) m_outputStrides[i] = 0;
-      for (int i = 0; i < NumDims - 1; ++i) m_inputStrides[i] = m_patchStrides[i] = 0;
+      for (std::size_t i = 0; i < NumDims; ++i) m_outputStrides[i] = 0;
+      for (std::size_t i = 0; i < NumDims - 1; ++i) m_inputStrides[i] = m_patchStrides[i] = 0;
       return;
     }
 
@@ -235,7 +230,7 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
       return m_impl.template packet<Unaligned>(inputIndex);
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      CoeffReturnType values[PacketSize];
+      CoeffReturnType values[static_cast<std::size_t>(PacketSize)];
       values[0] = m_impl.coeff(inputIndex);
       EIGEN_UNROLL_LOOP
       for (int i = 1; i < PacketSize; ++i) {
@@ -269,7 +264,7 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
     CoeffReturnType* block_buffer = block_storage.data();
 
     // Output coordinates of the block's corner.
-    array<Index, NumDims> coords;
+    array<Index, static_cast<std::size_t>(NumDims)> coords;
     Index remaining = desc.offset();
     EIGEN_IF_CONSTEXPR (is_col_major) {
       for (std::size_t i = NumDims; i > 1;) {
@@ -297,18 +292,18 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
     // The within-patch dimensions between the inner-most one and the patch
     // index, ordered inner-most to outer-most, plus the input offset the
     // block's corner contributes on every within-patch dimension.
-    array<Index, NumDims> mid_sizes;
-    array<Index, NumDims> mid_src_stride;
-    array<Index, NumDims> mid_count;
-    int num_mid = 0;
+    array<Index, static_cast<std::size_t>(NumDims)> mid_sizes;
+    array<Index, static_cast<std::size_t>(NumDims)> mid_src_stride;
+    array<Index, static_cast<std::size_t>(NumDims)> mid_count;
+    std::size_t num_mid = 0;
     Index src_corner = 0;
     for (int k = 0; k < NumDims - 1; ++k) {
       const int d = is_col_major ? k : NumDims - 1 - k;  // output dimension
-      const int in_d = is_col_major ? d : d - 1;         // input-strides index
-      src_corner += coords[static_cast<std::size_t>(d)] * m_inputStrides[static_cast<std::size_t>(in_d)];
+      const std::size_t in_d = static_cast<std::size_t>(is_col_major ? d : d - 1);  // input-strides index
+      src_corner += coords[static_cast<std::size_t>(d)] * m_inputStrides[in_d];
       if (k > 0) {
-        mid_sizes[static_cast<std::size_t>(num_mid)] = desc.dimension(d);
-        mid_src_stride[static_cast<std::size_t>(num_mid)] = m_inputStrides[static_cast<std::size_t>(in_d)];
+        mid_sizes[num_mid] = desc.dimension(d);
+        mid_src_stride[num_mid] = m_inputStrides[in_d];
         ++num_mid;
       }
     }
@@ -338,20 +333,20 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
       src_patch += patch_index;
 
       Index src = src_patch + src_corner;
-      for (int k = 0; k < num_mid; ++k) mid_count[static_cast<std::size_t>(k)] = 0;
+      for (std::size_t k = 0; k < num_mid; ++k) mid_count[k] = 0;
       for (;;) {
         for (Index j = 0; j < inner_size; ++j) {
           block_buffer[dst + j] = m_impl.coeff(src + j);
         }
         dst += inner_size;
-        int k = 0;
+        std::size_t k = 0;
         for (; k < num_mid; ++k) {
-          if (++mid_count[static_cast<std::size_t>(k)] < mid_sizes[static_cast<std::size_t>(k)]) {
-            src += mid_src_stride[static_cast<std::size_t>(k)];
+          if (++mid_count[k] < mid_sizes[k]) {
+            src += mid_src_stride[k];
             break;
           }
-          mid_count[static_cast<std::size_t>(k)] = 0;
-          src -= mid_src_stride[static_cast<std::size_t>(k)] * (mid_sizes[static_cast<std::size_t>(k)] - 1);
+          mid_count[k] = 0;
+          src -= mid_src_stride[k] * (mid_sizes[k] - 1);
         }
         if (k == num_mid) break;
       }
@@ -371,9 +366,9 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
 
  protected:
   Dimensions m_dimensions;
-  array<Index, NumDims> m_outputStrides;
-  array<Index, NumDims - 1> m_inputStrides;
-  array<Index, NumDims - 1> m_patchStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_outputStrides;
+  array<Index, static_cast<std::size_t>(NumDims - 1)> m_inputStrides;
+  array<Index, static_cast<std::size_t>(NumDims - 1)> m_patchStrides;
 
   TensorEvaluator<ArgType, Device> m_impl;
   const Device EIGEN_DEVICE_REF m_device;

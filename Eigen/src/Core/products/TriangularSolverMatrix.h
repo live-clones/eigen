@@ -178,7 +178,7 @@ struct triangular_solve_packet_kernel {
     using FloatTraits = binary_floating_point_traits<Scalar>;
     bool nonfinite = false;
     for (int p = 0; p < RhsPackets; ++p) {
-      Scalar values[PacketSize];
+      Scalar values[static_cast<std::size_t>(PacketSize)];
       pstoreu(values, x.packet[p]);
       EIGEN_FAST_MATH_CONSTANT_BARRIER(values);
       for (int c = 0; c < PacketSize; ++c)
@@ -258,7 +258,8 @@ struct triangular_solve_packet_kernel {
     constexpr int TileRows = Traits::tile_rows(RhsPackets);
     EIGEN_IF_CONSTEXPR (TileRows != Traits::RegisterRows) {
       for (; i + TileRows <= size; i += TileRows)
-        solve_block(i, a, inverse, work, IsLower ? i : size - i - 1, step, std::make_index_sequence<TileRows>{});
+        solve_block(i, a, inverse, work, IsLower ? i : size - i - 1, step,
+                    std::make_index_sequence<static_cast<std::size_t>(TileRows)>{});
     }
     for (; i + Traits::RegisterRows <= size; i += Traits::RegisterRows) {
       const Index r0 = IsLower ? i : size - i - 1;

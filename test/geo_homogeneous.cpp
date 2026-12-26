@@ -116,7 +116,7 @@ void homogeneous(void) {
     const Wide gamma = rounding / (Wide(1) - rounding);
     for (Index path = 0; path < 4; ++path) {
       for (Index j = 0; j < pts.cols(); ++j) {
-        Wide reference[Size + 1] = {}, magnitude[Size + 1] = {};
+        Wide reference[static_cast<std::size_t>(Size + 1)] = {}, magnitude[static_cast<std::size_t>(Size + 1)] = {};
         for (Index row = 0; row <= Size; ++row) {
           for (Index k = 0; k <= Size; ++k) {
             const Wide term = Wide(path == 3 ? t2(k, row) : t2(row, k)) * (k == Size ? Wide(1) : Wide(pts(k, j)));

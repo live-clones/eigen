@@ -492,7 +492,7 @@ template <typename MatrixType>
 MatrixType make_spd(Index n) {
   using Scalar = typename MatrixType::Scalar;
   MatrixType M = MatrixType::Random(n, n);
-  return M.adjoint() * M + MatrixType::Identity(n, n) * static_cast<Scalar>(n);
+  return M.adjoint() * M + MatrixType::Identity(n, n) * Eigen::internal::scalar_from_index<Scalar>(n);
 }
 
 template <typename Scalar>
@@ -574,7 +574,7 @@ void test_gemm_then_solve(Index n) {
 
   // Add n*I on host (no element-wise ops on DeviceMatrix yet).
   Mat C = d_C.toHost();
-  C += Mat::Identity(n, n) * static_cast<Scalar>(n);
+  C += Mat::Identity(n, n) * Eigen::internal::scalar_from_index<Scalar>(n);
   d_C = gpu::DeviceMatrix<Scalar>::fromHost(C);
 
   auto d_D = gpu::DeviceMatrix<Scalar>::fromHost(D);
@@ -675,7 +675,7 @@ void test_trsm(Index n, Index nrhs) {
 
   // Build a well-conditioned triangular matrix.
   Mat A = Mat::Random(n, n);
-  A.diagonal().array() += static_cast<Scalar>(n);  // ensure non-singular
+  A.diagonal().array() += Eigen::internal::scalar_from_index<Scalar>(n);  // ensure non-singular
   EIGEN_IF_CONSTEXPR (UpLo == Lower)
     A = A.template triangularView<Lower>();
   else

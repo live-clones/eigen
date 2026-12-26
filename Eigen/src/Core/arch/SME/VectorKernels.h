@@ -44,11 +44,12 @@ __arm_new("za") __arm_locally_streaming
     EIGEN_SME_VECTOR_UNROLL4
     for (int k = 0; k < 4; ++k) {
       auto xv = ploadu_x4(pn, x + i + k * 4 * lanes);
-      sme_write_za_vg1x4(k, ploadu_x4(pn, y + i + k * 4 * lanes));
-      sme_madd_za_vg1x4(k, xv, a);
+      sme_write_za_vg1x4(static_cast<uint32_t>(k), ploadu_x4(pn, y + i + k * 4 * lanes));
+      sme_madd_za_vg1x4(static_cast<uint32_t>(k), xv, a);
     }
     EIGEN_SME_VECTOR_UNROLL4
-    for (int k = 0; k < 4; ++k) pstoreu_x4(pn, y + i + k * 4 * lanes, sme_read_za_vg1x4<Scalar>(k));
+    for (int k = 0; k < 4; ++k)
+      pstoreu_x4(pn, y + i + k * 4 * lanes, sme_read_za_vg1x4<Scalar>(static_cast<uint32_t>(k)));
   }
   for (; i <= n - 4 * lanes; i += 4 * lanes) {
     auto xv = ploadu_x4(pn, x + i);
@@ -72,13 +73,14 @@ __arm_new("za") __arm_locally_streaming EIGEN_DONT_INLINE Scalar sme_dot(Index n
   // -0 is the additive identity except under roundTowardNegative, so a zero sum gets the IEEE sign.
   const auto negative_zero = pset1<Vec>(Scalar(-0.0));
   EIGEN_SME_VECTOR_UNROLL4
-  for (int k = 0; k < 4; ++k)
+  for (uint32_t k = 0; k < 4; ++k)
     sme_write_za_vg1x4(k, pcreate(negative_zero, negative_zero, negative_zero, negative_zero));
   Index i = 0;
   for (; i <= n - 16 * lanes; i += 16 * lanes) {
     EIGEN_SME_VECTOR_UNROLL4
     for (int k = 0; k < 4; ++k)
-      sme_madd_za_vg1x4(k, ploadu_x4(pn, x + i + k * 4 * lanes), ploadu_x4(pn, y + i + k * 4 * lanes));
+      sme_madd_za_vg1x4(static_cast<uint32_t>(k), ploadu_x4(pn, x + i + k * 4 * lanes),
+                        ploadu_x4(pn, y + i + k * 4 * lanes));
   }
   for (; i <= n - 4 * lanes; i += 4 * lanes) sme_madd_za_vg1x4(0, ploadu_x4(pn, x + i), ploadu_x4(pn, y + i));
   auto tail_accumulator = negative_zero;
@@ -88,7 +90,7 @@ __arm_new("za") __arm_locally_streaming EIGEN_DONT_INLINE Scalar sme_dot(Index n
   }
   auto sum = tail_accumulator;
   EIGEN_SME_VECTOR_UNROLL4
-  for (int k = 0; k < 4; ++k) {
+  for (uint32_t k = 0; k < 4; ++k) {
     auto v = sme_read_za_vg1x4<Scalar>(k);
     sum = padd(pg, sum, padd(pg, padd(pg, pget<0>(v), pget<1>(v)), padd(pg, pget<2>(v), pget<3>(v))));
   }
@@ -151,7 +153,7 @@ __arm_new("za") __arm_locally_streaming
     for (Index i = 0; i < rows;) {
       const Index remaining = rows - i;
       // An inactive chunk addresses the block start and accesses no memory.
-      Index offset[G];
+      Index offset[static_cast<std::size_t>(G)];
       EIGEN_SME_VECTOR_UNROLL8
       for (int g = 0; g < G; ++g) offset[g] = remaining > 4 * g * lanes ? 4 * g * lanes : 0;
       // y stays in ZA for the panel, as y traffic per batch is 2.5x slower unless y is 64-byte aligned.
@@ -299,7 +301,7 @@ EIGEN_ALWAYS_INLINE void sme_gemv_rowmajor_block(Index block, Index cols, const 
     const auto x0 = ploadu_x4(p0, x + i), x1 = ploadu_x4(p1, x + i + o1);
     const unsigned int count = Full ? 8u : static_cast<unsigned int>(block);
     for (unsigned int k = 0; k < count; ++k) {
-      const Scalar* chunk = row + k * stride + i;
+      const Scalar* chunk = row + static_cast<Index>(k) * stride + i;
       sme_madd_za_vg1x4(2 * k, ploadu_x4(p0, chunk), x0);
       sme_madd_za_vg1x4(2 * k + 1, ploadu_x4(p1, chunk + o1), x1);
     }

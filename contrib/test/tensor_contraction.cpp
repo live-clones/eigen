@@ -310,7 +310,8 @@ static void test_out_of_order_contraction() {
 template <int DataLayout, int ContractDims>
 static void check_dispatch_pruning_for_rank() {
   using Tensor3 = Tensor<float, 3, DataLayout>;
-  using Contraction = TensorContractionOp<const Eigen::array<DimPair, ContractDims>, const Tensor3, const Tensor3>;
+  using Contraction = TensorContractionOp<const Eigen::array<DimPair, static_cast<std::size_t>(ContractDims)>,
+                                          const Tensor3, const Tensor3>;
   using Evaluator = TensorEvaluator<const Contraction, DefaultDevice>;
 
   for (int lhs_c_int = 0; lhs_c_int < 2; ++lhs_c_int) {
@@ -786,7 +787,7 @@ static void test_load_packet_partial() {
       for (Index n = 0; n <= sub_rows && n <= PacketSize; ++n) {
         const Index i = sub_rows - n;
         for (Index offset = 0; offset + n <= PacketSize; ++offset) {
-          Scalar lanes[PacketSize];
+          Scalar lanes[static_cast<std::size_t>(PacketSize)];
           internal::pstoreu(lanes, sub_mapper.template loadPacketPartial<Packet>(i, j, n, offset));
           for (Index k = 0; k < PacketSize; ++k) {
             Scalar expected(0.0f);

@@ -129,7 +129,7 @@ class TensorWithFormat<T, RowMajor, rank, Format> {
     TensorForcedEvalOp<const T> eval = wf.t_tensor.eval();
     Evaluator tensor(eval, DefaultDevice());
     tensor.evalSubExprsIfNeeded(nullptr);
-    internal::TensorPrinter<Evaluator, rank, Format>::run(os, tensor, wf.t_format);
+    internal::TensorPrinter<Evaluator, static_cast<std::size_t>(rank), Format>::run(os, tensor, wf.t_format);
     // Cleanup.
     tensor.cleanup();
     return os;
@@ -148,8 +148,8 @@ class TensorWithFormat<T, ColMajor, rank, Format> {
   friend std::ostream& operator<<(std::ostream& os, const TensorWithFormat<T, ColMajor, rank, Format>& wf) {
     // Switch to RowMajor storage and print afterwards
     using IndexType = typename T::Index;
-    std::array<IndexType, rank> shuffle;
-    std::array<IndexType, rank> id;
+    std::array<IndexType, static_cast<std::size_t>(rank)> shuffle;
+    std::array<IndexType, static_cast<std::size_t>(rank)> id;
     std::iota(id.begin(), id.end(), IndexType(0));
     std::copy(id.begin(), id.end(), shuffle.rbegin());
     auto tensor_row_major = wf.t_tensor.swap_layout().shuffle(shuffle);
@@ -159,7 +159,7 @@ class TensorWithFormat<T, ColMajor, rank, Format> {
     TensorForcedEvalOp<const decltype(tensor_row_major)> eval = tensor_row_major.eval();
     Evaluator tensor(eval, DefaultDevice());
     tensor.evalSubExprsIfNeeded(nullptr);
-    internal::TensorPrinter<Evaluator, rank, Format>::run(os, tensor, wf.t_format);
+    internal::TensorPrinter<Evaluator, static_cast<std::size_t>(rank), Format>::run(os, tensor, wf.t_format);
     // Cleanup.
     tensor.cleanup();
     return os;

@@ -192,8 +192,8 @@ void test_numtraits() {
 }
 
 void test_arithmetic() {
-  VERIFY_IS_EQUAL(float(half(2) + half(2)), 4);
-  VERIFY_IS_EQUAL(float(half(2) + half(-2)), 0);
+  VERIFY_IS_EQUAL(float(half(2) + half(2)), 4.0f);
+  VERIFY_IS_EQUAL(float(half(2) + half(-2)), 0.0f);
   VERIFY_IS_APPROX(float(half(0.33333f) + half(0.66667f)), 1.0f);
   VERIFY_IS_EQUAL(float(half(2.0f) * half(-5.5f)), -11.0f);
   VERIFY_IS_APPROX(float(half(1.0f) / half(3.0f)), 0.33333f);

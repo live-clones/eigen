@@ -288,7 +288,7 @@ class BaseTensorContractionMapper
       }
     }
 
-    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketT>::alignment) Scalar data[packet_size];
+    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketT>::alignment) Scalar data[static_cast<std::size_t>(packet_size)];
 
     data[0] = this->m_tensor.coeff(first);
     EIGEN_UNROLL_LOOP

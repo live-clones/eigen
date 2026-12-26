@@ -2815,7 +2815,7 @@ void sparse_overaligned_scalar() {
   overaligned_scalar_misplaced_objects() = 0;
   std::vector<void*> perturbation;
   for (int n = 1; n <= 12; ++n) {
-    perturbation.push_back(std::malloc(8 * n));
+    perturbation.push_back(std::malloc(8 * static_cast<std::size_t>(n)));
     SparseType m(n + 3, n + 3);
     VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
     for (int k = 0; k < 4 * n; ++k) {  // grows the storage through reallocation

@@ -51,7 +51,8 @@ template <typename Packet, bool Vectorized = internal::unpacket_traits<Packet>::
 struct packet_classification {
   static void run() {
     constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-    EIGEN_ALIGN_MAX bfloat16 in[PacketSize], is_inf[PacketSize], is_nan[PacketSize], is_finite[PacketSize];
+    EIGEN_ALIGN_MAX bfloat16 in[static_cast<std::size_t>(PacketSize)], is_inf[static_cast<std::size_t>(PacketSize)],
+        is_nan[static_cast<std::size_t>(PacketSize)], is_finite[static_cast<std::size_t>(PacketSize)];
     for (int start = 0; start <= 0xffff; start += PacketSize) {
       for (int lane = 0; lane < PacketSize; ++lane) in[lane] = from_bits(start + lane);
       const Packet a = internal::pload<Packet>(in);

@@ -1706,7 +1706,7 @@ void cast_underaligned_dst_test() {
   constexpr Index Size = 67;
   constexpr Index MaxOffset = 64 / Index(sizeof(DstType));
   EIGEN_ALIGN_TO_BOUNDARY(64) SrcType srcData[Size];
-  EIGEN_ALIGN_TO_BOUNDARY(64) DstType dstData[MaxOffset + Size];
+  EIGEN_ALIGN_TO_BOUNDARY(64) DstType dstData[static_cast<std::size_t>(MaxOffset + Size)];
   Map<Array<SrcType, Dynamic, 1>, MapAlignment> src(srcData, Size);
   for (Index k = 0; k < Size; ++k) src(k) = SrcType(int(k % 32));
   for (Index offset = 0; offset <= MaxOffset; offset += MapAlignment / Index(sizeof(DstType))) {

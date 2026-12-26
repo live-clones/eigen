@@ -178,7 +178,8 @@ void test_non_plain_input(Index n) {
   using RowMajorMatrix = Eigen::Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
   using RealScalar = typename NumTraits<Scalar>::Real;
 
-  const MatrixType A = MatrixType::Random(n, n) + MatrixType::Identity(n, n) * Scalar(n);
+  const MatrixType A =
+      MatrixType::Random(n, n) + MatrixType::Identity(n, n) * Eigen::internal::scalar_from_index<Scalar>(n);
   const MatrixType B = MatrixType::Random(n, 3);
   const RealScalar tol = RealScalar(10) * RealScalar(n) * NumTraits<Scalar>::epsilon();
 

@@ -196,11 +196,11 @@ struct array_size<T, std::enable_if_t<((T::SizeAtCompileTime & 0) == 0)>> {
   static constexpr Index value = T::SizeAtCompileTime;
 };
 
-template <typename T, int N>
+template <typename T, std::size_t N>
 struct array_size<const T (&)[N]> {
   static constexpr Index value = N;
 };
-template <typename T, int N>
+template <typename T, std::size_t N>
 struct array_size<T (&)[N]> {
   static constexpr Index value = N;
 };
@@ -240,9 +240,9 @@ constexpr auto index_list_size(const T& x) {
   return static_cast<R>(x.size());
 }
 
-template <typename T, std::ptrdiff_t N>
+template <typename T, std::size_t N>
 constexpr std::ptrdiff_t index_list_size(const T (&)[N]) {
-  return N;
+  return static_cast<std::ptrdiff_t>(N);
 }
 #endif
 

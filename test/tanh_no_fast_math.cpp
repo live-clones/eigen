@@ -18,7 +18,7 @@ void tanh_float_accuracy() {
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
   // Every third float in [0.5, 10], where the fast kernel is up to 6 ulps off; the accurate one is within 2.
   const numext::uint32_t first = 0x3f000000u, last = 0x41200000u;
-  float x[PacketSize], y[PacketSize];
+  float x[static_cast<std::size_t>(PacketSize)], y[static_cast<std::size_t>(PacketSize)];
   uint64_t max_error = 0;
   float worst = 0;
   for (numext::uint32_t bits = first; bits < last;) {
@@ -79,7 +79,7 @@ void tanh_saturation_exceptions() {
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
   const Scalar inf = NumTraits<Scalar>::infinity();
   const Scalar values[] = {Scalar(20), Scalar(100), Scalar(1e20f), NumTraits<Scalar>::highest(), inf};
-  Scalar x[PacketSize], y[PacketSize];
+  Scalar x[static_cast<std::size_t>(PacketSize)], y[static_cast<std::size_t>(PacketSize)];
   for (const Scalar value : values) {
     for (const Scalar s : {value, -value}) {
       for (int k = 0; k < PacketSize; ++k) x[k] = s;

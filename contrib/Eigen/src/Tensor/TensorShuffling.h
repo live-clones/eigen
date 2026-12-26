@@ -199,7 +199,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
     EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static PacketReturnType Run(const Self& self, Index base,
                                                                       Index inner_stride) {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < PacketSize; ++i) {
         values[i] = self.m_impl.coeff(base + i * inner_stride);
@@ -217,7 +217,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
         return self.m_impl.template packet<Unaligned>(base);
       }
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < PacketSize; ++i) {
         values[i] = self.m_impl.coeff(base + i * inner_stride);
@@ -237,7 +237,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
 
     // The packet crosses an inner-run boundary: assemble it scalar by scalar.
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {
       values[i] = self.coeff(index + i);
@@ -250,7 +250,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
     EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static PacketReturnType Run(const Self& self, Index index) {
       if (self.m_is_identity) {
         EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-        std::remove_const_t<CoeffReturnType> values[PacketSize];
+        std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
         EIGEN_UNROLL_LOOP
         for (int i = 0; i < PacketSize; ++i) {
           values[i] = self.m_impl.coeff(index + i);
@@ -363,10 +363,10 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
   bool m_is_identity;
   DSizes<int, NumDims> m_shuffle;
   DSizes<int, NumDims> m_inverseShuffle;
-  array<Index, NumDims> m_outputStrides;
-  array<internal::TensorIntDivisor<Index>, NumDims> m_fastOutputStrides;
-  array<Index, NumDims> m_inputStrides;
-  array<Index, NumDims> m_unshuffledInputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_outputStrides;
+  array<internal::TensorIntDivisor<Index>, static_cast<std::size_t>(NumDims)> m_fastOutputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_inputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_unshuffledInputStrides;
 
   const Device EIGEN_DEVICE_REF m_device;
   TensorEvaluator<ArgType, Device> m_impl;
@@ -441,7 +441,7 @@ struct TensorEvaluator<TensorShufflingOp<Shuffle, ArgType>, Device>
         return;
       }
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       internal::pstore<CoeffReturnType, PacketReturnType>(values, x);
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < PacketSize; ++i) {
@@ -452,7 +452,7 @@ struct TensorEvaluator<TensorShufflingOp<Shuffle, ArgType>, Device>
 
     // The packet crosses an inner-run boundary: scatter scalar by scalar.
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     internal::pstore<CoeffReturnType, PacketReturnType>(values, x);
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {

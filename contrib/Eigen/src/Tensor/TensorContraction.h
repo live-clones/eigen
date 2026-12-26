@@ -535,9 +535,9 @@ struct TensorContractionEvaluatorBase {
   static constexpr int ContractDims = internal::array_size<Indices>::value;
   static constexpr int NumDims = LDims + RDims - 2 * ContractDims;
 
-  using contract_t = array<Index, ContractDims>;
-  using left_nocontract_t = array<Index, LDims - ContractDims>;
-  using right_nocontract_t = array<Index, RDims - ContractDims>;
+  using contract_t = array<Index, static_cast<std::size_t>(ContractDims)>;
+  using left_nocontract_t = array<Index, static_cast<std::size_t>(LDims - ContractDims)>;
+  using right_nocontract_t = array<Index, static_cast<std::size_t>(RDims - ContractDims)>;
 
   using Dimensions = DSizes<Index, NumDims>;
 
@@ -557,7 +557,7 @@ struct TensorContractionEvaluatorBase {
 
     DSizes<Index, LDims> eval_left_dims;
     DSizes<Index, RDims> eval_right_dims;
-    array<IndexPair<Index>, ContractDims> eval_op_indices;
+    array<IndexPair<Index>, static_cast<std::size_t>(ContractDims)> eval_op_indices;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       // For ColMajor, we keep using the existing dimensions
       for (std::size_t i = 0; i < LDims; i++) {
@@ -711,7 +711,7 @@ struct TensorContractionEvaluatorBase {
 
     // If the layout is RowMajor, we need to reverse the m_dimensions
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(RowMajor)) {
-      for (std::size_t i = 0; i < NumDims / 2; ++i) {
+      for (std::size_t i = 0; i != NumDims / 2; ++i) {
         numext::swap(m_dimensions[i], m_dimensions[NumDims - i - 1]);
       }
     }
@@ -1201,9 +1201,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       internal::array_size<typename TensorEvaluator<EvalRightArgType, Device>::Dimensions>::value;
   static constexpr int ContractDims = internal::array_size<Indices>::value;
 
-  using contract_t = array<Index, ContractDims>;
-  using left_nocontract_t = array<Index, LDims - ContractDims>;
-  using right_nocontract_t = array<Index, RDims - ContractDims>;
+  using contract_t = array<Index, static_cast<std::size_t>(ContractDims)>;
+  using left_nocontract_t = array<Index, static_cast<std::size_t>(LDims - ContractDims)>;
+  using right_nocontract_t = array<Index, static_cast<std::size_t>(RDims - ContractDims)>;
 
   static constexpr int NumDims = LDims + RDims - 2 * ContractDims;
 

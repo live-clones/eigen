@@ -38,7 +38,7 @@ class DynamicSGroup {
     eigen_assert(N >= m_numIndices &&
                  "Can only apply symmetry group to objects that have at least the required amount of indices.");
     for (std::size_t i = 0; i < size(); i++)
-      initial = Op::run(h_permute(i, idx, std::make_integer_sequence<int, N>{}), m_elements[i].flags, initial,
+      initial = Op::run(h_permute(i, idx, std::make_index_sequence<N>{}), m_elements[i].flags, initial,
                         std::forward<Args>(args)...);
     return initial;
   }
@@ -92,11 +92,11 @@ class DynamicSGroup {
   std::vector<Generator> m_generators;
   int m_globalFlags;
 
-  template <typename Index, std::size_t N, int... n>
+  template <typename Index, std::size_t N, std::size_t... n>
   inline std::array<Index, N> h_permute(std::size_t which, const std::array<Index, N>& idx,
-                                        std::integer_sequence<int, n...>) const {
+                                        std::index_sequence<n...>) const {
     return std::array<Index, N>{
-        {idx[static_cast<std::size_t>(n >= m_numIndices ? n : m_elements[which].representation[n])]...}};
+        {idx[n >= m_numIndices ? n : static_cast<std::size_t>(m_elements[which].representation[n])]...}};
   }
 
   template <typename Index>

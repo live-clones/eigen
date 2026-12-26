@@ -291,7 +291,7 @@ EIGEN_DEVICE_FUNC inline Packet pudiv_magic(const Packet& a,
   using Scalar = typename unpacket_traits<Packet>::type;
   using Unsigned = std::make_unsigned_t<Scalar>;
   constexpr int kSize = unpacket_traits<Packet>::size;
-  Scalar lanes[kSize];
+  Scalar lanes[static_cast<std::size_t>(kSize)];
   pstoreu(lanes, a);
   for (int i = 0; i < kSize; ++i) {
     lanes[i] = static_cast<Scalar>(int_div::udiv(static_cast<Unsigned>(lanes[i]), magic, addend, shift));
@@ -321,7 +321,7 @@ EIGEN_DEVICE_FUNC inline Packet psdiv_signed_magic(const Packet& a, uint32_t mag
   using Scalar = typename unpacket_traits<Packet>::type;
   constexpr int kSize = unpacket_traits<Packet>::size;
   Scalar sign = pfirst(divisor_sign);
-  Scalar lanes[kSize];
+  Scalar lanes[static_cast<std::size_t>(kSize)];
   pstoreu(lanes, a);
   for (int i = 0; i < kSize; ++i) lanes[i] = int_div::sdiv(lanes[i], magic, total_shift, sign);
   return ploadu<Packet>(lanes);

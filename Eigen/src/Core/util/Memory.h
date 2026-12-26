@@ -1294,7 +1294,7 @@ class aligned_allocator {
 #endif
 #elif EIGEN_COMP_MSVC
 #if EIGEN_ARCH_i386_OR_x86_64
-#define EIGEN_CPUID(abcd, func, id) __cpuidex((int*)abcd, func, id)
+#define EIGEN_CPUID(abcd, func, id) __cpuidex((int*)abcd, static_cast<int>(func), id)
 #endif
 #endif
 #endif
@@ -1581,7 +1581,7 @@ struct CpuCacheTopology {
 
 /** \internal Reads the first line of the file at \a relative under the CPU topology directory \a root into
  * \a value. The directory is /sys/devices/system/cpu in production; tests substitute a fixture tree. */
-template <int Size>
+template <std::size_t Size>
 inline bool readSysfsLine(const char* root, const char* relative, char (&value)[Size]) {
   char path[512];
   const int length = std::snprintf(path, sizeof(path), "%s/%s", root, relative);
@@ -1600,7 +1600,7 @@ inline bool readSysfsLine(const char* root, const char* relative, char (&value)[
 }
 
 /** \internal Reads the first line of \a cpu's cache attribute \a name into \a value. */
-template <int Size>
+template <std::size_t Size>
 inline bool readCpuCacheAttribute(const char* root, int cpu, int index, const char* name, char (&value)[Size]) {
   char relative[64];
   const int length = std::snprintf(relative, sizeof(relative), "cpu%d/cache/index%d/%s", cpu, index, name);
@@ -1749,8 +1749,8 @@ inline CpuCacheTopology queryCpuCacheTopologySysfs(const char* root = "/sys/devi
   // with more CPU ids than cpu_set_t holds.
   cpu_set_t allowed;
   if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) {
-    return queryCpuCacheTopologySysfs(root,
-                                      [&allowed](int cpu) { return cpu < CPU_SETSIZE && CPU_ISSET(cpu, &allowed); });
+    return queryCpuCacheTopologySysfs(
+        root, [&allowed](int cpu) { return cpu < CPU_SETSIZE && CPU_ISSET(static_cast<std::size_t>(cpu), &allowed); });
   }
 #endif
   return queryCpuCacheTopologySysfs(root, [](int) { return true; });

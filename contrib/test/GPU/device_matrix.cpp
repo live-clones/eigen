@@ -515,7 +515,7 @@ void test_cg_operators(Index n) {
   Vec tmp = Vec::Random(n);
   Vec z = Vec::Random(n);
   Scalar alpha(2.5);
-  Scalar beta(0.7);
+  Scalar beta(RealScalar(0.7));
 
   // Test: x += alpha * p
   {

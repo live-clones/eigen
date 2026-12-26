@@ -388,13 +388,15 @@ EIGEN_STRONG_INLINE void pstoreu<bfloat16>(bfloat16* to, const Packet1Xbf& from)
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet1Xbf pgather<bfloat16, Packet1Xbf>(const bfloat16* from, Index stride) {
-  return __riscv_vlse16_v_bf16m1(reinterpret_cast<const __bf16*>(from), stride * sizeof(bfloat16),
+  return __riscv_vlse16_v_bf16m1(reinterpret_cast<const __bf16*>(from),
+                                 stride * static_cast<std::ptrdiff_t>(sizeof(bfloat16)),
                                  unpacket_traits<Packet1Xbf>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<bfloat16, Packet1Xbf>(bfloat16* to, const Packet1Xbf& from, Index stride) {
-  __riscv_vsse16(reinterpret_cast<__bf16*>(to), stride * sizeof(bfloat16), from, unpacket_traits<Packet1Xbf>::size);
+  __riscv_vsse16(reinterpret_cast<__bf16*>(to), stride * static_cast<std::ptrdiff_t>(sizeof(bfloat16)), from,
+                 unpacket_traits<Packet1Xbf>::size);
 }
 
 template <>
@@ -457,7 +459,7 @@ EIGEN_STRONG_INLINE bfloat16 predux_max<Packet1Xbf>(const Packet1Xbf& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet1Xbf, N>& kernel) {
-  bfloat16 buffer[unpacket_traits<Packet1Xbf>::size * N];
+  bfloat16 buffer[static_cast<std::size_t>(unpacket_traits<Packet1Xbf>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -780,13 +782,15 @@ EIGEN_STRONG_INLINE void pstoreu<bfloat16>(bfloat16* to, const Packet2Xbf& from)
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet2Xbf pgather<bfloat16, Packet2Xbf>(const bfloat16* from, Index stride) {
-  return __riscv_vlse16_v_bf16m2(reinterpret_cast<const __bf16*>(from), stride * sizeof(bfloat16),
+  return __riscv_vlse16_v_bf16m2(reinterpret_cast<const __bf16*>(from),
+                                 stride * static_cast<std::ptrdiff_t>(sizeof(bfloat16)),
                                  unpacket_traits<Packet2Xbf>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<bfloat16, Packet2Xbf>(bfloat16* to, const Packet2Xbf& from, Index stride) {
-  __riscv_vsse16(reinterpret_cast<__bf16*>(to), stride * sizeof(bfloat16), from, unpacket_traits<Packet2Xbf>::size);
+  __riscv_vsse16(reinterpret_cast<__bf16*>(to), stride * static_cast<std::ptrdiff_t>(sizeof(bfloat16)), from,
+                 unpacket_traits<Packet2Xbf>::size);
 }
 
 template <>
@@ -849,7 +853,7 @@ EIGEN_STRONG_INLINE bfloat16 predux_max<Packet2Xbf>(const Packet2Xbf& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet2Xbf, N>& kernel) {
-  bfloat16 buffer[unpacket_traits<Packet2Xbf>::size * N];
+  bfloat16 buffer[static_cast<std::size_t>(unpacket_traits<Packet2Xbf>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {

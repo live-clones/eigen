@@ -668,7 +668,7 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
   // By value: argmax() and argmin() build this evaluator from a temporary expression and use it afterwards.
   const FFT m_fft;
   Dimensions m_dimensions;
-  array<Index, NumDims> m_strides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_strides;
   TensorEvaluator<ArgType, Device> m_impl;
   EvaluatorPointerType m_data;
   const Device EIGEN_DEVICE_REF m_device;

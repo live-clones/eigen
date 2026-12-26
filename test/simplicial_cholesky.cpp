@@ -216,7 +216,7 @@ void test_simplicial_cholesky_factor_entry_count(Index arrowSize, Index blockSiz
   const Index fitting = 127;  // blocks that bring the factor to 32767 entries
   const auto matrix = [&](Index arrow, Index blocks) {
     const Index n = arrow + blocks * blockSize;
-    std::vector<Triplet<double>> triplets;
+    std::vector<Triplet<double, Index>> triplets;
     for (Index j = 0; j < arrow; ++j) {
       triplets.emplace_back(j, j, double(arrow + 4));
       if (j > 0) {

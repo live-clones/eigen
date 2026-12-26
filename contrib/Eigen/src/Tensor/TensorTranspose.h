@@ -55,7 +55,7 @@ EIGEN_STRONG_INLINE void transpose_copy_contiguous(Scalar* dst, const Scalar* sr
 // blocks of `word_elems` contiguous scalars inside optional outer loops.
 template <int NumDims, typename Index>
 struct TensorTransposePlan {
-  static constexpr int kMaxDims = NumDims > 0 ? NumDims : 1;
+  static constexpr std::size_t kMaxDims = NumDims > 0 ? static_cast<std::size_t>(NumDims) : 1;
 
   enum class Kind { kEmpty, kScalar, kContiguous1D, kTranspose2D };
 
@@ -79,39 +79,40 @@ struct TensorTransposePlan {
   Index dst_row_stride = 0;
 
   // Output axes strictly outer to src_cols's output axis (contiguous output slabs).
-  int num_above_b = 0;
+  unsigned int num_above_b = 0;
   Index total_above_b = 1;
   array<OuterAxis, kMaxDims> above_b;
 
   // Output axes between src_cols's output axis and the innermost output axis.
-  int num_below_b = 0;
+  unsigned int num_below_b = 0;
   Index total_below_b = 1;
   array<OuterAxis, kMaxDims> below_b;
 
   template <typename InDimensions>
-  void build(const InDimensions& in_dims, const array<int, NumDims>& shuffle, int layout) {
+  void build(const InDimensions& in_dims, const array<int, static_cast<std::size_t>(NumDims)>& shuffle, int layout) {
     buildImpl(in_dims, shuffle, layout, bool_constant<(NumDims > 0)>());
   }
 
  private:
   template <typename InDimensions>
-  void buildImpl(const InDimensions&, const array<int, NumDims>&, int, std::false_type) {
+  void buildImpl(const InDimensions&, const array<int, static_cast<std::size_t>(NumDims)>&, int, std::false_type) {
     kind = Kind::kScalar;
     total_size = 1;
   }
 
   template <typename InDimensions>
-  void buildImpl(const InDimensions& in_dims, const array<int, NumDims>& shuffle, int layout, std::true_type) {
+  void buildImpl(const InDimensions& in_dims, const array<int, static_cast<std::size_t>(NumDims)>& shuffle, int layout,
+                 std::true_type) {
     // Normalize to RowMajor dimension/permutation order.
     array<Index, kMaxDims> rm_dims;
     array<int, kMaxDims> rm_perm;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < kMaxDims; ++i) {
       if (layout == static_cast<int>(RowMajor)) {
         rm_dims[i] = in_dims[i];
         rm_perm[i] = shuffle[i];
       } else {
         rm_dims[i] = in_dims[kMaxDims - 1 - i];
-        rm_perm[i] = (kMaxDims - 1) - shuffle[kMaxDims - 1 - i];
+        rm_perm[i] = (NumDims - 1) - shuffle[kMaxDims - 1 - i];
       }
       if (rm_dims[i] == 0) {
         kind = Kind::kEmpty;
@@ -121,15 +122,15 @@ struct TensorTransposePlan {
     }
 
     // Drop size-1 dimensions while preserving relative input axis order.
-    array<int, kMaxDims> in_remap;
+    array<unsigned int, kMaxDims> in_remap;
     array<Index, kMaxDims> compact_dims;
-    int num_compact = 0;
-    for (int i = 0; i < kMaxDims; ++i) {
+    unsigned int num_compact = 0;
+    for (unsigned int i = 0; i < NumDims; ++i) {
       if (rm_dims[i] > 1) {
         in_remap[i] = num_compact;
         compact_dims[num_compact++] = rm_dims[i];
       } else {
-        in_remap[i] = -1;
+        in_remap[i] = NumDims;
       }
     }
     if (num_compact == 0) {
@@ -138,12 +139,12 @@ struct TensorTransposePlan {
       return;
     }
 
-    array<int, kMaxDims> compact_perm;
-    int p_idx = 0;
-    for (int i = 0; i < kMaxDims; ++i) {
-      eigen_assert(rm_perm[i] >= 0 && rm_perm[i] < kMaxDims && "shuffle must be a permutation");
-      const int mapped = in_remap[rm_perm[i]];
-      if (mapped >= 0) {
+    array<unsigned int, kMaxDims> compact_perm;
+    unsigned int p_idx = 0;
+    for (unsigned int i = 0; i < NumDims; ++i) {
+      eigen_assert(rm_perm[i] >= 0 && rm_perm[i] < NumDims && "shuffle must be a permutation");
+      const unsigned int mapped = in_remap[static_cast<unsigned int>(rm_perm[i])];
+      if (mapped != NumDims) {
         compact_perm[p_idx++] = mapped;
       }
     }
@@ -151,11 +152,11 @@ struct TensorTransposePlan {
 
     // Coalesce adjacent output axes whose input axes are consecutive.
     array<Index, kMaxDims> group_dims;
-    array<int, kMaxDims> group_in_start;
-    int rank = 0;
+    array<unsigned int, kMaxDims> group_in_start;
+    unsigned int rank = 0;
     group_in_start[0] = compact_perm[0];
     group_dims[0] = compact_dims[compact_perm[0]];
-    for (int i = 1; i < num_compact; ++i) {
+    for (unsigned int i = 1; i < num_compact; ++i) {
       if (compact_perm[i] == compact_perm[i - 1] + 1) {
         group_dims[rank] *= compact_dims[compact_perm[i]];
       } else {
@@ -173,22 +174,22 @@ struct TensorTransposePlan {
     }
 
     // Re-index coalesced groups into dense input order [0 .. rank - 1].
-    array<int, kMaxDims> sorted_pos;
-    for (int i = 0; i < rank; ++i) sorted_pos[i] = i;
-    for (int i = 1; i < rank; ++i) {
-      int key = sorted_pos[i];
-      int j = i - 1;
-      while (j >= 0 && group_in_start[sorted_pos[j]] > group_in_start[key]) {
-        sorted_pos[j + 1] = sorted_pos[j];
+    array<unsigned int, kMaxDims> sorted_pos;
+    for (unsigned int i = 0; i < rank; ++i) sorted_pos[i] = i;
+    for (unsigned int i = 1; i < rank; ++i) {
+      const unsigned int key = sorted_pos[i];
+      unsigned int j = i;
+      while (j > 0 && group_in_start[sorted_pos[j - 1]] > group_in_start[key]) {
+        sorted_pos[j] = sorted_pos[j - 1];
         --j;
       }
-      sorted_pos[j + 1] = key;
+      sorted_pos[j] = key;
     }
 
     array<Index, kMaxDims> dims;
-    array<int, kMaxDims> perm;
-    for (int in_ax = 0; in_ax < rank; ++in_ax) {
-      const int out_ax = sorted_pos[in_ax];
+    array<unsigned int, kMaxDims> perm;
+    for (unsigned int in_ax = 0; in_ax < rank; ++in_ax) {
+      const unsigned int out_ax = sorted_pos[in_ax];
       dims[in_ax] = group_dims[out_ax];
       perm[out_ax] = in_ax;
     }
@@ -197,7 +198,8 @@ struct TensorTransposePlan {
     array<Index, kMaxDims> out_strides;
     in_strides[rank - 1] = 1;
     out_strides[rank - 1] = 1;
-    for (int i = rank - 2; i >= 0; --i) {
+    for (unsigned int i = rank - 1; i > 0;) {
+      --i;
       in_strides[i] = in_strides[i + 1] * dims[i + 1];
       out_strides[i] = out_strides[i + 1] * dims[perm[i + 1]];
     }
@@ -205,7 +207,7 @@ struct TensorTransposePlan {
 
     // If the innermost coalesced dimension is unshuffled, treat it as an atomic
     // word of `word_elems` contiguous scalars and transpose the remaining dims.
-    int eff_rank = rank;
+    unsigned int eff_rank = rank;
     word_elems = 1;
     if (perm[rank - 1] == rank - 1) {
       word_elems = dims[rank - 1];
@@ -213,24 +215,24 @@ struct TensorTransposePlan {
     }
 
     kind = Kind::kTranspose2D;
-    const int a_in_axis = perm[eff_rank - 1];
+    const unsigned int a_in_axis = perm[eff_rank - 1];
     dst_cols = dims[a_in_axis];
     src_row_stride = in_strides[a_in_axis];
 
-    int b_out_axis = -1;
-    for (int i = 0; i < eff_rank - 1; ++i) {
+    unsigned int b_out_axis = eff_rank;
+    for (unsigned int i = 0; i < eff_rank - 1; ++i) {
       if (perm[i] == eff_rank - 1) {
         b_out_axis = i;
         break;
       }
     }
     src_cols = dims[eff_rank - 1];
-    eigen_assert(b_out_axis >= 0 && "shuffle must be a permutation");
+    eigen_assert(b_out_axis < eff_rank && "shuffle must be a permutation");
     dst_row_stride = out_strides[b_out_axis];
 
     num_above_b = 0;
     total_above_b = 1;
-    for (int i = 0; i < b_out_axis; ++i) {
+    for (unsigned int i = 0; i < b_out_axis; ++i) {
       OuterAxis& ax = above_b[num_above_b];
       ax.dim = dims[perm[i]];
       ax.in_stride = in_strides[perm[i]];
@@ -243,7 +245,7 @@ struct TensorTransposePlan {
 
     num_below_b = 0;
     total_below_b = 1;
-    for (int i = b_out_axis + 1; i < eff_rank - 1; ++i) {
+    for (unsigned int i = b_out_axis + 1; i < eff_rank - 1; ++i) {
       OuterAxis& ax = below_b[num_below_b];
       ax.dim = dims[perm[i]];
       ax.in_stride = in_strides[perm[i]];
@@ -544,7 +546,7 @@ struct Transpose2DBlockedScalar<Scalar, Index, 2> {
       PacketTile::run_tile(src, src_row_stride, dst, dst_row_stride);
     } else {
       for (int c = 0; c < kTile; c += kPacketSize) {
-        Packet cols[kPacketSize][kStrips];
+        Packet cols[static_cast<std::size_t>(kPacketSize)][static_cast<std::size_t>(kStrips)];
         for (int b = 0; b < kStrips; ++b) {
           PacketBlock<Packet, kPacketSize> block;
           for (int r = 0; r < kPacketSize; ++r) {
@@ -1079,11 +1081,12 @@ int transpose_tile_size(size_t elem_bytes) {
 }
 
 template <typename OuterAxis, size_t kMaxDims, typename Index>
-EIGEN_STRONG_INLINE void decode_outer_offsets(const array<OuterAxis, kMaxDims>& axes, int num_axes, Index idx,
+EIGEN_STRONG_INLINE void decode_outer_offsets(const array<OuterAxis, kMaxDims>& axes, unsigned int num_axes, Index idx,
                                               array<Index, kMaxDims>& coords, Index& src_off, Index& dst_off) {
   src_off = 0;
   dst_off = 0;
-  for (int i = num_axes - 1; i >= 0; --i) {
+  for (std::size_t i = num_axes; i > 0;) {
+    --i;
     const Index coord = idx % axes[i].dim;
     idx /= axes[i].dim;
     coords[i] = coord;
@@ -1093,9 +1096,10 @@ EIGEN_STRONG_INLINE void decode_outer_offsets(const array<OuterAxis, kMaxDims>& 
 }
 
 template <typename OuterAxis, size_t kMaxDims, typename Index>
-EIGEN_STRONG_INLINE void step_outer_offsets(const array<OuterAxis, kMaxDims>& axes, int num_axes,
+EIGEN_STRONG_INLINE void step_outer_offsets(const array<OuterAxis, kMaxDims>& axes, unsigned int num_axes,
                                             array<Index, kMaxDims>& coords, Index& src_off, Index& dst_off) {
-  for (int i = num_axes - 1; i >= 0; --i) {
+  for (std::size_t i = num_axes; i > 0;) {
+    --i;
     if (++coords[i] < axes[i].dim) {
       src_off += axes[i].in_stride;
       dst_off += axes[i].out_stride;
@@ -1109,8 +1113,8 @@ EIGEN_STRONG_INLINE void step_outer_offsets(const array<OuterAxis, kMaxDims>& ax
 
 // Invokes fn(src_off, dst_off) across [idx_begin, idx_end) without per-step division.
 template <typename OuterAxis, size_t kMaxDims, typename Index, typename Fn>
-EIGEN_STRONG_INLINE void for_each_outer_offset(const array<OuterAxis, kMaxDims>& axes, int num_axes, Index idx_begin,
-                                               Index idx_end, Fn&& fn) {
+EIGEN_STRONG_INLINE void for_each_outer_offset(const array<OuterAxis, kMaxDims>& axes, unsigned int num_axes,
+                                               Index idx_begin, Index idx_end, Fn&& fn) {
   const Index count = idx_end - idx_begin;
   if (count <= 0) return;
   if (num_axes == 0) {
@@ -1170,8 +1174,7 @@ template <typename Scalar, int NumDims, typename Index>
 Index transpose_middle_axis_strip(const TensorTransposePlan<NumDims, Index>& plan) {
   if (plan.word_elems != 1 || plan.num_below_b == 0) return 0;
   if (static_cast<size_t>(plan.src_row_stride) * sizeof(Scalar) < 4096) return 0;
-  const size_t b_stride_bytes =
-      static_cast<size_t>(plan.below_b[static_cast<size_t>(plan.num_below_b - 1)].in_stride) * sizeof(Scalar);
+  const size_t b_stride_bytes = static_cast<size_t>(plan.below_b[plan.num_below_b - 1].in_stride) * sizeof(Scalar);
   if (b_stride_bytes >= 64) return 0;
   return static_cast<Index>(numext::div_ceil<size_t>(256, b_stride_bytes));
 }
@@ -1238,9 +1241,8 @@ void execute_transpose_2d_range(const TensorTransposePlan<NumDims, Index>& plan,
   if (b_strip > 0 && (b_end - b_begin) > 1 && r_count > r_strip) {
     bool can_peel = (kLineElems > 1) && (Aligned64 % sizeof(Scalar)) == 0 && (r_strip % kLineDiv) == 0 &&
                     (static_cast<size_t>(dst_rs) * sizeof(Scalar)) % Aligned64 == 0;
-    for (int i = 0; can_peel && i < plan.num_below_b; ++i) {
-      can_peel =
-          (static_cast<size_t>(plan.below_b[static_cast<size_t>(i)].out_stride) * sizeof(Scalar)) % Aligned64 == 0;
+    for (unsigned int i = 0; can_peel && i < plan.num_below_b; ++i) {
+      can_peel = (static_cast<size_t>(plan.below_b[i].out_stride) * sizeof(Scalar)) % Aligned64 == 0;
     }
     for_each_outer_offset(plan.above_b, plan.num_above_b, a_begin, a_end, [&](Index src_a, Index dst_a) {
       const Scalar* sa = s_base + src_a;
@@ -1296,8 +1298,9 @@ void execute_transpose_plan_single_thread(const TensorTransposePlan<NumDims, Ind
 template <typename Scalar, int NumDims, typename Index, typename Device>
 struct TensorTransposeExecutor {
   template <typename InDimensions>
-  static void run(const Device&, const InDimensions& in_dims, const array<int, NumDims>& shuffle, int layout,
-                  const Scalar* src, Scalar* dst) {
+  static void run(const Device&, const InDimensions& in_dims,
+                  const array<int, static_cast<std::size_t>(NumDims)>& shuffle, int layout, const Scalar* src,
+                  Scalar* dst) {
     TensorTransposePlan<NumDims, Index> plan;
     plan.build(in_dims, shuffle, layout);
     execute_transpose_plan_single_thread(plan, src, dst);
@@ -1519,8 +1522,9 @@ struct TensorTransposeExecutor<Scalar, NumDims, Index, ThreadPoolDevice> {
   }
 
   template <typename InDimensions>
-  static void run(const ThreadPoolDevice& device, const InDimensions& in_dims, const array<int, NumDims>& shuffle,
-                  int layout, const Scalar* src, Scalar* dst) {
+  static void run(const ThreadPoolDevice& device, const InDimensions& in_dims,
+                  const array<int, static_cast<std::size_t>(NumDims)>& shuffle, int layout, const Scalar* src,
+                  Scalar* dst) {
     Plan plan;
     plan.build(in_dims, shuffle, layout);
     if (plan.kind == Plan::Kind::kContiguous1D) {
@@ -1549,8 +1553,9 @@ struct TensorTransposeExecutor<Scalar, NumDims, Index, ThreadPoolDevice> {
   }
 
   template <typename InDimensions, typename DoneCallback>
-  static void runAsync(const ThreadPoolDevice& device, const InDimensions& in_dims, const array<int, NumDims>& shuffle,
-                       int layout, const Scalar* src, Scalar* dst, DoneCallback done) {
+  static void runAsync(const ThreadPoolDevice& device, const InDimensions& in_dims,
+                       const array<int, static_cast<std::size_t>(NumDims)>& shuffle, int layout, const Scalar* src,
+                       Scalar* dst, DoneCallback done) {
     Plan plan;
     plan.build(in_dims, shuffle, layout);
     if (plan.kind == Plan::Kind::kContiguous1D) {

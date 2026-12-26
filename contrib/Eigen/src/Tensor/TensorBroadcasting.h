@@ -346,7 +346,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     eigen_assert(index + PacketSize - 1 < dimensions().TotalSize());
 
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     Index startDim, endDim;
     Index inputIndex, outputOffset, batchedIndex;
 
@@ -398,7 +398,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       return m_impl.template packet<Unaligned>(inputIndex);
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < PacketSize; ++i) {
         if (inputIndex > M - 1) {
@@ -427,7 +427,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       return internal::pset1<PacketReturnType>(m_impl.coeff(inputIndex));
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < PacketSize; ++i) {
         if (outputOffset < M) {
@@ -487,7 +487,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       return m_impl.template packet<Unaligned>(inputIndex);
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       values[0] = m_impl.coeff(inputIndex);
       EIGEN_UNROLL_LOOP
       for (int i = 1; i < PacketSize; ++i) {
@@ -545,7 +545,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       return m_impl.template packet<Unaligned>(inputIndex);
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[PacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
       values[0] = m_impl.coeff(inputIndex);
       EIGEN_UNROLL_LOOP
       for (int i = 1; i < PacketSize; ++i) {
@@ -609,7 +609,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     // Initialize block broadcasting iterator state for outer dimensions (outer
     // with regard to bcast dimension). Dimensions in this array are always in
     // inner_most -> outer_most order (col major layout).
-    array<BlockBroadcastingIteratorState, NumDims> it;
+    array<BlockBroadcastingIteratorState, static_cast<std::size_t>(NumDims)> it;
     std::size_t idx = 0;
 
     for (int i = params.inner_dim_count + 1; i < NumDims; ++i) {
@@ -985,8 +985,8 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
   const Device EIGEN_DEVICE_REF m_device;
   const std::remove_reference_t<Broadcast> m_broadcast;
   Dimensions m_dimensions;
-  array<Index, NumDims> m_outputStrides;
-  array<Index, NumDims> m_inputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_outputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_inputStrides;
   TensorEvaluator<ArgType, Device> m_impl;
 };
 

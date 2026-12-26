@@ -867,7 +867,7 @@ void check_complex_exp2() {
 template <typename T>
 std::enable_if_t<NumTraits<T>::IsInteger && NumTraits<T>::IsSigned, T> random_abs2_input() {
   const T safeAbs2Input = static_cast<T>(std::sqrt(static_cast<long double>(NumTraits<T>::highest())));
-  return internal::random<T>(-safeAbs2Input, safeAbs2Input);
+  return internal::random<T>(static_cast<T>(-safeAbs2Input), safeAbs2Input);
 }
 
 // Note: bool resolves here (IsInteger && !IsSigned), but check_abs<bool> is fully
@@ -2067,7 +2067,7 @@ void check_partial_numeric_limits() {
   Matrix<S, 6, 6> l6 = Matrix<S, 6, 6>::Zero();
   for (Index i = 0; i < 6; ++i) {
     l6(i, i) = S(2.0 + 0.25 * static_cast<double>(i));
-    for (Index j = 0; j < i; ++j) l6(i, j) = S(0.125 * ((i + j) % 3 + 1));
+    for (Index j = 0; j < i; ++j) l6(i, j) = S(0.125 * static_cast<double>((i + j) % 3 + 1));
   }
   Matrix<S, 6, 2> rhs62;
   for (Index i = 0; i < 6; ++i) {
@@ -2218,7 +2218,7 @@ void check_binary_sign_no_flush() {
   check_binary_sign_no_flush_values<Scalar>();
 #if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__) && EIGEN_ARCH_i386_OR_x86_64 && \
     defined(_MM_SET_DENORMALS_ZERO_MODE)
-  _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+  _mm_setcsr(_mm_getcsr() | _MM_DENORMALS_ZERO_ON);
   check_binary_sign_no_flush_values<Scalar>();
 #endif
 }

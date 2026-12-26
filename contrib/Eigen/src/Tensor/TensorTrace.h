@@ -107,7 +107,7 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
 
     const auto& input_dims = m_impl.dimensions();
     // The emulated array's default constructor leaves its elements uninitialized.
-    array<bool, NumInputDims> reduced;
+    array<bool, static_cast<std::size_t>(NumInputDims)> reduced;
     for (std::size_t i = 0; i < NumInputDims; ++i) reduced[i] = false;
     for (std::size_t i = 0; i < NumReducedDims; ++i) {
       const auto axis = internal::dimension_at(op.dims(), i);
@@ -199,7 +199,7 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketReturnType packet(Index index) const {
     eigen_assert(index + PacketSize - 1 < dimensions().TotalSize());
 
-    EIGEN_ALIGN_MAX std::remove_const_t<CoeffReturnType> values[PacketSize];
+    EIGEN_ALIGN_MAX std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     for (int i = 0; i < PacketSize; ++i) {
       values[i] = coeff(static_cast<Index>(index + i));
     }
@@ -236,8 +236,8 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
   TensorEvaluator<ArgType, Device> m_impl;
   Index m_traceDim;
   Index m_traceStride;
-  array<Index, NumOutputDims> m_outputStrides;
-  array<Index, NumOutputDims> m_preservedStrides;
+  array<Index, static_cast<std::size_t>(NumOutputDims)> m_outputStrides;
+  array<Index, static_cast<std::size_t>(NumOutputDims)> m_preservedStrides;
 };
 
 }  // End namespace Eigen

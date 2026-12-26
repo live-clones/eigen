@@ -40,7 +40,7 @@ EIGEN_DONT_INLINE Index mask_count(const Scalar* mask) {
 template <typename Scalar, typename Packet>
 void verify_mask_reduction_impl() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
-  Scalar mask[packet_size];
+  Scalar mask[static_cast<std::size_t>(packet_size)];
 
   std::memset(static_cast<void*>(mask), 0, sizeof(mask));
   VERIFY(!(mask_any<Scalar, Packet>(mask)));
@@ -72,7 +72,7 @@ void verify_16bit_reductions() {
   using Bits = Eigen::numext::uint16_t;
   static_assert(sizeof(Scalar) == sizeof(Bits), "requires 16-bit scalars");
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
-  Scalar values[packet_size];
+  Scalar values[static_cast<std::size_t>(packet_size)];
   for (unsigned int bits = 0; bits < 65536; ++bits) {
     for (int lane = 0; lane < packet_size; ++lane) {
       for (int i = 0; i < packet_size; ++i) {
@@ -100,7 +100,7 @@ void verify_low_bit_mask_any_ftz() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
   using Bits = typename Eigen::numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
   const Bits true_bits = 1;
-  Scalar mask[packet_size];
+  Scalar mask[static_cast<std::size_t>(packet_size)];
   std::memset(static_cast<void*>(mask), 0, sizeof(mask));
   VERIFY(!(mask_any<Scalar, Packet>(mask)));
   for (int lane = 0; lane < packet_size; ++lane) {
@@ -125,7 +125,7 @@ EIGEN_DONT_INLINE void reduce_minmax(const Scalar* input, Scalar* output) {
 template <typename Scalar, typename Packet>
 void verify_minmax_reduction() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
-  Scalar input[packet_size];
+  Scalar input[static_cast<std::size_t>(packet_size)];
   for (int i = 0; i < packet_size; ++i) {
     input[i] = Scalar(i + 1);
   }
@@ -153,7 +153,8 @@ void verify_minmax_nan_propagation() {
   using Bits = typename Binary::Bits;
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
   volatile Bits nan_bits = Binary::kExponentMask | (Binary::kExponentUnit >> 1);
-  Scalar a[packet_size], b[packet_size], min_output[packet_size], max_output[packet_size];
+  Scalar a[static_cast<std::size_t>(packet_size)], b[static_cast<std::size_t>(packet_size)],
+      min_output[static_cast<std::size_t>(packet_size)], max_output[static_cast<std::size_t>(packet_size)];
   for (int i = 0; i < packet_size; ++i) {
     a[i] = Scalar(i + 1);
     b[i] = Scalar(packet_size - i);
@@ -234,7 +235,7 @@ void verify_binary_sign_fastmath() {
                           sign | infinity,
                           nan,
                           sign | nan};
-  Scalar input[count], output[count];
+  Scalar input[static_cast<std::size_t>(count)], output[static_cast<std::size_t>(count)];
   for (int offset = 0; offset < 12; ++offset) {
     for (int lane = 0; lane < count; ++lane) {
       const Bits bits = samples[(offset + lane) % 12];
@@ -261,7 +262,7 @@ struct packetmath_fastmath_runner<Scalar, true> {
   static void run() {
     using Packet = typename Eigen::internal::packet_traits<Scalar>::type;
     const int packet_size = Eigen::internal::packet_traits<Scalar>::size;
-    Scalar output[packet_size];
+    Scalar output[static_cast<std::size_t>(packet_size)];
     for (int i = 0; i < packet_size; ++i) {
       output[i] = Scalar(0);
     }
@@ -282,10 +283,10 @@ struct packetmath_fastmath_runner<Scalar, true> {
     // implementation that tests such a mask with a floating-point compare
     // invites -ffinite-math-only to drop the unordered case and mishandle the
     // "true" lanes, so exercise all-zero, all-ones, and single-lane masks here.
-    Scalar mask[packet_size];
-    Scalar a[packet_size];
-    Scalar b[packet_size];
-    Scalar selected[packet_size];
+    Scalar mask[static_cast<std::size_t>(packet_size)];
+    Scalar a[static_cast<std::size_t>(packet_size)];
+    Scalar b[static_cast<std::size_t>(packet_size)];
+    Scalar selected[static_cast<std::size_t>(packet_size)];
     for (int i = 0; i < packet_size; ++i) {
       a[i] = Scalar(i + 1);
       b[i] = Scalar(-(i + 1));
@@ -339,7 +340,8 @@ void verify_ldexp_beyond_exponent_range() {
   using Packet = typename Eigen::internal::packet_traits<Scalar>::type;
   constexpr int packet_size = Eigen::internal::packet_traits<Scalar>::size;
   constexpr int max_exponent = std::numeric_limits<Scalar>::max_exponent;
-  Scalar a[packet_size], exponent[packet_size], output[packet_size];
+  Scalar a[static_cast<std::size_t>(packet_size)], exponent[static_cast<std::size_t>(packet_size)],
+      output[static_cast<std::size_t>(packet_size)];
   for (int sign : {1, -1}) {
     // a * 2^e = 1.5 * 2^(+-(max_exponent - 4)), normal, with |e| = max_exponent + 50.
     for (int i = 0; i < packet_size; ++i) {
@@ -386,7 +388,7 @@ struct expm1_near_overflow_runner {
     constexpr int packet_size = Eigen::internal::packet_traits<Scalar>::size;
     const Scalar x[2] = {Cases::x(0), Cases::x(1)};
     const Scalar ref[2] = {Cases::ref(0), Cases::ref(1)};
-    Scalar a[packet_size], output[packet_size];
+    Scalar a[static_cast<std::size_t>(packet_size)], output[static_cast<std::size_t>(packet_size)];
     for (int i = 0; i < packet_size; ++i) a[i] = x[i % 2];
     expm1_packet<Scalar, Packet>(a, output);
     for (int i = 0; i < packet_size; ++i) {
@@ -419,7 +421,7 @@ void verify_sqrt_special_lanes() {
   const Bits infinity = static_cast<Bits>(((Bits(1) << (8 * sizeof(Scalar) - 1 - mantissa_bits)) - 1) << mantissa_bits);
   const Bits cases[] = {
       Bits(0), sign, infinity, Bits(1), Bits(3), (Bits(1) << (mantissa_bits - 1)), (Bits(1) << mantissa_bits) - 1};
-  Scalar input[packet_size], output[packet_size];
+  Scalar input[static_cast<std::size_t>(packet_size)], output[static_cast<std::size_t>(packet_size)];
   for (const Bits bits : cases) {
     for (int i = 0; i < packet_size; ++i) {
       input[i] = i % 2 == 0 ? Eigen::numext::bit_cast<Scalar>(bits) : Scalar(4);
@@ -472,7 +474,7 @@ template <typename Packet>
 void verify_sqrt_rsqrt_finite_packet() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
   constexpr Eigen::numext::uint32_t max_ulps = 64;
-  float input[packet_size], output[packet_size];
+  float input[static_cast<std::size_t>(packet_size)], output[static_cast<std::size_t>(packet_size)];
   for (int offset = 0; offset < 64; ++offset) {
     for (int i = 0; i < packet_size; ++i) {
       input[i] = std::ldexp(1.0f + 0.37f * float(i), (offset + 5 * i) % 61 - 30);

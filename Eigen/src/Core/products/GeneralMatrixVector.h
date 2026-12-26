@@ -302,7 +302,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
 
   // c_seg accumulates the masked partial packet when Segment is set. It is not part of c: a wider array grows the
   // stack frame GCC estimates for run() and stops it from being inlined.
-  ResPacket c[N > 0 ? N : 1];
+  ResPacket c[static_cast<std::size_t>(N > 0 ? N : 1)];
   Unroller::init_zero(c);
   ResPacket c_seg = pzero(ResPacket{});
   for (Index j = j2; j < jend; ++j) {
@@ -469,7 +469,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
       for (; i < rows; ++i) {
         ResScalar c0(0);
         for (Index j = j2; j < jend; j += 1) c0 += cj.pmul(lhs(i, j), rhs(j, 0));
-        res[i] += alpha * c0;
+        internal::accumulate_product(res[i], alpha, c0);
       }
     }
   }
@@ -653,14 +653,14 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
       cc6 += cj.pmul(lhs(i + 6, j), b0);
       cc7 += cj.pmul(lhs(i + 7, j), b0);
     }
-    res[(i + 0) * resIncr] += alpha * cc0;
-    res[(i + 1) * resIncr] += alpha * cc1;
-    res[(i + 2) * resIncr] += alpha * cc2;
-    res[(i + 3) * resIncr] += alpha * cc3;
-    res[(i + 4) * resIncr] += alpha * cc4;
-    res[(i + 5) * resIncr] += alpha * cc5;
-    res[(i + 6) * resIncr] += alpha * cc6;
-    res[(i + 7) * resIncr] += alpha * cc7;
+    internal::accumulate_product(res[(i + 0) * resIncr], alpha, cc0);
+    internal::accumulate_product(res[(i + 1) * resIncr], alpha, cc1);
+    internal::accumulate_product(res[(i + 2) * resIncr], alpha, cc2);
+    internal::accumulate_product(res[(i + 3) * resIncr], alpha, cc3);
+    internal::accumulate_product(res[(i + 4) * resIncr], alpha, cc4);
+    internal::accumulate_product(res[(i + 5) * resIncr], alpha, cc5);
+    internal::accumulate_product(res[(i + 6) * resIncr], alpha, cc6);
+    internal::accumulate_product(res[(i + 7) * resIncr], alpha, cc7);
   }
   for (; i < n4; i += 4) {
     ResPacket c0 = pzero(ResPacket{}), c1 = pzero(ResPacket{}), c2 = pzero(ResPacket{}), c3 = pzero(ResPacket{});
@@ -693,10 +693,10 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
       cc2 += cj.pmul(lhs(i + 2, j), b0);
       cc3 += cj.pmul(lhs(i + 3, j), b0);
     }
-    res[(i + 0) * resIncr] += alpha * cc0;
-    res[(i + 1) * resIncr] += alpha * cc1;
-    res[(i + 2) * resIncr] += alpha * cc2;
-    res[(i + 3) * resIncr] += alpha * cc3;
+    internal::accumulate_product(res[(i + 0) * resIncr], alpha, cc0);
+    internal::accumulate_product(res[(i + 1) * resIncr], alpha, cc1);
+    internal::accumulate_product(res[(i + 2) * resIncr], alpha, cc2);
+    internal::accumulate_product(res[(i + 3) * resIncr], alpha, cc3);
   }
   for (; i < n2; i += 2) {
     ResPacket c0 = pzero(ResPacket{}), c1 = pzero(ResPacket{});
@@ -721,8 +721,8 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
       cc0 += cj.pmul(lhs(i + 0, j), b0);
       cc1 += cj.pmul(lhs(i + 1, j), b0);
     }
-    res[(i + 0) * resIncr] += alpha * cc0;
-    res[(i + 1) * resIncr] += alpha * cc1;
+    internal::accumulate_product(res[(i + 0) * resIncr], alpha, cc0);
+    internal::accumulate_product(res[(i + 1) * resIncr], alpha, cc1);
   }
   for (; i < rows; ++i) {
     ResPacket c0 = pzero(ResPacket{});
@@ -758,7 +758,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
     for (Index j = UseSegment ? cols : quarterColBlockEnd; j < cols; ++j) {
       cc0 += cj.pmul(lhs(i, j), rhs(j, 0));
     }
-    res[i * resIncr] += alpha * cc0;
+    internal::accumulate_product(res[i * resIncr], alpha, cc0);
   }
 }
 
@@ -825,7 +825,7 @@ struct gemv_small_cols_unroller {
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void write_result_impl(std::integer_sequence<int, K...>, Scalar* res,
                                                                       Index resIncr, Index i, Scalar alpha,
                                                                       const Scalar* cc) {
-    int unused[] = {0, ((res[(i + K) * resIncr] += alpha * cc[K]), 0)...};
+    int unused[] = {0, (internal::accumulate_product(res[(i + K) * resIncr], alpha, cc[K]), 0)...};
     EIGEN_UNUSED_VARIABLE(unused);
   }
 
@@ -861,9 +861,9 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
 
   using Unroll = gemv_small_cols_unroller<N>;
 
-  ResScalar cc[N] = {};
+  ResScalar cc[static_cast<std::size_t>(N)] = {};
   EIGEN_IF_CONSTEXPR (HasHalf) {
-    ResPacketHalf h[N];
+    ResPacketHalf h[static_cast<std::size_t>(N)];
     Unroll::init_zero(h);
     for (Index j = 0; j < halfColBlockEnd; j += LhsPacketSizeHalf) {
       RhsPacketHalf b0 = gemv_packet_loader<RhsPacketHalf, LhsPacketHalf, ColMajor, Unaligned>::run(rhs, j, 0);
@@ -872,7 +872,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
     Unroll::predux_accum(cc, h);
   }
   EIGEN_IF_CONSTEXPR (HasQuarter) {
-    ResPacketQuarter q[N];
+    ResPacketQuarter q[static_cast<std::size_t>(N)];
     Unroll::init_zero(q);
     for (Index j = halfColBlockEnd; j < quarterColBlockEnd; j += LhsPacketSizeQuarter) {
       RhsPacketQuarter b0 = gemv_packet_loader<RhsPacketQuarter, LhsPacketQuarter, ColMajor, Unaligned>::run(rhs, j, 0);

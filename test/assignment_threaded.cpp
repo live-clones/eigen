@@ -139,7 +139,7 @@ void test_threaded_assignment_from_pool_worker() {
   Barrier done_barrier(kThreads);
   std::vector<ArrayXf> src(kThreads, ArrayXf::Constant(kSize, 3.0f));
   std::vector<ArrayXf> dst(kThreads, ArrayXf::Zero(kSize));
-  for (int t = 0; t < kThreads; ++t) {
+  for (std::size_t t = 0; t < dst.size(); ++t) {
     pool.Schedule([&, t]() {
       entered++;
       while (entered.load() < kThreads) std::this_thread::yield();

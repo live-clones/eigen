@@ -34,7 +34,7 @@ struct random_without_cast_overflow<
                        NumTraits<SrcScalar>::IsSigned))>> {
   static SrcScalar value() {
     SrcScalar a = internal::random<SrcScalar>();
-    return a < SrcScalar(0) ? -(a + 1) : a;
+    return a < SrcScalar(0) ? static_cast<SrcScalar>(-(a + 1)) : a;
   }
 };
 

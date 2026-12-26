@@ -448,7 +448,7 @@ static void test_overaligned_scalar() {
   overaligned_scalar_misplaced_objects() = 0;
   std::vector<void*> perturbation;
   for (int n = 1; n <= 12; ++n) {
-    perturbation.push_back(std::malloc(8 * n));
+    perturbation.push_back(std::malloc(8 * static_cast<std::size_t>(n)));
     TensorType t(n, 3);
     VERIFY_IS_EQUAL(std::uintptr_t(t.data()) % alignof(Scalar), std::uintptr_t(0));
     t.resize(2 * n + 1, 2);

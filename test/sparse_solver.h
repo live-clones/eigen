@@ -991,7 +991,7 @@ void check_sparse_zero_tolerance(Solver& solver) {
     std::vector<Triplet<Scalar, Index>> triplets;
     for (Index i = 0; i < n; ++i) {
       Scalar d(1);
-      if (kind == 1) d = Scalar(1 + i % 3);
+      if (kind == 1) d = Eigen::internal::scalar_from_index<Scalar>(1 + i % 3);
       if (kind == 2) d = Scalar(RealScalar(1 + i));
       if (kind == 3) d = Scalar(RealScalar(4 + i));
       triplets.emplace_back(i, i, d);

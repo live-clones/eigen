@@ -65,7 +65,7 @@ void pgather_pscatter_large_stride() {
       const Index stride = runtime_stride;
       large_stride_lanes<Scalar> lanes(PacketSize, stride);
       if (lanes.from == nullptr) continue;
-      Scalar actual[PacketSize], expected[PacketSize];
+      Scalar actual[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
       for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(i + 1);
       internal::pstoreu(actual, internal::pgather<Scalar, Packet>(lanes.from, stride));
       VERIFY(areEqualBits(expected, actual, PacketSize, false));
@@ -89,7 +89,7 @@ void masked_pgather_pscatter_large_stride() {
     const Index stride = runtime_stride;
     large_stride_lanes<Scalar> lanes(PacketSize, stride, mask);
     if (lanes.from == nullptr) continue;
-    Scalar actual[PacketSize], expected[PacketSize];
+    Scalar actual[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
     for (Index i = 0; i < PacketSize; ++i) expected[i] = (i % 2 == 0) ? Scalar(i + 1) : Scalar(-1);
     internal::pstoreu(actual, internal::pgather(internal::pset1<Packet>(Scalar(-1)), lanes.from, stride, mask));
     VERIFY(areEqualBits(expected, actual, PacketSize, false));
@@ -108,7 +108,7 @@ struct runall<Scalar, Packet, false, false> {
     using Bits = typename numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
     const Bits nan_payload = numext::bit_cast<Bits>(NumTraits<Scalar>::quiet_NaN()) | Bits(0x123);
     samples.push_back(numext::bit_cast<Scalar>(nan_payload));
-    Scalar actual[PacketSize], expected[PacketSize];
+    Scalar actual[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
     for (Index stride : {Index(-7), Index(-2), Index(-1), Index(0), Index(1), Index(2), Index(3), Index(7)}) {
       const std::size_t span = (PacketSize - 1) * static_cast<std::size_t>(numext::abs(stride)) + 1;
       for (std::size_t offset = 0; offset < PacketSize; ++offset) {

@@ -489,7 +489,7 @@ struct cast_ploadu_impl {
   using Scalar = typename unpacket_traits<Packet>::type;
   static constexpr int Size = unpacket_traits<Packet>::size;
   static EIGEN_ALWAYS_INLINE Packet run(const SrcScalar* from) {
-    Scalar to[Size];
+    Scalar to[static_cast<std::size_t>(Size)];
     for (int i = 0; i < Size; ++i) to[i] = cast<SrcScalar, Scalar>(from[i]);
     return ploadu<Packet>(to);
   }
@@ -791,7 +791,8 @@ struct combine_scalar_factors_impl {
   }
   EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE static ResScalar run(const ResScalar& alpha, const Lhs& lhs,
                                                                        const Rhs& rhs) {
-    return alpha * blas_traits<Lhs>::extractScalarFactor(lhs) * blas_traits<Rhs>::extractScalarFactor(rhs);
+    return static_cast<ResScalar>(alpha * blas_traits<Lhs>::extractScalarFactor(lhs) *
+                                  blas_traits<Rhs>::extractScalarFactor(rhs));
   }
 };
 template <typename Lhs, typename Rhs>

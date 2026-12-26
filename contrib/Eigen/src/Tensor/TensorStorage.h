@@ -71,7 +71,7 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
       m_data = internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(1);
     }
   }
-  EIGEN_DEVICE_FUNC TensorStorage(Index size, const array<Index, NumIndices_>& dimensions)
+  EIGEN_DEVICE_FUNC TensorStorage(Index size, const array<Index, static_cast<std::size_t>(NumIndices_)>& dimensions)
       : m_data(allocate(size)), m_dimensions(dimensions) {
     EIGEN_INTERNAL_TENSOR_STORAGE_CTOR_PLUGIN
   }
@@ -111,7 +111,7 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
 
-  EIGEN_DEVICE_FUNC void resize(Index size, const array<Index, NumIndices_>& nbDimensions) {
+  EIGEN_DEVICE_FUNC void resize(Index size, const array<Index, static_cast<std::size_t>(NumIndices_)>& nbDimensions) {
     const Index currentSz = this->size();
     if (size != currentSz) {
       internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data,

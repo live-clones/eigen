@@ -61,13 +61,15 @@ EIGEN_ALWAYS_INLINE DSizes<IndexType, NumDims> strides(const DSizes<IndexType, N
 }
 
 template <int Layout, typename IndexType, size_t NumDims>
-EIGEN_ALWAYS_INLINE DSizes<IndexType, NumDims> strides(const Eigen::array<IndexType, NumDims>& dimensions) {
-  return strides<Layout>(DSizes<IndexType, NumDims>(dimensions));
+EIGEN_ALWAYS_INLINE DSizes<IndexType, static_cast<int>(NumDims)> strides(
+    const Eigen::array<IndexType, NumDims>& dimensions) {
+  return strides_impl<Layout, IndexType, static_cast<int>(NumDims)>(dimensions);
 }
 
 template <int Layout, std::ptrdiff_t... Indices>
-EIGEN_STRONG_INLINE DSizes<std::ptrdiff_t, sizeof...(Indices)> strides(const Sizes<Indices...>& sizes) {
-  return strides<Layout>(DSizes<std::ptrdiff_t, sizeof...(Indices)>(sizes));
+EIGEN_STRONG_INLINE DSizes<std::ptrdiff_t, static_cast<int>(sizeof...(Indices))> strides(
+    const Sizes<Indices...>& sizes) {
+  return strides_impl<Layout, std::ptrdiff_t, static_cast<int>(sizeof...(Indices))>(sizes);
 }
 
 template <int Layout, typename Dimensions, typename IndexType, std::size_t NumDims>
@@ -76,7 +78,7 @@ EIGEN_STRONG_INLINE array<IndexType, NumDims> strides(const Dimensions& dimensio
   const auto result = strides_impl<Layout, IndexType, NumDims>(dimensions);
   // The innermost coordinate is the remainder and needs no division.
   EIGEN_UNROLL_LOOP
-  for (std::size_t i = 1; i < NumDims; ++i) {
+  for (std::size_t i = 1; i < (std::max)(NumDims, std::size_t(1)); ++i) {
     const std::size_t dim = static_cast<int>(Layout) == static_cast<int>(ColMajor) ? i : NumDims - 1 - i;
     if (result[dim] > 0) divisors[dim] = TensorIntDivisor<IndexType>(result[dim]);
   }
@@ -265,7 +267,7 @@ class TensorBlockDescriptor {
     static DestinationBufferKind kind(const TensorBlockDescriptor& desc, const Dimensions& strides) {
       const Dimensions& desc_dims = desc.dimensions();
       const Dimensions& desc_strides = internal::strides<Layout>(desc_dims);
-      for (std::size_t i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i != NumDims; ++i) {
         if (desc_dims[i] == 1) continue;
         if (desc_strides[i] != strides[i]) return kStrided;
       }
@@ -395,7 +397,7 @@ class TensorBlockMapper {
     // Note: we must not yield blocks with zero dimensions (recipe for
     // overflows/underflows, divisions by zero and NaNs later).
     if (tensor_size == 0) {
-      for (std::size_t i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i != NumDims; ++i) {
         m_block_dimensions[i] = 1;
       }
       m_total_block_count = 0;
@@ -408,7 +410,7 @@ class TensorBlockMapper {
       m_total_block_count = 1;
       // The only valid block index is `0`, and in this case we do not need
       // to compute real strides for tensor or blocks (see blockDescriptor).
-      for (std::size_t i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i != NumDims; ++i) {
         m_tensor_strides[i] = 0;
         m_block_strides[i] = 1;
       }
@@ -440,7 +442,7 @@ class TensorBlockMapper {
                        : static_cast<IndexType>(numext::pow(static_cast<float>(target_block_size),
                                                             1.0f / static_cast<float>(m_block_dimensions.rank())));
 
-      for (std::size_t i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i != NumDims; ++i) {
         // TODO(andydavis): Adjust the inner most 'block_dim_size' to make it
         // a multiple of the packet size. Note that reducing
         // 'block_dim_size' in this manner can increase the number of
@@ -474,7 +476,7 @@ class TensorBlockMapper {
 
     // Calculate block counts by dimension and total block count.
     DSizes<IndexType, NumDims> block_count;
-    for (std::size_t i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i != NumDims; ++i) {
       block_count[i] = numext::div_ceil(m_tensor_dimensions[i], m_block_dimensions[i]);
     }
     m_total_block_count = array_prod(block_count);
@@ -679,7 +681,7 @@ struct TensorEvaluator<const internal::TensorBlockView<Scalar_, NumDims, Layout_
   TensorEvaluator(const XprType& expression, const Device&)
       : m_expression(expression), m_output_strides(internal::strides<Layout>(expression.dimensions())) {
     if (!expression.data()) {
-      for (std::size_t i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i != NumDims; ++i) {
         m_divisors[i] = internal::TensorIntDivisor<Index>(numext::maxi(Index(1), m_output_strides[i]));
       }
     }
@@ -717,7 +719,7 @@ struct TensorEvaluator<const internal::TensorBlockView<Scalar_, NumDims, Layout_
     if (m_expression.data() || srcCoeff(index + PacketSize - 1) == first + PacketSize - 1) {
       return internal::ploadu<PacketReturnType>(m_expression.rawData() + first);
     }
-    EIGEN_ALIGN_MAX Scalar values[PacketSize];
+    EIGEN_ALIGN_MAX Scalar values[static_cast<std::size_t>(PacketSize)];
     for (int i = 0; i < PacketSize; ++i) values[i] = coeff(index + i);
     return internal::ploadu<PacketReturnType>(values);
   }
@@ -730,7 +732,7 @@ struct TensorEvaluator<const internal::TensorBlockView<Scalar_, NumDims, Layout_
  private:
   XprType m_expression;
   Dimensions m_output_strides;
-  array<internal::TensorIntDivisor<Index>, NumDims> m_divisors;
+  array<internal::TensorIntDivisor<Index>, static_cast<std::size_t>(NumDims)> m_divisors;
 };
 
 template <typename Scalar, int Layout, typename Index, typename Device>
@@ -1094,7 +1096,7 @@ class StridedLinearBufferCopy {
     Scalar* dst = &dst_data[dst_offset];
 
     EIGEN_IF_CONSTEXPR (!Vectorizable) {
-      for (Index i = 0; i < count; ++i) {
+      for (IndexType i = 0; i < count; ++i) {
         dst[i * dst_stride] = src[i * src_stride];
       }
       return;
@@ -1112,7 +1114,8 @@ class StridedLinearBufferCopy {
       // the low end of its run. No evaluator produces a reversed run on both
       // sides today; the kind exists so that such a run does not fall back to
       // `Random`.
-      constexpr IndexType run_stride = kind == StridedLinearBufferCopy::Kind::ReverseBoth ? -1 : 1;
+      constexpr IndexType run_stride =
+          kind == StridedLinearBufferCopy::Kind::ReverseBoth ? IndexType(-1) : IndexType(1);
       eigen_assert(src_stride == run_stride && dst_stride == run_stride);
       const IndexType run_offset = run_stride == 1 ? 0 : count - 1;
       const Scalar* run_src = src - run_offset;
@@ -1145,13 +1148,13 @@ class StridedLinearBufferCopy {
       eigen_assert(src_stride == 1 && dst_stride != 1);
       for (; i < vectorized_size; i += PacketSize) {
         Packet p = ploadu<Packet>(src + i);
-        pscatter<Scalar, Packet>(dst + i * dst_stride, p, dst_stride);
+        pscatter<Scalar, Packet>(dst + i * dst_stride, p, static_cast<Index>(dst_stride));
       }
       EIGEN_IF_CONSTEXPR (HasHalfPacket) {
         const IndexType vectorized_half_size = HalfPacketSize * (count / HalfPacketSize);
         if (i < vectorized_half_size) {
           HalfPacket p = ploadu<HalfPacket>(src + i);
-          pscatter<Scalar, HalfPacket>(dst + i * dst_stride, p, dst_stride);
+          pscatter<Scalar, HalfPacket>(dst + i * dst_stride, p, static_cast<Index>(dst_stride));
           i += HalfPacketSize;
         }
       }
@@ -1192,13 +1195,13 @@ class StridedLinearBufferCopy {
       Scalar s = *src;
       Packet p = pset1<Packet>(s);
       for (; i < vectorized_size; i += PacketSize) {
-        pscatter<Scalar, Packet>(dst + i * dst_stride, p, dst_stride);
+        pscatter<Scalar, Packet>(dst + i * dst_stride, p, static_cast<Index>(dst_stride));
       }
       EIGEN_IF_CONSTEXPR (HasHalfPacket) {
         const IndexType vectorized_half_size = HalfPacketSize * (count / HalfPacketSize);
         if (i < vectorized_half_size) {
           HalfPacket hp = pset1<HalfPacket>(s);
-          pscatter<Scalar, HalfPacket>(dst + i * dst_stride, hp, dst_stride);
+          pscatter<Scalar, HalfPacket>(dst + i * dst_stride, hp, static_cast<Index>(dst_stride));
           i += HalfPacketSize;
         }
       }
@@ -1210,13 +1213,13 @@ class StridedLinearBufferCopy {
       // Gather from `src` into `dst`.
       eigen_assert(dst_stride == 1);
       for (; i < vectorized_size; i += PacketSize) {
-        Packet p = pgather<Scalar, Packet>(src + i * src_stride, src_stride);
+        Packet p = pgather<Scalar, Packet>(src + i * src_stride, static_cast<Index>(src_stride));
         pstoreu<Scalar, Packet>(dst + i, p);
       }
       EIGEN_IF_CONSTEXPR (HasHalfPacket) {
         const IndexType vectorized_half_size = HalfPacketSize * (count / HalfPacketSize);
         if (i < vectorized_half_size) {
-          HalfPacket p = pgather<Scalar, HalfPacket>(src + i * src_stride, src_stride);
+          HalfPacket p = pgather<Scalar, HalfPacket>(src + i * src_stride, static_cast<Index>(src_stride));
           pstoreu<Scalar, HalfPacket>(dst + i, p);
           i += HalfPacketSize;
         }
@@ -1393,7 +1396,7 @@ class TensorBlockIO {
     IndexType input_offset = src.offset;
     IndexType output_offset = dst.offset;
 
-    constexpr int at_least_1_dim = NumDims <= 1 ? 1 : NumDims - 1;
+    constexpr std::size_t at_least_1_dim = NumDims <= 1 ? 1 : NumDims - 1;
     array<BlockIteratorState, at_least_1_dim> it;
 
     // Initialize block iterator state. Squeeze away any dimension of size 1.
@@ -1728,7 +1731,7 @@ class TensorBlockAssignment {
       IndexType i = 0;
 
       for (; i < unrolled_size; i += 4 * PacketSize) {
-        for (int j = 0; j < 4; ++j) {
+        for (IndexType j = 0; j < 4; ++j) {
           const IndexType idx = eval_offset + i + j * PacketSize;
           Packet p = eval.template packet<Unaligned>(idx);
           pstoreu<Scalar>(target + i + j * PacketSize, p);
@@ -1834,7 +1837,8 @@ class TensorBlockAssignment {
 
     // Squeeze multiple inner dims into one if they are contiguous in `target`.
     std::size_t num_squeezed_dims = 0;
-    for (std::size_t i = 1; i < NumDims; ++i) {
+    constexpr std::size_t end_dim = NumDims > 0 ? NumDims : 1;
+    for (std::size_t i = 1; i != end_dim; ++i) {
       const std::size_t dim = is_col_major ? i : NumDims - i - 1;
       const IndexType target_stride = target.strides[dim];
 
@@ -1849,10 +1853,10 @@ class TensorBlockAssignment {
 
     // Initialize output block iterator state. Dimension in this array are
     // always in inner_most -> outer_most order (col major layout).
-    array<BlockIteratorState, NumDims> it;
+    array<BlockIteratorState, static_cast<std::size_t>(NumDims)> it;
 
     std::size_t idx = 0;  // currently initialized iterator state index
-    for (std::size_t i = num_squeezed_dims; i + 1 < NumDims; ++i) {
+    for (std::size_t i = num_squeezed_dims; i + 1 != end_dim; ++i) {
       const std::size_t dim = is_col_major ? i + 1 : NumDims - i - 2;
 
       it[idx].count = 0;

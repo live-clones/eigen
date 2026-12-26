@@ -114,7 +114,7 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
       Index begin = convert_index<Index>(tmp.outerIndexPtr()[jsrc]);
       Index end = convert_index<Index>(tmp.isCompressed() ? tmp.outerIndexPtr()[jsrc + 1]
                                                           : tmp.outerIndexPtr()[jsrc] + tmp.innerNonZeroPtr()[jsrc]);
-      result.outerIndexPtr()[jdst + 1] += end - begin;
+      result.outerIndexPtr()[jdst + 1] = convert_index<ResultIndex>(end - begin);
     }
 
     std::partial_sum(result.outerIndexPtr(), result.outerIndexPtr() + result.outerSize() + 1, result.outerIndexPtr());
@@ -160,7 +160,7 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
       Index begin = convert_index<Index>(tmp.outerIndexPtr()[j]);
       Index end = convert_index<Index>(tmp.isCompressed() ? tmp.outerIndexPtr()[j + 1]
                                                           : tmp.outerIndexPtr()[j] + tmp.innerNonZeroPtr()[j]);
-      result.outerIndexPtr()[j + 1] += end - begin;
+      result.outerIndexPtr()[j + 1] = convert_index<ResultIndex>(end - begin);
     }
 
     std::partial_sum(result.outerIndexPtr(), result.outerIndexPtr() + result.outerSize() + 1, result.outerIndexPtr());

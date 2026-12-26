@@ -26,6 +26,8 @@
 namespace {
 
 using BlasInt = EIGEN_BLAS_INT;
+// Keep test dimensions, increments and leading dimensions in the BLAS integer type.
+using Index = BlasInt;
 
 struct complex_float_result {
   float re, im;
@@ -96,7 +98,7 @@ std::enable_if_t<!NumTraits<S>::IsComplex, S> convert(const T& a) {
 
 template <typename T>
 std::vector<T> random_vector(Index size) {
-  std::vector<T> v(size);
+  std::vector<T> v(static_cast<std::size_t>(size));
   for (T& x : v) x = random_value<T>();
   return v;
 }
@@ -184,8 +186,8 @@ void verify_same(const T& e, const T& r, Index depth, const char* routine, const
 template <typename T>
 std::vector<T> strided_vector(Index n, Index inc) {
   const Index len = n == 0 ? 1 : 1 + (n - 1) * std::abs(inc);
-  std::vector<T> v(len, nan_value<T>());
-  for (Index i = 0; i < n; ++i) v[i * std::abs(inc)] = random_value<T>();
+  std::vector<T> v(static_cast<std::size_t>(len), nan_value<T>());
+  for (Index i = 0; i < n; ++i) v[static_cast<std::size_t>(i * std::abs(inc))] = random_value<T>();
   return v;
 }
 
@@ -327,7 +329,7 @@ void check_nrm2_nonfinite(Pair<F> nrm2) {
         for (R im : {R(1), inf, -inf, nan}) {
           BlasInt bn = n, bx = incx;
           std::vector<T> x = strided_vector<T>(n, incx);
-          x[(n - 1) * std::abs(incx)] = T(re, im);
+          x[static_cast<std::size_t>((n - 1) * std::abs(incx))] = T(re, im);
           verify_same(nrm2.eig(&bn, rp(x), &bx), nrm2.ref(&bn, rp(x), &bx), n, "nrm2",
                       BLAS_ARGS(BLAS_ARG(n), BLAS_ARG(incx), BLAS_ARG(re), BLAS_ARG(im)));
         }
@@ -343,8 +345,9 @@ void check_iamax(Pair<F> f) {
         // 1: equal |re| + |im| everywhere but every third entry, so the first index wins; 2 and 3: a NaN in the
         // middle or in front, which 3.12.1 skips unless it comes first.
         if (variant == 1)
-          for (Index i = 0; i < n; ++i) x[i * std::abs(incx)] = T(i % 3 == 1 ? 0.25 : 0.5) * (i % 2 ? T(-1) : T(1));
-        if (variant == 2 && n > 2) x[(n / 2) * std::abs(incx)] = nan_value<T>();
+          for (Index i = 0; i < n; ++i)
+            x[static_cast<std::size_t>(i * std::abs(incx))] = T(i % 3 == 1 ? 0.25 : 0.5) * (i % 2 ? T(-1) : T(1));
+        if (variant == 2 && n > 2) x[static_cast<std::size_t>((n / 2) * std::abs(incx))] = nan_value<T>();
         if (variant == 3 && n > 0) x[0] = nan_value<T>();
         verify_same(Index(f.eig(&bn, rp(x), &bx)), Index(f.ref(&bn, rp(x), &bx)), 0, "iamax",
                     BLAS_ARGS(BLAS_ARG(n), BLAS_ARG(incx), BLAS_ARG(variant)));
@@ -414,9 +417,10 @@ void check_rotmg(Pair<F> f) {
   // {d1, d2, x1, y1}: the regular branches, the zeroing branches, and the rescaling loops (gam = 4096). No input
   // rescales both d1 and d2: there 3.12.1 overwrites h12 and h21, fixed after the release (Reference-LAPACK
   // 6dc1a78ea, "Fix DROTMG/SROTMG rescaling overwriting DH12").
-  const T cases[][4] = {{2, 3, 1, 0.5},    {0.5, 3, 0.25, 2}, {-1, 2, 1, 1},     {2, 0, 1, 1},   {2, 3, 1, 0},
-                        {1, -2, 1, 2},     {1, -2, 4, 0.5},   {1e-9, 2, 1, 0.5}, {1e9, 2, 1, 1}, {2, 1e-9, 1, 1e3},
-                        {2, 1e9, 1e-3, 1}, {0, 1, 1, 1},      {1, 1, 0, 1}};
+  const T cases[][4] = {{2, 3, 1, 0.5}, {0.5, 3, 0.25, 2},    {-1, 2, 1, 1},        {2, 0, 1, 1},
+                        {2, 3, 1, 0},   {1, -2, 1, 2},        {1, -2, 4, 0.5},      {T(1e-9), 2, 1, 0.5},
+                        {1e9, 2, 1, 1}, {2, T(1e-9), 1, 1e3}, {2, 1e9, T(1e-3), 1}, {0, 1, 1, 1},
+                        {1, 1, 0, 1}};
   for (const auto& c : cases) {
     T de1 = c[0], de2 = c[1], xe1 = c[2], dr1 = c[0], dr2 = c[1], xr1 = c[2], y1 = c[3];
     T pe[5] = {7, 7, 7, 7, 7}, pr[5] = {7, 7, 7, 7, 7};
@@ -442,11 +446,12 @@ template <typename T>
 struct Dense {
   Index rows, cols, ld;
   std::vector<T> data;
-  Dense(Index m, Index n) : rows(m), cols(n), ld(m + 2), data(std::max<Index>(1, ld * n), nan_value<T>()) {
+  Dense(Index m, Index n)
+      : rows(m), cols(n), ld(m + 2), data(static_cast<std::size_t>(std::max<Index>(1, ld * n)), nan_value<T>()) {
     for (Index j = 0; j < n; ++j)
       for (Index i = 0; i < m; ++i) at(i, j) = random_value<T>();
   }
-  T& at(Index i, Index j) { return data[i + j * ld]; }
+  T& at(Index i, Index j) { return data[static_cast<std::size_t>(i + j * ld)]; }
   // Keeps the uplo triangle (with a real diagonal when hermitian); the rest becomes NaN.
   void triangle(char uplo, char diag, bool hermitian) {
     for (Index j = 0; j < cols; ++j)
@@ -482,10 +487,10 @@ std::vector<T> packed(Dense<T>& a, char uplo) {
 template <typename T>
 std::vector<T> band(Dense<T>& a, Index kl, Index ku, Index& ld) {
   ld = kl + ku + 2;
-  std::vector<T> b(std::max<Index>(1, ld * a.cols), nan_value<T>());
+  std::vector<T> b(static_cast<std::size_t>(std::max<Index>(1, ld * a.cols)), nan_value<T>());
   for (Index j = 0; j < a.cols; ++j)
     for (Index i = (std::max)(Index(0), j - ku); i <= (std::min)(a.rows - 1, j + kl); ++i)
-      b[ku + i - j + j * ld] = a.at(i, j);
+      b[static_cast<std::size_t>(ku + i - j + j * ld)] = a.at(i, j);
   return b;
 }
 

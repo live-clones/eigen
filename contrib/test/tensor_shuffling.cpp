@@ -369,7 +369,7 @@ static T make_test_val(Index i) {
 // Trivially copyable, but without a default constructor.
 template <int kBytes>
 struct NonDefaultTrivialScalar {
-  unsigned char v[kBytes];
+  unsigned char v[static_cast<std::size_t>(kBytes)];
   explicit NonDefaultTrivialScalar(Index i) {
     const uint32_t bits = make_test_val<uint32_t>(i);
     std::memcpy(v, &bits, kBytes);
@@ -412,9 +412,9 @@ static T make_test_val(Index i) {
 }
 
 template <typename T, int N, int DataLayout, typename IndexType>
-static void check_raw_shuffle(const DSizes<IndexType, N>& dims, const array<int, N>& perm) {
+static void check_raw_shuffle(const DSizes<IndexType, N>& dims, const array<int, static_cast<std::size_t>(N)>& perm) {
   DSizes<IndexType, N> out_dims;
-  for (int i = 0; i < N; ++i) out_dims[i] = dims[perm[i]];
+  for (std::size_t i = 0; i < N; ++i) out_dims[i] = dims[static_cast<std::size_t>(perm[i])];
 
   const Index total = dims.TotalSize();
   const T kGuard = make_test_val<T>(999);
@@ -426,23 +426,23 @@ static void check_raw_shuffle(const DSizes<IndexType, N>& dims, const array<int,
   Eigen::TensorMap<Eigen::Tensor<T, N, DataLayout, IndexType>> out_map(out_buf.data() + 1, out_dims);
   out_map = in_map.shuffle(perm);
 
-  array<Index, N> in_strides, out_strides;
+  array<Index, static_cast<std::size_t>(N)> in_strides, out_strides;
   const bool rm = (DataLayout == RowMajor);
   in_strides[rm ? N - 1 : 0] = 1;
   out_strides[rm ? N - 1 : 0] = 1;
-  for (int k = 1; k < N; ++k) {
-    const int d = rm ? (N - 1 - k) : k;
-    const int prev = rm ? (d + 1) : (d - 1);
+  for (std::size_t k = 1; k < N; ++k) {
+    const std::size_t d = rm ? (N - 1 - k) : k;
+    const std::size_t prev = rm ? (d + 1) : (d - 1);
     in_strides[d] = in_strides[prev] * dims[prev];
     out_strides[d] = out_strides[prev] * out_dims[prev];
   }
   for (Index o = 0; o < total; ++o) {
     Index rem = o, s = 0;
-    for (int k = 0; k < N; ++k) {
-      const int d = rm ? k : (N - 1 - k);
+    for (std::size_t k = 0; k < N; ++k) {
+      const std::size_t d = rm ? k : (N - 1 - k);
       const Index coord = rem / out_strides[d];
       rem -= coord * out_strides[d];
-      s += coord * in_strides[perm[d]];
+      s += coord * in_strides[static_cast<std::size_t>(perm[d])];
     }
     VERIFY_IS_EQUAL(out_buf[static_cast<size_t>(o + 1)], in_buf[static_cast<size_t>(s + 1)]);
   }
@@ -630,7 +630,8 @@ static void test_shuffling_simd_tiles() {
   {
     using Complex = std::complex<float>;
     std::vector<float> in_buf(2 * 19 * 23 + 1), out_buf(2 * 19 * 23 + 1);
-    for (Index i = 0; i < static_cast<Index>(in_buf.size()); ++i) in_buf[i] = make_test_val<float>(i);
+    for (Index i = 0; i < static_cast<Index>(in_buf.size()); ++i)
+      in_buf[static_cast<std::size_t>(i)] = make_test_val<float>(i);
     Eigen::TensorMap<Eigen::Tensor<const Complex, 2, DataLayout>> in_map(
         reinterpret_cast<const Complex*>(in_buf.data() + 1), 19, 23);
     Eigen::TensorMap<Eigen::Tensor<Complex, 2, DataLayout>> out_map(reinterpret_cast<Complex*>(out_buf.data() + 1), 23,

@@ -30,8 +30,8 @@ template <typename Scalar>
 void partial_load_store() {
   using Packet = typename internal::packet_traits<Scalar>::type;
   constexpr int Size = internal::packet_traits<Scalar>::size;
-  EIGEN_ALIGN_MAX Scalar in[Size];
-  EIGEN_ALIGN_MAX Scalar out[Size];
+  EIGEN_ALIGN_MAX Scalar in[static_cast<std::size_t>(Size)];
+  EIGEN_ALIGN_MAX Scalar out[static_cast<std::size_t>(Size)];
   for (Index i = 0; i < Size; ++i) in[i] = small_value<Scalar>(i + 1);
   for (Index offset = 0; offset < Size; ++offset) {
     for (Index n = 1; n + offset <= Size; ++n) {
@@ -51,7 +51,7 @@ template <typename Scalar>
 void linear_set() {
   using Packet = typename internal::packet_traits<Scalar>::type;
   constexpr int Size = internal::packet_traits<Scalar>::size;
-  EIGEN_ALIGN_MAX Scalar out[Size];
+  EIGEN_ALIGN_MAX Scalar out[static_cast<std::size_t>(Size)];
   internal::pstore(out, internal::plset<Packet>(Scalar(1)));
   for (Index i = 0; i < Size; ++i) VERIFY_IS_EQUAL(out[i], Scalar(1 + i));
 }
@@ -60,8 +60,8 @@ template <typename Scalar>
 void conjugate() {
   using Packet = typename internal::packet_traits<Scalar>::type;
   constexpr int Size = internal::packet_traits<Scalar>::size;
-  EIGEN_ALIGN_MAX Scalar in[Size];
-  EIGEN_ALIGN_MAX Scalar out[Size];
+  EIGEN_ALIGN_MAX Scalar in[static_cast<std::size_t>(Size)];
+  EIGEN_ALIGN_MAX Scalar out[static_cast<std::size_t>(Size)];
   for (Index i = 0; i < Size; ++i) in[i] = small_value<Scalar>(i + 1);
   internal::pstore(out, internal::pconj(internal::pload<Packet>(in)));
   for (Index i = 0; i < Size; ++i) VERIFY_IS_EQUAL(out[i], numext::conj(in[i]));

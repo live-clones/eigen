@@ -103,7 +103,8 @@ EIGEN_STRONG_INLINE void tridiagonal_sturm_block(const RealScalar* alpha, const 
   const Packet one_p = pset1<Packet>(RealScalar(1));
 
   numext::int64_t* cnt = count + start;
-  Packet x[kUnroll], q[kUnroll], c[kUnroll];
+  Packet x[static_cast<std::size_t>(kUnroll)], q[static_cast<std::size_t>(kUnroll)],
+      c[static_cast<std::size_t>(kUnroll)];
   const Packet alpha_0 = pset1<Packet>(alpha[0]);
   EIGEN_UNROLL_LOOP
   for (int k = 0; k < kUnroll; ++k) {
@@ -116,7 +117,7 @@ EIGEN_STRONG_INLINE void tridiagonal_sturm_block(const RealScalar* alpha, const 
   // Convert the in-register lane counts to the exact int64 output: overwrite on the first flush,
   // add into the previously flushed partials thereafter. The scratch buffer lives outside the lambda:
   // MSVC captures kPacketSize instead of reading it as a constant, rejecting the bound inside.
-  RealScalar buf[kPacketSize];
+  RealScalar buf[static_cast<std::size_t>(kPacketSize)];
   auto store_counts = [&](bool accumulate) {
     EIGEN_UNROLL_LOOP
     for (int k = 0; k < kUnroll; ++k) {

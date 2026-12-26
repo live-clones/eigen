@@ -113,7 +113,7 @@ class BlockTriplet {
   StorageIndex m_row = 0;
   StorageIndex m_col = 0;
   // Flat array avoids the alignment padding that a Matrix<> member would incur.
-  Scalar m_value[BlockSize];
+  Scalar m_value[static_cast<std::size_t>(BlockSize)];
 };
 
 /** \class BlockSparseMatrix
@@ -957,7 +957,7 @@ class BlockSparseMatrix
     const StorageIndex* m_innerPtr;
     const Scalar* m_valuePtr;
     Index m_outerBase;
-    StorageIndex m_pos[BlockOuterSize_];
+    StorageIndex m_pos[static_cast<std::size_t>(BlockOuterSize_)];
     int m_active = 0;
     bool m_valid = false;
   };

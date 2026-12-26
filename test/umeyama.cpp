@@ -61,7 +61,9 @@ void run_test(int dim, int num_elements) {
   MatrixX R = randMatrixSpecialUnitary<Scalar>(dim);
   VectorX t = Scalar(50) * VectorX::Random(dim, 1);
 
-  MatrixX cR_t = MatrixX::Identity(dim + 1, dim + 1);
+  MatrixX cR_t(dim + 1, dim + 1);
+  cR_t.row(dim).setZero();
+  cR_t(dim, dim) = Scalar(1);
   cR_t.block(0, 0, dim, dim) = c * R;
   cR_t.block(0, dim, dim, 1) = t;
 

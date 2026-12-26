@@ -9,7 +9,7 @@ template <typename Evaluator, typename TensorType, std::enable_if_t<Evaluator::P
 static void check_view_packets(const Evaluator& evaluator, const TensorType& expected) {
   using Scalar = typename TensorType::Scalar;
   constexpr int PacketSize = PacketType<Scalar, DefaultDevice>::size;
-  Scalar values[PacketSize];
+  Scalar values[static_cast<std::size_t>(PacketSize)];
   for (Index i = 0; i + PacketSize <= expected.size(); ++i) {
     internal::pstoreu(values, evaluator.template packet<Unaligned>(i));
     for (int k = 0; k < PacketSize; ++k) VERIFY_IS_EQUAL(values[k], expected.data()[i + k]);
@@ -26,7 +26,7 @@ static void test_strided_view() {
   using Evaluator = TensorEvaluator<const TensorType, DefaultDevice>;
   DefaultDevice device;
   TensorType input(23, 19, 11);
-  for (Index i = 0; i < input.size(); ++i) input.data()[i] = Scalar(i % 97);
+  for (Index i = 0; i < input.size(); ++i) input.data()[i] = Eigen::internal::scalar_from_index<Scalar>(i % 97);
   Evaluator evaluator(input, device);
   internal::TensorBlockScratchAllocator<DefaultDevice> scratch(device);
   const Index full_inner = Layout == ColMajor ? 23 : 11;

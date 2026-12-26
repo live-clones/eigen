@@ -538,13 +538,20 @@ void bandmatrix_complex_infinity() {
   check(uMixed * realBand, denseTimesBand(uMixed, referenceDense(realBand)));
 }
 
+template <typename Scalar>
+void denseMultiplyAdd(Scalar& dst, const Scalar& lhs, const Scalar& rhs) {
+  dst += lhs * rhs;
+}
+
+inline void denseMultiplyAdd(bool& dst, bool lhs, bool rhs) { dst = dst || (lhs && rhs); }
+
 // The naive triple-loop product, summing over the whole inner dimension in order, and exact equality of two matrices.
 template <typename DenseType>
 DenseType denseMultiply(const DenseType& lhs, const DenseType& rhs) {
   DenseType res = DenseType::Zero(lhs.rows(), rhs.cols());
   for (Index i = 0; i < lhs.rows(); ++i)
     for (Index j = 0; j < rhs.cols(); ++j)
-      for (Index k = 0; k < lhs.cols(); ++k) res(i, j) += lhs(i, k) * rhs(k, j);
+      for (Index k = 0; k < lhs.cols(); ++k) denseMultiplyAdd(res(i, j), lhs(i, k), rhs(k, j));
   return res;
 }
 template <typename DenseType>

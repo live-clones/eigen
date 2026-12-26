@@ -451,11 +451,11 @@ EIGEN_STRONG_INLINE Packet8us pset1<Packet8us>(const uint16_t& from) {
 }
 template <>
 EIGEN_STRONG_INLINE Packet4ui pset1<Packet4ui>(const uint32_t& from) {
-  return __lsx_vreplgr2vr_w(from);
+  return __lsx_vreplgr2vr_w(numext::bit_cast<int32_t>(from));
 }
 template <>
 EIGEN_STRONG_INLINE Packet2ul pset1<Packet2ul>(const uint64_t& from) {
-  return __lsx_vreplgr2vr_d(from);
+  return __lsx_vreplgr2vr_d(numext::bit_cast<int64_t>(from));
 }
 template <>
 EIGEN_STRONG_INLINE Packet4f pset1<Packet4f>(const float& from) {

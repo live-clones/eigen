@@ -75,7 +75,7 @@ class Stencil {
   /** Constructs from a plain C array of \a Size points. Unlike the DenseBase overload above, this
    * constructor does not route through Eigen::Array, so it and weight()/point() remain usable in an
    * actual constant expression on compilers where Array's own fixed-size constructors are not. */
-  explicit constexpr Stencil(const Scalar (&points)[Size]) {
+  explicit constexpr Stencil(const Scalar (&points)[static_cast<std::size_t>(Size)]) {
     for (Index i = 0; i < Size; ++i) m_points[i] = points[i];
     computeWeights();
   }
@@ -101,7 +101,7 @@ class Stencil {
   // so far; each column `nu` only ever reads/writes its own entries as `n` grows, so a single working
   // table can be updated in place.
   constexpr void computeWeights() {
-    Scalar delta[Size][Derivative + 1]{};
+    Scalar delta[static_cast<std::size_t>(Size)][static_cast<std::size_t>(Derivative + 1)]{};
     delta[0][0] = Scalar(1);
 
     for (Index n = 1; n < Size; ++n) {
@@ -133,8 +133,8 @@ class Stencil {
 
   // NOTE: C arrays instead of `std::array` (through `Eigen::array`) is intentional since
   // non-`const` `operator[]` is only `constexpr` in C++17, not C++14.
-  Scalar m_points[Size]{};
-  Scalar m_weights[Size]{};
+  Scalar m_points[static_cast<std::size_t>(Size)]{};
+  Scalar m_weights[static_cast<std::size_t>(Size)]{};
 };
 
 // Redundant out-of-class definitions are required pre-C++17 but deprecated since.
@@ -158,9 +158,10 @@ constexpr Stencil<Derivative, typename Derived::Scalar, Derived::SizeAtCompileTi
 /** \relates Stencil
  * As above, deducing \a Scalar and \a Size from a plain C array of points.
  */
-template <int Derivative, typename Scalar, int Size>
-constexpr Stencil<Derivative, Scalar, Size> makeStencil(const Scalar (&points)[Size]) {
-  return Stencil<Derivative, Scalar, Size>(points);
+template <int Derivative, typename Scalar, std::size_t Size>
+constexpr Stencil<Derivative, Scalar, static_cast<int>(Size)> makeStencil(const Scalar (&points)[Size]) {
+  static_assert(Size <= static_cast<std::size_t>((std::numeric_limits<int>::max)()), "Too many stencil points");
+  return Stencil<Derivative, Scalar, static_cast<int>(Size)>(points);
 }
 
 }  // namespace Eigen

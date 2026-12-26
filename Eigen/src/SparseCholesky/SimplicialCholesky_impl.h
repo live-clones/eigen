@@ -216,7 +216,7 @@ struct simpl_chol_helper {
 
     for (StorageIndex j_ = 0; j_ < size; j_++) {
       StorageIndex j = post[j_];
-      nonZerosPerCol[j] += hadjOuter[j + 1] - hadjOuter[j];
+      nonZerosPerCol[j] = static_cast<StorageIndex>(nonZerosPerCol[j] + (hadjOuter[j + 1] - hadjOuter[j]));
       for (StorageIndex k = hadjOuter[j]; k < hadjOuter[j + 1]; k++) {
         StorageIndex i = hadjInner[k];
         eigen_assert(i > j);
@@ -234,7 +234,7 @@ struct simpl_chol_helper {
 
     for (StorageIndex j = 0; j < size; j++) {
       StorageIndex p = parent[j];
-      if (p != kEmpty) nonZerosPerCol[p] += nonZerosPerCol[j] - 1;
+      if (p != kEmpty) nonZerosPerCol[p] = static_cast<StorageIndex>(nonZerosPerCol[p] + (nonZerosPerCol[j] - 1));
       if (doLDLT) nonZerosPerCol[j]--;
     }
   }
@@ -246,8 +246,8 @@ struct simpl_chol_helper {
     const Index maxStored = sparse_max_stored_entries<StorageIndex>();
     Index total = 0;
     for (StorageIndex j = 0; j < size; j++) {
-      if (Index(nonZerosPerCol[j]) > maxStored - total) throw_std_bad_alloc();
-      total += nonZerosPerCol[j];
+      if (nonZerosPerCol[j] > maxStored - total) throw_std_bad_alloc();
+      total += static_cast<Index>(nonZerosPerCol[j]);
       L.outerIndexPtr()[j + 1] = static_cast<StorageIndex>(total);
     }
     L.resizeNonZeros(total);

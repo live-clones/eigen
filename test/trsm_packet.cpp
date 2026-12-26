@@ -32,7 +32,7 @@ void trsm_packet_case(Index n, Index nrhs, Index inner, bool well_conditioned = 
   // and the independent residual accumulation in wider precision. For float that is double: long double is
   // software quad precision on AArch64.
   using Wide = std::conditional_t<std::is_same<Scalar, float>::value, double, long double>;
-  const Wide gamma = 8 * n * static_cast<Wide>(NumTraits<Scalar>::epsilon());
+  const Wide gamma = 8 * static_cast<Wide>(n) * static_cast<Wide>(NumTraits<Scalar>::epsilon());
   for (Index j = 0; j < cols; ++j) {
     for (Index i = 0; i < rows; ++i) {
       Wide sum = 0, scale = numext::abs(static_cast<Wide>(b(i, j)));

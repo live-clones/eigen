@@ -130,7 +130,7 @@ static void test_patch_count_beyond_float_precision() {
 static void test_patch_count_beyond_double_precision() {
   EIGEN_IF_CONSTEXPR (sizeof(Index) < 8) return;
   using Map = TensorMap<Tensor<float, 5, ColMajor>>;
-  const Index k = Index(1) << 53;
+  const Index k = static_cast<Index>(1LL << 53);
   float dummy = 0.0f;  // Only the dimensions are queried, nothing is read.
   const auto count = [](const auto& patches) { return evaluator_extent(patches, 4); };
   // Two planes inflated by k are k + 1 planes, which hold two positions of a patch of k planes.
@@ -181,21 +181,43 @@ static void test_patch_extent_overflow() {
 void test_patch_unsigned_index() {
   using Signed = Tensor<float, 5, ColMajor, std::ptrdiff_t>;
   using Unsigned = Tensor<float, 5, ColMajor, std::size_t>;
+#ifdef EIGEN_EXCEPTIONS
+  if (sizeof(std::size_t) >= sizeof(DenseIndex)) {
+    const Unsigned input;
+    const auto too_large = (std::numeric_limits<std::size_t>::max)();
+    VERIFY(throws_bad_alloc([&] { input.extract_volume_patches(too_large, 1, 1); }));
+  }
+#endif
   const auto check = [](int extent, int patch, int stride, PaddingType padding_type) {
     Signed input(1, extent, extent + 1, extent + 2, 1);  // (depth, planes, rows, cols, batch)
     for (std::ptrdiff_t i = 0; i < input.size(); ++i) input.data()[i] = float(i + 1);
     Unsigned unsigned_input(1, extent, extent + 1, extent + 2, 1);
     std::copy(input.data(), input.data() + input.size(), unsigned_input.data());
+    const auto unsigned_patch = static_cast<std::size_t>(patch);
+    const auto unsigned_stride = static_cast<std::size_t>(stride);
     const Tensor<float, 6, ColMajor, std::ptrdiff_t> expected =
         input.extract_volume_patches(patch, patch, patch, stride, stride, stride, padding_type);
     const Tensor<float, 6, ColMajor, std::size_t> actual =
-        unsigned_input.extract_volume_patches(patch, patch, patch, stride, stride, stride, padding_type);
-    for (int d = 0; d < 6; ++d) VERIFY_IS_EQUAL(std::ptrdiff_t(actual.dimension(d)), expected.dimension(d));
+        unsigned_input.extract_volume_patches(unsigned_patch, unsigned_patch, unsigned_patch, unsigned_stride,
+                                              unsigned_stride, unsigned_stride, padding_type);
+    for (std::size_t d = 0; d < 6; ++d)
+      VERIFY_IS_EQUAL(std::ptrdiff_t(actual.dimensions()[d]), expected.dimensions()[d]);
     for (std::ptrdiff_t i = 0; i < expected.size(); ++i) VERIFY_IS_EQUAL(actual.data()[i], expected.data()[i]);
   };
   check(5, 2, 2, PADDING_VALID);
   check(5, 1, 3, PADDING_SAME);  // (2 - 1) * 3 + 1 - 5 < 0
   check(5, 3, 1, PADDING_SAME);
+
+  // Negative padding crops both ends of each spatial axis, even with an unsigned Index.
+  Unsigned input(1, 4, 4, 4, 1);
+  for (std::size_t i = 0; i < input.size(); ++i) input.data()[i] = float(i + 1);
+  const auto crop = static_cast<std::size_t>(-1);
+  const Tensor<float, 6, ColMajor, std::size_t> cropped =
+      input.extract_volume_patches(2, 2, 2, 1, 1, 1, 1, 1, 1, crop, crop, crop, crop, crop, crop);
+  VERIFY_IS_EQUAL(cropped.dimension(4), std::size_t(1));
+  for (std::size_t c = 0; c < 2; ++c)
+    for (std::size_t r = 0; r < 2; ++r)
+      for (std::size_t p = 0; p < 2; ++p) VERIFY_IS_EQUAL(cropped(0, p, r, c, 0, 0), input(0, p + 1, r + 1, c + 1, 0));
 }
 
 EIGEN_DECLARE_TEST(tensor_volume_patch) {

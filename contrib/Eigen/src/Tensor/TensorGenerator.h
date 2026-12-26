@@ -113,7 +113,7 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
   EIGEN_STRONG_INLINE void cleanup() {}
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType coeff(Index index) const {
-    array<Index, NumDims> coords;
+    array<Index, static_cast<std::size_t>(NumDims)> coords;
     extract_coordinates(index, coords);
     return m_generator(coords);
   }
@@ -124,7 +124,7 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
     eigen_assert(index + packetSize - 1 < dimensions().TotalSize());
 
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[packetSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(packetSize)];
     for (int i = 0; i < packetSize; ++i) {
       values[i] = coeff(index + i);
     }
@@ -150,16 +150,16 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
     static constexpr bool is_col_major = static_cast<int>(Layout) == static_cast<int>(ColMajor);
 
     // Compute spatial coordinates for the first block element.
-    array<Index, NumDims> coords;
+    array<Index, static_cast<std::size_t>(NumDims)> coords;
     extract_coordinates(desc.offset(), coords);
-    array<Index, NumDims> initial_coords = coords;
+    array<Index, static_cast<std::size_t>(NumDims)> initial_coords = coords;
 
     // Offset in the output block buffer.
     Index offset = 0;
 
     // Initialize output block iterator state. Dimensions in this array are
     // always in inner_most -> outer_most order (col major layout).
-    array<BlockIteratorState, NumDims> it;
+    array<BlockIteratorState, static_cast<std::size_t>(NumDims)> it;
     for (std::size_t i = 0; i < NumDims; ++i) {
       const std::size_t dim = is_col_major ? i : NumDims - 1 - i;
       it[i].size = desc.dimensions()[dim];
@@ -185,7 +185,7 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
       // Generate data for the vectorized part of the inner-most dimension.
       for (; i <= inner_dim_vectorized; i += packet_size) {
         for (Index j = 0; j < packet_size; ++j) {
-          array<Index, NumDims> j_coords = coords;  // Break loop dependence.
+          array<Index, static_cast<std::size_t>(NumDims)> j_coords = coords;  // Break loop dependence.
           j_coords[inner_dim] += j;
           *(block_buffer + offset + i + j) = m_generator(j_coords);
         }
@@ -227,7 +227,8 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
   EIGEN_DEVICE_FUNC EvaluatorPointerType data() const { return nullptr; }
 
  protected:
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void extract_coordinates(Index index, array<Index, NumDims>& coords) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void extract_coordinates(
+      Index index, array<Index, static_cast<std::size_t>(NumDims)>& coords) const {
     EIGEN_IF_CONSTEXPR (NumDims == 0) return;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       for (std::size_t i = NumDims; i > 1;) {
@@ -249,8 +250,8 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
 
   const Device EIGEN_DEVICE_REF m_device;
   Dimensions m_dimensions;
-  array<Index, NumDims> m_strides;
-  array<IndexDivisor, NumDims> m_fast_strides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_strides;
+  array<IndexDivisor, static_cast<std::size_t>(NumDims)> m_fast_strides;
   Generator m_generator;
 };
 

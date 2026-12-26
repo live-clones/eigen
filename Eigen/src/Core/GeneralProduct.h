@@ -659,7 +659,7 @@ struct gemv_dense_selector<OnTheRight, RowMajor, false> {
     typename nested_eval<Rhs, Lhs::RowsAtCompileTime>::type actual_rhs(rhs);
     const Index rows = dest.rows();
     for (Index i = 0; i < rows; ++i)
-      dest.coeffRef(i) += alpha * (lhs.row(i).cwiseProduct(actual_rhs.transpose())).sum();
+      internal::accumulate_product(dest.coeffRef(i), alpha, lhs.row(i).cwiseProduct(actual_rhs.transpose()).sum());
   }
 };
 

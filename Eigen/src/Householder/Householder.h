@@ -179,7 +179,8 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
     // so the discarded contribution is at most epsilon relative to a squared norm above this threshold. The narrow
     // normal range of half makes this scaled path common for moderately small inputs; preserving the bound there is
     // intentional.
-    const RealScalar componentCount = RealScalar(size() - 1) * RealScalar(NumTraits<Scalar>::IsComplex ? 2 : 1);
+    const RealScalar componentCount =
+        internal::scalar_from_index<RealScalar>(size() - 1) * RealScalar(NumTraits<Scalar>::IsComplex ? 2 : 1);
     unscaledNormThreshold = (tol / precision) * componentCount;
 
     // Both terms overflow well before the reflector stops being representable, so classify the input before the
@@ -347,25 +348,25 @@ struct householder_apply_right_impl<Derived, EssentialPart, true> {
     constexpr Index PacketSize = unpacket_traits<Packet>::size;
     eigen_assert(mat.cols() == K + 1);
     // Copied first: tau and the essential part may alias coefficients of mat.
-    Scalar v[K], vc[K];
+    Scalar v[static_cast<std::size_t>(K)], vc[static_cast<std::size_t>(K)];
     for (int j = 0; j < K; ++j) {
       v[j] = essential.coeff(j);
       vc[j] = numext::conj(v[j]);
     }
     const Scalar tauValue = tau;
     const Index rows = mat.rows();
-    Scalar* col[K + 1];
+    Scalar* col[static_cast<std::size_t>(K + 1)];
     for (int j = 0; j <= K; ++j) col[j] = &mat.derived().coeffRef(0, j);
 
     const Packet ptau = pset1<Packet>(tauValue);
-    Packet pv[K], pvc[K];
+    Packet pv[static_cast<std::size_t>(K)], pvc[static_cast<std::size_t>(K)];
     for (int j = 0; j < K; ++j) {
       pv[j] = pset1<Packet>(v[j]);
       pvc[j] = pset1<Packet>(vc[j]);
     }
     const Index vectorEnd = numext::round_down(rows, PacketSize);
     for (Index i = 0; i < vectorEnd; i += PacketSize) {
-      Packet x[K + 1];
+      Packet x[static_cast<std::size_t>(K + 1)];
       for (int j = 0; j <= K; ++j) x[j] = ploadu<Packet>(col[j] + i);
       Packet t = x[0];
       for (int j = 0; j < K; ++j) t = pmadd(x[j + 1], pv[j], t);

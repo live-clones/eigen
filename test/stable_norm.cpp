@@ -403,11 +403,12 @@ void stable_normalize_daz() {
     expectedComponents.coeffRef(i) = i % 2 == 0 ? magnitude : -magnitude;
   }
   const unsigned int originalControl = _mm_getcsr();
-  for (const unsigned int ftzMode : {_MM_FLUSH_ZERO_OFF, _MM_FLUSH_ZERO_ON}) {
+  for (const unsigned int ftzMode :
+       {static_cast<unsigned int>(_MM_FLUSH_ZERO_OFF), static_cast<unsigned int>(_MM_FLUSH_ZERO_ON)}) {
     // ScopedFlushToZero restores the complete MXCSR, including this test's additional DAZ setting.
     ScopedFlushToZero savedState;
     _MM_SET_FLUSH_ZERO_MODE(ftzMode);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+    _mm_setcsr(_mm_getcsr() | _MM_DENORMALS_ZERO_ON);
     VERIFY(ScopedFlushToZero::hardwareFlushesSubnormalInputs());
     const Vector2 normalized = input.stableNormalized();
     Vector2 inPlace = input;
@@ -1011,8 +1012,10 @@ void check_lp_norm_value(const MatrixBase<Derived>& x, int p, typename Derived::
   using RealScalar = typename Derived::RealScalar;
   using Accumulator = typename internal::stable_norm_accumulator<RealScalar>::type;
   using Wide = long double;
-  const Wide eps(NumTraits<RealScalar>::epsilon()), accumulator_eps(NumTraits<Accumulator>::epsilon());
-  const Wide highest(NumTraits<RealScalar>::highest()), smallest((std::numeric_limits<RealScalar>::min)());
+  const Wide eps = static_cast<Wide>(NumTraits<RealScalar>::epsilon());
+  const Wide accumulator_eps = static_cast<Wide>(NumTraits<Accumulator>::epsilon());
+  const Wide highest = static_cast<Wide>(NumTraits<RealScalar>::highest());
+  const Wide smallest = static_cast<Wide>((std::numeric_limits<RealScalar>::min)());
   const Wide c = x.realView().template cast<Wide>().cwiseAbs().maxCoeff();
   // Divide before taking the modulus: where long double is double, a subnormal modulus would lose digits here too.
   const Matrix<Wide, Dynamic, Dynamic> magnitudes = x.unaryExpr([c](const Scalar& z) {

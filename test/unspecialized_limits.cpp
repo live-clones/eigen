@@ -12,6 +12,8 @@
 struct TestReal {
   double x;
   TestReal(double a = 4) : x(a) {}
+  template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
+  TestReal(T a) : x(static_cast<double>(a)) {}
   explicit operator double() const { return x; }
   TestReal operator+() const { return *this; }
   TestReal operator-() const { return TestReal(-x); }

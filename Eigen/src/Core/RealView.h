@@ -143,7 +143,7 @@ struct evaluator<RealView<Xpr>> : private evaluator<Xpr> {
                               : BaseEvaluator::template packet<LoadMode, ComplexPacket>(r, c);
     PacketType result = preinterpret<PacketType>(cresult);
     if (p) {
-      Scalar aux[RealPacketSize + 1];
+      Scalar aux[static_cast<std::size_t>(RealPacketSize + 1)];
       pstoreu(aux, result);
       Index lastr = IsRowMajor ? row : row + RealPacketSize - 1;
       Index lastc = IsRowMajor ? col + RealPacketSize - 1 : col;
@@ -164,7 +164,7 @@ struct evaluator<RealView<Xpr>> : private evaluator<Xpr> {
                               : BaseEvaluator::template packet<LoadMode, ComplexPacket>(index / 2);
     PacketType result = preinterpret<PacketType>(cresult);
     if (p) {
-      Scalar aux[RealPacketSize + 1];
+      Scalar aux[static_cast<std::size_t>(RealPacketSize + 1)];
       pstoreu(aux, result);
       aux[RealPacketSize] = coeff(index + RealPacketSize - 1);
       result = ploadu<PacketType>(aux + 1);
@@ -195,7 +195,7 @@ struct evaluator<RealView<Xpr>> : private evaluator<Xpr> {
           : BaseEvaluator::template packetSegment<LoadMode, ComplexPacket>(r, c, actualBegin / 2, actualCount / 2);
     PacketType result = preinterpret<PacketType>(cresult);
     if (p) {
-      Scalar aux[RealPacketSize + 1] = {};
+      Scalar aux[static_cast<std::size_t>(RealPacketSize + 1)] = {};
       pstoreu(aux, result);
       // aux[actualEnd] is in the segment only when begin + count is even; otherwise it lies past the end.
       if (actualEnd == begin + count) {
@@ -223,7 +223,7 @@ struct evaluator<RealView<Xpr>> : private evaluator<Xpr> {
           : BaseEvaluator::template packetSegment<LoadMode, ComplexPacket>(index / 2, actualBegin / 2, actualCount / 2);
     PacketType result = preinterpret<PacketType>(cresult);
     if (p) {
-      Scalar aux[RealPacketSize + 1] = {};
+      Scalar aux[static_cast<std::size_t>(RealPacketSize + 1)] = {};
       pstoreu(aux, result);
       if (actualEnd == begin + count) aux[actualEnd] = coeff(index + actualEnd - 1);
       result = ploadu<PacketType>(aux + 1);
@@ -271,7 +271,7 @@ struct evaluator<RealView<Xpr>> : private evaluator<Xpr> {
       BaseEvaluator::template writePacketSegment<StoreMode, ComplexPacket>(r, c, preinterpret<ComplexPacket>(x),
                                                                            begin / 2, count / 2);
     } else {
-      Scalar aux[RealPacketSize];
+      Scalar aux[static_cast<std::size_t>(RealPacketSize)];
       pstoreu(aux, x);
       for (Index i = begin; i < begin + count; ++i)
         coeffRef(IsRowMajor ? row : row + i, IsRowMajor ? col + i : col) = aux[i];
@@ -289,7 +289,7 @@ struct evaluator<RealView<Xpr>> : private evaluator<Xpr> {
       BaseEvaluator::template writePacketSegment<StoreMode, ComplexPacket>(index / 2, preinterpret<ComplexPacket>(x),
                                                                            begin / 2, count / 2);
     } else {
-      Scalar aux[RealPacketSize];
+      Scalar aux[static_cast<std::size_t>(RealPacketSize)];
       pstoreu(aux, x);
       for (Index i = begin; i < begin + count; ++i) coeffRef(index + i) = aux[i];
     }

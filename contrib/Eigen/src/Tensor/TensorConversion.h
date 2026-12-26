@@ -134,7 +134,7 @@ struct PacketConverter<TensorEvaluator, SrcPacket, TgtPacket, 1, TgtCoeffRatio> 
       using TgtType = typename internal::unpacket_traits<TgtPacket>::type;
       internal::scalar_cast_op<SrcType, TgtType> converter;
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<TgtPacket>::alignment)
-      typename internal::unpacket_traits<TgtPacket>::type values[TgtPacketSize];
+      typename internal::unpacket_traits<TgtPacket>::type values[static_cast<std::size_t>(TgtPacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < TgtPacketSize; ++i) {
         values[i] = converter(m_impl.coeff(index + i));
@@ -236,7 +236,7 @@ struct PacketConv {
                                                                 Index index) {
     internal::scalar_cast_op<SrcType, TargetType> converter;
     EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<TargetPacket>::alignment)
-    std::remove_const_t<TargetType> values[PacketSize];
+    std::remove_const_t<TargetType> values[static_cast<std::size_t>(PacketSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {
       values[i] = converter(impl.coeff(index + i));
@@ -271,7 +271,7 @@ struct PacketConv<SrcPacket, TargetPacket, LoadMode, /*ActuallyVectorize=*/false
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TargetPacket run(const TensorEvaluator<ArgType, Device>& impl,
                                                                 Index index) {
     EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<TargetPacket>::alignment)
-    std::remove_const_t<TargetType> values[PacketSize];
+    std::remove_const_t<TargetType> values[static_cast<std::size_t>(PacketSize)];
     for (int i = 0; i < PacketSize; ++i) values[i] = impl.coeff(index + i);
     return internal::pload<TargetPacket>(values);
   }

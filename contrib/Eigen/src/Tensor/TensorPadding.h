@@ -115,8 +115,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     }
     // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
     if (internal::checked_array_prod(m_dimensions) == 0) {
-      for (int i = 0; i <= NumDims; ++i) m_outputStrides[i] = 0;
-      for (int i = 0; i < NumDims; ++i) m_inputStrides[i] = 0;
+      for (std::size_t i = 0; i <= NumDims; ++i) m_outputStrides[i] = 0;
+      for (std::size_t i = 0; i < NumDims; ++i) m_inputStrides[i] = 0;
       return;
     }
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
@@ -204,10 +204,10 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     TensorOpCost cost = m_impl.costPerCoeff(vectorized);
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims; ++i) updateCostPerDimension(cost, i, i == 0);
+      for (std::size_t i = 0; i < NumDims; ++i) updateCostPerDimension(cost, i, i == 0);
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i >= 0; --i) updateCostPerDimension(cost, i, i == NumDims - 1);
+      for (std::size_t i = NumDims; i > 0; --i) updateCostPerDimension(cost, i - 1, i == NumDims);
     }
     return cost;
   }
@@ -264,7 +264,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
 
     // Initialize output block iterator state. Dimension in this array are
     // always in inner_most -> outer_most order (col major layout).
-    array<BlockIteratorState, NumDims - 1> it;
+    array<BlockIteratorState, static_cast<std::size_t>(NumDims - 1)> it;
     for (std::size_t i = 0; i + 1 < NumDims; ++i) {
       const std::size_t dim = IsColMajor ? i + 1 : NumDims - i - 2;
       it[i].count = 0;
@@ -314,7 +314,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
 
     // Keep track of current coordinates and padding in the output.
     DSizes<Index, NumDims> output_coord = output_offsets;
-    array<bool, NumDims> output_padded;
+    array<bool, static_cast<std::size_t>(NumDims)> output_padded;
     for (std::size_t dim = 0; dim < NumDims; ++dim) {
       output_padded[dim] = isPaddingAtIndexForDim(output_coord[dim], dim);
     }
@@ -474,9 +474,9 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
     return internal::index_pair_second_statically_eq<PaddingDimensions>(dim_index, 0);
   }
 
-  void updateCostPerDimension(TensorOpCost& cost, int i, bool first) const {
+  void updateCostPerDimension(TensorOpCost& cost, std::size_t i, bool first) const {
     const double in = static_cast<double>(m_impl.dimensions()[i]);
-    const double out = in + m_padding[i].first + m_padding[i].second;
+    const double out = static_cast<double>(m_dimensions[i]);
     if (out == 0) return;
     const double reduction = in / out;
     cost *= reduction;
@@ -618,7 +618,7 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketReturnType packetWithPossibleZero(Index index) const {
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {
       values[i] = coeff(index + i);
@@ -628,8 +628,8 @@ struct TensorEvaluator<const TensorPaddingOp<PaddingDimensions, ArgType>, Device
   }
 
   Dimensions m_dimensions;
-  array<Index, NumDims + 1> m_outputStrides;
-  array<Index, NumDims> m_inputStrides;
+  array<Index, static_cast<std::size_t>(NumDims + 1)> m_outputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_inputStrides;
   TensorEvaluator<ArgType, Device> m_impl;
   PaddingDimensions m_padding;
 

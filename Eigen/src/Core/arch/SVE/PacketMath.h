@@ -148,22 +148,22 @@ EIGEN_STRONG_INLINE PacketXi pmax<PacketXi>(const PacketXi& a, const PacketXi& b
 
 template <>
 EIGEN_STRONG_INLINE PacketXi pcmp_le<PacketXi>(const PacketXi& a, const PacketXi& b) {
-  return svdup_n_s32_z(svcmple_s32(svptrue_b32(), a, b), 0xffffffffu);
+  return svdup_n_s32_z(svcmple_s32(svptrue_b32(), a, b), -1);
 }
 
 template <>
 EIGEN_STRONG_INLINE PacketXi pcmp_lt<PacketXi>(const PacketXi& a, const PacketXi& b) {
-  return svdup_n_s32_z(svcmplt_s32(svptrue_b32(), a, b), 0xffffffffu);
+  return svdup_n_s32_z(svcmplt_s32(svptrue_b32(), a, b), -1);
 }
 
 template <>
 EIGEN_STRONG_INLINE PacketXi pcmp_eq<PacketXi>(const PacketXi& a, const PacketXi& b) {
-  return svdup_n_s32_z(svcmpeq_s32(svptrue_b32(), a, b), 0xffffffffu);
+  return svdup_n_s32_z(svcmpeq_s32(svptrue_b32(), a, b), -1);
 }
 
 template <>
 EIGEN_STRONG_INLINE PacketXi ptrue<PacketXi>(const PacketXi& /*a*/) {
-  return svdup_n_s32_x(svptrue_b32(), 0xffffffffu);
+  return svdup_n_s32_x(svptrue_b32(), -1);
 }
 
 template <>
@@ -245,7 +245,8 @@ EIGEN_STRONG_INLINE PacketXi ploadquad<PacketXi>(const numext::int32_t* from) {
   // As ploaddup, one zip further: size/4 values, each repeated four times.
   // At the smallest vector length size/4 rounds to zero, where one element
   // still has to be read.
-  constexpr uint64_t kQuarter = numext::maxi(uint64_t(packet_traits<numext::int32_t>::size) / 4, uint64_t(1));
+  constexpr uint64_t kSize = packet_traits<numext::int32_t>::size;
+  constexpr uint64_t kQuarter = numext::maxi(kSize / 4, uint64_t(1));
   svint32_t lo = svld1_s32(svwhilelt_b32(uint64_t(0), kQuarter), from);
   lo = svzip1_s32(lo, lo);
   return svzip1_s32(lo, lo);
@@ -542,7 +543,8 @@ EIGEN_STRONG_INLINE PacketXl ploadquad<PacketXl>(const numext::int64_t* from) {
   // As ploaddup, one zip further: size/4 values, each repeated four times.
   // At the smallest vector length size/4 rounds to zero, where one element
   // still has to be read.
-  constexpr uint64_t kQuarter = numext::maxi(uint64_t(packet_traits<numext::int64_t>::size) / 4, uint64_t(1));
+  constexpr uint64_t kSize = packet_traits<numext::int64_t>::size;
+  constexpr uint64_t kQuarter = numext::maxi(kSize / 4, uint64_t(1));
   svint64_t lo = svld1_s64(svwhilelt_b64(uint64_t(0), kQuarter), from);
   lo = svzip1_s64(lo, lo);
   return svzip1_s64(lo, lo);
@@ -891,7 +893,8 @@ EIGEN_STRONG_INLINE PacketXf ploadquad<PacketXf>(const float* from) {
   // As ploaddup, one zip further: size/4 values, each repeated four times.
   // At the smallest vector length size/4 rounds to zero, where one element
   // still has to be read.
-  constexpr uint64_t kQuarter = numext::maxi(uint64_t(packet_traits<float>::size) / 4, uint64_t(1));
+  constexpr uint64_t kSize = packet_traits<float>::size;
+  constexpr uint64_t kQuarter = numext::maxi(kSize / 4, uint64_t(1));
   svfloat32_t lo = svld1_f32(svwhilelt_b32(uint64_t(0), kQuarter), from);
   lo = svzip1_f32(lo, lo);
   return svzip1_f32(lo, lo);
@@ -1284,7 +1287,8 @@ EIGEN_STRONG_INLINE PacketXd ploadquad<PacketXd>(const double* from) {
   // As ploaddup, one zip further: size/4 values, each repeated four times.
   // At the smallest vector length size/4 rounds to zero, where one element
   // still has to be read.
-  constexpr uint64_t kQuarter = numext::maxi(uint64_t(packet_traits<double>::size) / 4, uint64_t(1));
+  constexpr uint64_t kSize = packet_traits<double>::size;
+  constexpr uint64_t kQuarter = numext::maxi(kSize / 4, uint64_t(1));
   svfloat64_t lo = svld1_f64(svwhilelt_b64(uint64_t(0), kQuarter), from);
   lo = svzip1_f64(lo, lo);
   return svzip1_f64(lo, lo);

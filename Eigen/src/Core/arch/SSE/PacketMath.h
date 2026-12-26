@@ -1276,7 +1276,8 @@ EIGEN_STRONG_INLINE Packet4f pround<Packet4f>(const Packet4f& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet2d pround<Packet2d>(const Packet2d& a) {
-  const Packet2d mask = _mm_castsi128_pd(_mm_set_epi64x(0x8000000000000000ull, 0x8000000000000000ull));
+  const Packet2d mask = _mm_castsi128_pd(
+      _mm_set_epi64x((numext::numeric_limits<int64_t>::min)(), (numext::numeric_limits<int64_t>::min)()));
   const Packet2d prev0dot5 = _mm_castsi128_pd(_mm_set_epi64x(0x3FDFFFFFFFFFFFFFull, 0x3FDFFFFFFFFFFFFFull));
   return _mm_round_pd(padd(por(pand(a, mask), prev0dot5), a), _MM_FROUND_TO_ZERO);
 }
@@ -2003,7 +2004,7 @@ EIGEN_STRONG_INLINE __m128i half2floatsse(__m128i h) {
 
 EIGEN_STRONG_INLINE __m128i float2half(__m128 f) {
   // unsigned int sign_mask = 0x80000000u;
-  __m128i sign = _mm_set1_epi32(0x80000000u);
+  __m128i sign = _mm_set1_epi32((numext::numeric_limits<int32_t>::min)());
   // unsigned int sign = f.u & sign_mask;
   sign = _mm_and_si128(sign, _mm_castps_si128(f));
   // f.u ^= sign;
@@ -2039,7 +2040,7 @@ EIGEN_STRONG_INLINE __m128i float2half(__m128 f) {
   // mant_odd = (f.u >> 13) & 1;
   __m128i mand_odd = _mm_and_si128(_mm_srli_epi32(fu, 13), _mm_set1_epi32(0x1));
   // f.u += 0xc8000fffU;
-  fu = _mm_add_epi32(fu, _mm_set1_epi32(0xc8000fffU));
+  fu = _mm_add_epi32(fu, _mm_set1_epi32(numext::bit_cast<int>(0xc8000fffU)));
   // f.u += mant_odd;
   fu = _mm_add_epi32(fu, mand_odd);
   fu = _mm_andnot_si128(mask, fu);

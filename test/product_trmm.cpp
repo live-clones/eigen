@@ -368,8 +368,8 @@ void trmm_blocking_space_size_check() {
   STATIC_CHECK(kPanelAlignBytes / int(sizeof(Scalar)) <= kExpectedSlack);
   struct ExpectedGemmBlockingSpace : internal::level3_blocking<Scalar, Scalar> {
 #if EIGEN_MAX_STATIC_ALIGN_BYTES >= EIGEN_DEFAULT_ALIGN_BYTES
-    EIGEN_ALIGN_MAX Scalar a[R * D];
-    EIGEN_ALIGN_MAX Scalar b[C * D + kExpectedSlack];
+    EIGEN_ALIGN_MAX Scalar a[static_cast<std::size_t>(R * D)];
+    EIGEN_ALIGN_MAX Scalar b[static_cast<std::size_t>(C * D + kExpectedSlack)];
 #else
     EIGEN_ALIGN_MAX char a[R * D * sizeof(Scalar) + EIGEN_DEFAULT_ALIGN_BYTES - 1];
     EIGEN_ALIGN_MAX char b[(C * D + kExpectedSlack) * sizeof(Scalar) + EIGEN_DEFAULT_ALIGN_BYTES - 1];

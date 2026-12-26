@@ -165,8 +165,8 @@ void TriangularViewImpl<ExpressionType, Mode, Sparse>::solveInPlace(MatrixBase<O
       std::conditional_t<copy, typename internal::plain_matrix_type_column_major<OtherDerived>::type, OtherDerived&>;
   OtherCopy otherCopy(other.derived());
 
-  internal::sparse_solve_triangular_selector<ExpressionType, std::remove_reference_t<OtherCopy>, Mode>::run(
-      derived().nestedExpression(), otherCopy);
+  internal::sparse_solve_triangular_selector<ExpressionType, std::remove_reference_t<OtherCopy>,
+                                             static_cast<int>(Mode)>::run(derived().nestedExpression(), otherCopy);
 
   if (copy) other = otherCopy;
 }
@@ -344,8 +344,8 @@ void TriangularViewImpl<ExpressionType, Mode, Sparse>::solveInPlace(SparseMatrix
   EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE(derived(), other);
   eigen_assert((!(Mode & ZeroDiag)) && bool(Mode & (Upper | Lower)));
 
-  internal::sparse_solve_triangular_sparse_rhs<ExpressionType, OtherDerived, Mode>::run(derived().nestedExpression(),
-                                                                                        other.derived());
+  internal::sparse_solve_triangular_sparse_rhs<ExpressionType, OtherDerived, static_cast<int>(Mode)>::run(
+      derived().nestedExpression(), other.derived());
 }
 #endif
 

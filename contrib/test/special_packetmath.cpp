@@ -29,7 +29,7 @@ void packet_erf_subnormals() {
   for (Bits n : samples) {
     for (Bits sign : {Bits(0), Sign}) {
       for (int lane = 0; lane < PacketSize; ++lane) {
-        Scalar input[PacketSize], output[PacketSize];
+        Scalar input[static_cast<std::size_t>(PacketSize)], output[static_cast<std::size_t>(PacketSize)];
         for (int i = 0; i < PacketSize; ++i) input[i] = Scalar(0.5);
         input[lane] = numext::bit_cast<Scalar>(Bits(sign | n));
         internal::pstoreu(output, internal::perf(internal::ploadu<Packet>(input)));
@@ -50,7 +50,8 @@ void packet_erf_subnormals() {
   const Scalar neighbors[] = {Scalar(0), numext::bit_cast<Scalar>(Sign), std::numeric_limits<Scalar>::infinity(),
                               std::numeric_limits<Scalar>::quiet_NaN()};
   for (Scalar neighbor : neighbors) {
-    Scalar values[PacketSize], before[PacketSize], after[PacketSize];
+    Scalar values[static_cast<std::size_t>(PacketSize)], before[static_cast<std::size_t>(PacketSize)],
+        after[static_cast<std::size_t>(PacketSize)];
     for (int i = 0; i < PacketSize; ++i) values[i] = neighbor;
     internal::pstoreu(before, internal::perf(internal::ploadu<Packet>(values)));
     if ((numext::bit_cast<Bits>(neighbor) & (Sign - 1)) == 0) {
@@ -129,9 +130,11 @@ void packetmath_real() {
   const int PacketSize = internal::unpacket_traits<Packet>::size;
 
   const int size = PacketSize * 4;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data1[PacketSize * 4] = {};
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data2[PacketSize * 4] = {};
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar ref[PacketSize * 4] = {};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar data1[static_cast<std::size_t>(PacketSize * 4)] = {};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar data2[static_cast<std::size_t>(PacketSize * 4)] = {};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar ref[static_cast<std::size_t>(PacketSize * 4)] = {};
 
   {
     data1[0] = std::numeric_limits<Scalar>::quiet_NaN();

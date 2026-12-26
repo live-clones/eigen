@@ -147,7 +147,7 @@ Index SparseLUImpl<Scalar, StorageIndex>::column_dfs(const Index m, const Index 
       if (fsupc < jcolm1 - 1) {  // >= 3 columns in nsuper
         StorageIndex ito = glu.xlsub(fsupc + 1);
         glu.xlsub(jcolm1) = ito;
-        StorageIndex istop = ito + jptr - jm1ptr;
+        StorageIndex istop = static_cast<StorageIndex>(ito + (jptr - jm1ptr));
         xprune(jcolm1) = istop;  // initialize xprune(jcol-1)
         glu.xlsub(jcol) = istop;
 

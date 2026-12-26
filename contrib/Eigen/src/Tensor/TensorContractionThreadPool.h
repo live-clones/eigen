@@ -77,12 +77,12 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       internal::array_size<typename TensorEvaluator<EvalRightArgType, Device>::Dimensions>::value;
   static constexpr int ContractDims = internal::array_size<Indices>::value;
 
-  using left_dim_mapper_t = array<Index, LDims>;
-  using right_dim_mapper_t = array<Index, RDims>;
+  using left_dim_mapper_t = array<Index, static_cast<std::size_t>(LDims)>;
+  using right_dim_mapper_t = array<Index, static_cast<std::size_t>(RDims)>;
 
-  using contract_t = array<Index, ContractDims>;
-  using left_nocontract_t = array<Index, LDims - ContractDims>;
-  using right_nocontract_t = array<Index, RDims - ContractDims>;
+  using contract_t = array<Index, static_cast<std::size_t>(ContractDims)>;
+  using left_nocontract_t = array<Index, static_cast<std::size_t>(LDims - ContractDims)>;
+  using right_nocontract_t = array<Index, static_cast<std::size_t>(RDims - ContractDims)>;
 
   static constexpr int NumDims = LDims + RDims - 2 * ContractDims;
 
@@ -478,7 +478,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           // packing), but the first slice won't get notifications from previous
           // kernels.
           for (Index n = 0; n < nn_; n++)
-            state_kernel_[x][m][n].store((x == 0 ? 0 : 1) + (parallel_pack_ ? 2 : 1), std::memory_order_relaxed);
+            state_kernel_[x][m][n].store(static_cast<uint8_t>((x == 0 ? 0 : 1) + (parallel_pack_ ? 2 : 1)),
+                                         std::memory_order_relaxed);
         }
       }
 

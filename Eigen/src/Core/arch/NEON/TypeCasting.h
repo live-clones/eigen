@@ -95,7 +95,7 @@ EIGEN_STRONG_INLINE Packet4f preinterpret<Packet4f, Packet4ui>(const Packet4ui& 
 
 template <>
 EIGEN_STRONG_INLINE Packet4c preinterpret<Packet4c, Packet4uc>(const Packet4uc& a) {
-  return static_cast<Packet4c>(a);
+  return numext::bit_cast<Packet4c>(a);
 }
 template <>
 EIGEN_STRONG_INLINE Packet8c preinterpret<Packet8c, Packet8uc>(const Packet8uc& a) {
@@ -108,7 +108,7 @@ EIGEN_STRONG_INLINE Packet16c preinterpret<Packet16c, Packet16uc>(const Packet16
 
 template <>
 EIGEN_STRONG_INLINE Packet4uc preinterpret<Packet4uc, Packet4c>(const Packet4c& a) {
-  return static_cast<Packet4uc>(a);
+  return numext::bit_cast<Packet4uc>(a);
 }
 template <>
 EIGEN_STRONG_INLINE Packet8uc preinterpret<Packet8uc, Packet8c>(const Packet8c& a) {
@@ -405,7 +405,7 @@ EIGEN_STRONG_INLINE Packet8uc pcast<Packet2f, Packet8uc>(const Packet2f& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4uc pcast<Packet4f, Packet4uc>(const Packet4f& a) {
-  return static_cast<Packet4uc>(pcast<Packet4f, Packet4c>(a));
+  return numext::bit_cast<Packet4uc>(pcast<Packet4f, Packet4c>(a));
 }
 
 #if EIGEN_ARCH_ARM64 && EIGEN_HAS_ARM64_FP16
@@ -786,7 +786,7 @@ EIGEN_STRONG_INLINE Packet8uc pcast<Packet4s, Packet8uc>(const Packet4s& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4uc pcast<Packet4s, Packet4uc>(const Packet4s& a) {
-  return static_cast<Packet4uc>(pcast<Packet4s, Packet4c>(a));
+  return numext::bit_cast<Packet4uc>(pcast<Packet4s, Packet4c>(a));
 }
 
 //==============================================================================
@@ -906,7 +906,7 @@ EIGEN_STRONG_INLINE Packet8c pcast<Packet4us, Packet8c>(const Packet4us& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4c pcast<Packet4us, Packet4c>(const Packet4us& a) {
-  return static_cast<Packet4c>(pcast<Packet4us, Packet4uc>(a));
+  return numext::bit_cast<Packet4c>(pcast<Packet4us, Packet4uc>(a));
 }
 
 //==============================================================================
@@ -1037,7 +1037,7 @@ EIGEN_STRONG_INLINE Packet8uc pcast<Packet2i, Packet8uc>(const Packet2i& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4uc pcast<Packet4i, Packet4uc>(const Packet4i& a) {
-  return static_cast<Packet4uc>(pcast<Packet4i, Packet4c>(a));
+  return numext::bit_cast<Packet4uc>(pcast<Packet4i, Packet4c>(a));
 }
 
 //==============================================================================
@@ -1168,7 +1168,7 @@ EIGEN_STRONG_INLINE Packet8c pcast<Packet2ui, Packet8c>(const Packet2ui& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4c pcast<Packet4ui, Packet4c>(const Packet4ui& a) {
-  return static_cast<Packet4c>(pcast<Packet4ui, Packet4uc>(a));
+  return numext::bit_cast<Packet4c>(pcast<Packet4ui, Packet4uc>(a));
 }
 
 //==============================================================================
@@ -1321,7 +1321,7 @@ EIGEN_STRONG_INLINE Packet8uc pcast<Packet2l, Packet8uc>(const Packet2l& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4uc pcast<Packet2l, Packet4uc>(const Packet2l& a, const Packet2l& b) {
-  return static_cast<Packet4uc>(pcast<Packet2l, Packet4c>(a, b));
+  return numext::bit_cast<Packet4uc>(pcast<Packet2l, Packet4c>(a, b));
 }
 
 //==============================================================================
@@ -1465,7 +1465,7 @@ EIGEN_STRONG_INLINE Packet8c pcast<Packet2ul, Packet8c>(const Packet2ul& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4c pcast<Packet2ul, Packet4c>(const Packet2ul& a, const Packet2ul& b) {
-  return static_cast<Packet4c>(pcast<Packet2ul, Packet4uc>(a, b));
+  return numext::bit_cast<Packet4c>(pcast<Packet2ul, Packet4uc>(a, b));
 }
 
 #if EIGEN_ARCH_ARM64
@@ -1630,7 +1630,7 @@ EIGEN_STRONG_INLINE Packet8uc pcast<Packet2d, Packet8uc>(const Packet2d& a, cons
 }
 template <>
 EIGEN_STRONG_INLINE Packet4uc pcast<Packet2d, Packet4uc>(const Packet2d& a, const Packet2d& b) {
-  return static_cast<Packet4uc>(pcast<Packet2d, Packet4c>(a, b));
+  return numext::bit_cast<Packet4uc>(pcast<Packet2d, Packet4c>(a, b));
 }
 
 template <>

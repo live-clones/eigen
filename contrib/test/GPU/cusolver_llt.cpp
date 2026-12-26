@@ -33,7 +33,7 @@ template <typename MatrixType>
 MatrixType make_spd(Eigen::Index n) {
   using Scalar = typename MatrixType::Scalar;
   MatrixType M = MatrixType::Random(n, n);
-  return M.adjoint() * M + MatrixType::Identity(n, n) * static_cast<Scalar>(n);
+  return M.adjoint() * M + MatrixType::Identity(n, n) * Eigen::internal::scalar_from_index<Scalar>(n);
 }
 
 struct HostInputGate {
@@ -234,7 +234,7 @@ void test_context_bound_solver(Index n, Index nrhs) {
   using RealScalar = typename NumTraits<Scalar>::Real;
 
   Mat M = Mat::Random(n, n);
-  Mat A = M.adjoint() * M + Mat::Identity(n, n) * Scalar(n);
+  Mat A = M.adjoint() * M + Mat::Identity(n, n) * Eigen::internal::scalar_from_index<Scalar>(n);
   Mat B = Mat::Random(n, nrhs);
 
   gpu::Context ctx;

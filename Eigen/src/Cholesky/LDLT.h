@@ -118,12 +118,13 @@ class LDLT : public SolverBase<LDLT<MatrixType_, UpLo_> > {
       : m_matrix(size, size),
         m_l1_norm(0),
         m_transpositions(size),
-        m_temporary(size),
         // The shape compute() gives the panel workspace, so that it does not reallocate it for this size.
         m_workspace(size, internal::ldlt_blocksize<MatrixType>(size)),
         m_sign(internal::ZeroSign),
         m_isInitialized(false),
-        m_info(InvalidInput) {}
+        m_info(InvalidInput) {
+    m_temporary.resize(size);
+  }
 
   /** \brief Constructor with decomposition
    *
@@ -136,7 +137,6 @@ class LDLT : public SolverBase<LDLT<MatrixType_, UpLo_> > {
       : m_matrix(matrix.rows(), matrix.cols()),
         m_l1_norm(0),
         m_transpositions(matrix.rows()),
-        m_temporary(matrix.rows()),
         m_sign(internal::ZeroSign),
         m_isInitialized(false),
         m_info(InvalidInput) {
@@ -155,7 +155,6 @@ class LDLT : public SolverBase<LDLT<MatrixType_, UpLo_> > {
       : m_matrix(matrix.derived()),
         m_l1_norm(0),
         m_transpositions(matrix.rows()),
-        m_temporary(matrix.rows()),
         m_sign(internal::ZeroSign),
         m_isInitialized(false),
         m_info(InvalidInput) {
@@ -858,9 +857,8 @@ MatrixType LDLT<MatrixType, UpLo_>::reconstructedMatrix() const {
  * \sa MatrixBase::ldlt()
  */
 template <typename MatrixType, unsigned int UpLo>
-inline LDLT<typename SelfAdjointView<MatrixType, UpLo>::PlainObject, UpLo> SelfAdjointView<MatrixType, UpLo>::ldlt()
-    const {
-  return LDLT<PlainObject, UpLo>(m_matrix);
+inline auto SelfAdjointView<MatrixType, UpLo>::ldlt() const -> LDLT<PlainObject, CholeskyUpLo> {
+  return LDLT<PlainObject, CholeskyUpLo>(m_matrix);
 }
 
 /** \cholesky_module

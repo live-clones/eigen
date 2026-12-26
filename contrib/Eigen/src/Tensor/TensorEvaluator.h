@@ -88,7 +88,7 @@ struct TensorEvaluator {
     EIGEN_IF_CONSTEXPR (!NumTraits<std::remove_const_t<Scalar>>::RequireInitialization) {
       if (dest) {
         m_device.memcpy((void*)(m_device.get(dest)), m_device.get(m_data),
-                        static_cast<std::size_t>(m_dims.TotalSize()) * sizeof(Scalar));
+                        internal::allocation_bytes<Scalar>(m_dims.TotalSize()));
         return false;
       }
     }
@@ -137,7 +137,8 @@ struct TensorEvaluator {
     return internal::pstoret<Scalar, PacketReturnType, StoreMode>(m_data + index, x);
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType coeff(const array<Index, NumCoords>& coords) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType
+  coeff(const array<Index, static_cast<std::size_t>(NumCoords)>& coords) const {
     eigen_assert(m_data != nullptr);
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       return m_data[m_dims.IndexOfColMajor(coords)];
@@ -146,7 +147,8 @@ struct TensorEvaluator {
     }
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType& coeffRef(const array<Index, NumCoords>& coords) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType& coeffRef(
+      const array<Index, static_cast<std::size_t>(NumCoords)>& coords) const {
     eigen_assert(m_data != nullptr);
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       return m_data[m_dims.IndexOfColMajor(coords)];
@@ -258,7 +260,7 @@ struct TensorEvaluator<const Derived, Device> {
     EIGEN_IF_CONSTEXPR (!NumTraits<std::remove_const_t<Scalar>>::RequireInitialization) {
       if (data) {
         m_device.memcpy((void*)(m_device.get(data)), m_device.get(m_data),
-                        static_cast<std::size_t>(m_dims.TotalSize()) * sizeof(Scalar));
+                        internal::allocation_bytes<Scalar>(m_dims.TotalSize()));
         return false;
       }
     }
@@ -297,7 +299,8 @@ struct TensorEvaluator<const Derived, Device> {
     return internal::ploadu<PacketReturnTypeT>(m_data + index, umask);
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType coeff(const array<Index, NumCoords>& coords) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType
+  coeff(const array<Index, static_cast<std::size_t>(NumCoords)>& coords) const {
     eigen_assert(m_data != nullptr);
     const Index index = (static_cast<int>(Layout) == static_cast<int>(ColMajor)) ? m_dims.IndexOfColMajor(coords)
                                                                                  : m_dims.IndexOfRowMajor(coords);
@@ -507,7 +510,7 @@ struct TensorEvaluator<const TensorCwiseNullaryOp<NullaryOp, ArgType>, Device> {
 
       // Strides of the full tensor in linear-index space.
       const Dimensions& dims = self.m_argImpl.dimensions();
-      array<Index, NumDims> tensor_strides;
+      array<Index, static_cast<std::size_t>(NumDims)> tensor_strides;
       EIGEN_IF_CONSTEXPR (is_col_major) {
         tensor_strides[0] = 1;
         for (std::size_t i = 1; i < NumDims; ++i) tensor_strides[i] = tensor_strides[i - 1] * dims[i - 1];
@@ -525,7 +528,7 @@ struct TensorEvaluator<const TensorCwiseNullaryOp<NullaryOp, ArgType>, Device> {
         Index tensor_stride;
         Index tensor_span;
       };
-      array<BlockIteratorState, NumDims> it;
+      array<BlockIteratorState, static_cast<std::size_t>(NumDims)> it;
       for (std::size_t i = 0; i < NumDims; ++i) {
         const std::size_t dim = is_col_major ? i : NumDims - 1 - i;
         const Index size = desc.dimensions()[dim];
@@ -1121,7 +1124,7 @@ struct TensorEvaluator<const TensorSelectOp<IfArgType, ThenArgType, ElseArgType>
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketReturnType scalarCondPacket(Index index) const {
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<Scalar> arr[PacketSize];
+    std::remove_const_t<Scalar> arr[static_cast<std::size_t>(PacketSize)];
     EIGEN_UNROLL_LOOP
     for (Index i = 0; i < PacketSize; ++i) {
       arr[i] = static_cast<bool>(m_condImpl.coeff(index + i)) ? Scalar(true) : Scalar(false);

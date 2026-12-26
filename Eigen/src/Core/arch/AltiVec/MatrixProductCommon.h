@@ -74,11 +74,14 @@ EIGEN_ALWAYS_INLINE void storeResults(Packet4f (&acc)[4], Index rows, const Pack
                                       Index extra_cols, Index extra_rows);
 
 template <Index num_acc, bool extraRows, Index size = 4>
-EIGEN_ALWAYS_INLINE void outputVecColResults(Packet4f (&acc)[num_acc][size], float* result, const Packet4f& pAlpha,
-                                             Index extra_rows);
+EIGEN_ALWAYS_INLINE void outputVecColResults(
+    Packet4f (&acc)[static_cast<std::size_t>(num_acc)][static_cast<std::size_t>(size)], float* result,
+    const Packet4f& pAlpha, Index extra_rows);
 
 template <Index num_acc, Index size = 4>
-EIGEN_ALWAYS_INLINE void outputVecResults(Packet4f (&acc)[num_acc][size], float* result, const Packet4f& pAlpha);
+EIGEN_ALWAYS_INLINE void outputVecResults(
+    Packet4f (&acc)[static_cast<std::size_t>(num_acc)][static_cast<std::size_t>(size)], float* result,
+    const Packet4f& pAlpha);
 
 template <typename RhsMapper, bool linear, typename Index>
 EIGEN_ALWAYS_INLINE Packet8bf loadColData(RhsMapper& rhs, Index j, Index count, Index avail);

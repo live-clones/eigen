@@ -825,8 +825,8 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
                              int> = 0>
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE void _init2(const Index& val0, const Index& val1) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(PlainObjectBase, 2)
-    m_storage.data()[0] = Scalar(static_cast<ScalarArg<Index>>(val0));
-    m_storage.data()[1] = Scalar(static_cast<ScalarArg<Index>>(val1));
+    m_storage.data()[0] = internal::scalar_from_index<Scalar>(val0);
+    m_storage.data()[1] = internal::scalar_from_index<Scalar>(val1);
   }
 
   // The argument is convertible to the Index type and we either have a non 1x1 Matrix, or a dynamic-sized Array,

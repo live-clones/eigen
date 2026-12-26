@@ -2884,7 +2884,7 @@ template <int Order, int Mode>
 void check_sparse_triangular_view_products(Index n) {
   using SM = SparseMatrix<double, Order>;
   using DenseMat = Matrix<double, Dynamic, Dynamic>;
-  using View = TriangularView<const SM, Mode>;
+  using View = TriangularView<const SM, static_cast<unsigned int>(Mode)>;
   DenseMat D = random_sparse_dense<DenseMat>(n, n, 0.5);
   SM A = D.sparseView();
   A.makeCompressed();

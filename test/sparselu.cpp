@@ -312,7 +312,7 @@ void test_sparselu_factor_entry_count() {
   using SpMat = SparseMatrix<double, ColMajor, short>;
   using Solver = SparseLU<SpMat, NaturalOrdering<short>>;
   const auto arrowhead = [](Index n) {
-    std::vector<Triplet<double>> triplets;
+    std::vector<Triplet<double, Index>> triplets;
     for (Index j = 0; j < n; ++j) {
       triplets.emplace_back(j, j, double(n + 4));
       if (j > 0) {
@@ -358,7 +358,7 @@ void test_sparselu_unnumbered_u_entries() {
   using SpMat = SparseMatrix<double, ColMajor, short>;
   using Solver = SparseLU<SpMat, NaturalOrdering<short>>;
   const auto matrix = [](Index n) {
-    std::vector<Triplet<double>> triplets;
+    std::vector<Triplet<double, Index>> triplets;
     for (Index i = 0; i < n; ++i) {
       triplets.emplace_back(i, i, 4.0);
       if (i + 1 < n) triplets.emplace_back(i + 1, i, 1.0);

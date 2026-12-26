@@ -265,7 +265,7 @@ void generic_pnmadd_dispatch() {
 template <typename Scalar, typename Packet>
 void integer_packet_subtract() {
   constexpr int Size = internal::unpacket_traits<Packet>::size;
-  Scalar values[Size], result[Size];
+  Scalar values[static_cast<std::size_t>(Size)], result[static_cast<std::size_t>(Size)];
   const Scalar largest = (std::numeric_limits<Scalar>::max)();
   const Scalar cases[] = {Scalar(0), Scalar(1), Scalar(largest / 2), Scalar(largest / 2 + 1), largest};
   for (int offset = 0; offset < 5; ++offset) {

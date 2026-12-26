@@ -39,6 +39,13 @@ using require_host_scalar_convertible_t =
     typename std::enable_if<std::is_convertible<T, S>::value && !is_device_scalar<typename std::decay<T>::type>::value,
                             int>::type;
 
+template <typename S, typename T>
+S host_scalar_cast(T& value) {
+  // Convert real factors before calling the complex constructor.
+  using Arg = std::conditional_t<is_complex_v<S> && std::is_arithmetic<T>::value, typename NumTraits<S>::Real, S>;
+  return static_cast<Arg>(value);
+}
+
 }  // namespace internal
 
 /** \brief View returned by DeviceMatrix::adjoint(); maps to the cuBLAS conjugate-transpose operand flag. */
@@ -115,17 +122,17 @@ class GemmExpr {
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<DeviceMatrix<S>> operator*(T alpha, const DeviceMatrix<S>& m) {
-  return {static_cast<S>(alpha), m};
+  return {internal::host_scalar_cast<S>(alpha), m};
 }
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<DeviceMatrix<S>> operator*(const DeviceMatrix<S>& m, T alpha) {
-  return {static_cast<S>(alpha), m};
+  return {internal::host_scalar_cast<S>(alpha), m};
 }
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<DeviceMatrix<S>> operator/(const DeviceMatrix<S>& m, T alpha) {
-  return {S(1) / static_cast<S>(alpha), m};
+  return {S(1) / internal::host_scalar_cast<S>(alpha), m};
 }
 
 template <typename S>
@@ -135,22 +142,22 @@ Scaled<DeviceMatrix<S>> operator-(const DeviceMatrix<S>& m) {
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<AdjointView<S>> operator*(T alpha, const AdjointView<S>& m) {
-  return {static_cast<S>(alpha), m};
+  return {internal::host_scalar_cast<S>(alpha), m};
 }
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<AdjointView<S>> operator*(const AdjointView<S>& m, T alpha) {
-  return {static_cast<S>(alpha), m};
+  return {internal::host_scalar_cast<S>(alpha), m};
 }
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<TransposeView<S>> operator*(T alpha, const TransposeView<S>& m) {
-  return {static_cast<S>(alpha), m};
+  return {internal::host_scalar_cast<S>(alpha), m};
 }
 
 template <typename T, typename S, internal::require_host_scalar_convertible_t<T, S> = 0>
 Scaled<TransposeView<S>> operator*(const TransposeView<S>& m, T alpha) {
-  return {static_cast<S>(alpha), m};
+  return {internal::host_scalar_cast<S>(alpha), m};
 }
 
 // Rescale / negate an already-scaled expression: T * (alpha * m), -(alpha * m).
@@ -158,7 +165,7 @@ template <typename T, typename Inner,
           internal::require_host_scalar_convertible_t<T, internal::scalar_type_t<Inner>> = 0>
 Scaled<Inner> operator*(T alpha, const Scaled<Inner>& s) {
   using S = internal::scalar_type_t<Inner>;
-  return {static_cast<S>(alpha) * s.scalar(), s.inner()};
+  return {internal::host_scalar_cast<S>(alpha) * s.scalar(), s.inner()};
 }
 
 template <typename Inner>

@@ -14,12 +14,12 @@ void loadquad_boundary() {
   constexpr int Count = (Size + 3) / 4;
   const test::GuardPageBuffer buffer(Count * sizeof(Scalar));
   Scalar* const data = buffer.place_at_end<Scalar>(Count);
-  for (Index i = 0; i < Count; ++i) data[i] = Scalar(i + 1);
-  Scalar actual[Size];
+  for (Index i = 0; i < Count; ++i) data[i] = internal::scalar_from_index<Scalar>(i + 1);
+  Scalar actual[static_cast<std::size_t>(Size)];
   internal::pstoreu(actual, internal::ploadquad<Packet>(data));
   for (Index i = 0; i < Size; ++i) {
     const Index source = i / 4;
-    VERIFY_IS_EQUAL(actual[i], Scalar(source + 1));
+    VERIFY_IS_EQUAL(actual[i], internal::scalar_from_index<Scalar>(source + 1));
   }
 }
 
@@ -29,12 +29,12 @@ void loaddup_boundary() {
   constexpr int Count = (Size + 1) / 2;
   const test::GuardPageBuffer buffer(Count * sizeof(Scalar));
   Scalar* const data = buffer.place_at_end<Scalar>(Count);
-  for (Index i = 0; i < Count; ++i) data[i] = Scalar(i + 1);
-  Scalar actual[Size];
+  for (Index i = 0; i < Count; ++i) data[i] = internal::scalar_from_index<Scalar>(i + 1);
+  Scalar actual[static_cast<std::size_t>(Size)];
   internal::pstoreu(actual, internal::ploaddup<Packet>(data));
   for (Index i = 0; i < Size; ++i) {
     const Index source = i / 2;
-    VERIFY_IS_EQUAL(actual[i], Scalar(source + 1));
+    VERIFY_IS_EQUAL(actual[i], internal::scalar_from_index<Scalar>(source + 1));
   }
 }
 
@@ -50,7 +50,7 @@ void complex_float_access_at(std::complex<float>* data) {
   constexpr int Size = internal::unpacket_traits<Packet>::size;
   for (int i = 0; i < Count; ++i) data[i] = Scalar(float(i + 1), float(-2 * (i + 1)));
 
-  Scalar actual[Size];
+  Scalar actual[static_cast<std::size_t>(Size)];
   internal::pstoreu(actual, internal::ploaddup<Packet>(data));
   for (int i = 0; i < Size; ++i) VERIFY_IS_EQUAL(actual[i], data[i / 2]);
   internal::pstoreu(actual, internal::ploadquad<Packet>(data));
@@ -62,7 +62,7 @@ void complex_float_access_at(std::complex<float>* data) {
     for (int i = 0; i < Size; ++i) VERIFY_IS_EQUAL(actual[i], data[first + i * stride]);
   }
 
-  Scalar values[Size];
+  Scalar values[static_cast<std::size_t>(Size)];
   for (int i = 0; i < Size; ++i) values[i] = Scalar(float(-i - 1), float(3 * (i + 1)));
   for (const Index stride : strides) {
     const Index first = stride > 0 ? 0 : Count - 1;
@@ -81,11 +81,11 @@ void complex_float_access() {
   constexpr int Count = Stride * (internal::unpacket_traits<Packet>::size - 1) + 1;
   struct alignas(16) Storage {
     float pad;
-    std::complex<float> data[Count];
+    std::complex<float> data[static_cast<std::size_t>(Count)];
   } misaligned;
   VERIFY_IS_EQUAL(reinterpret_cast<std::uintptr_t>(misaligned.data) % 8, std::uintptr_t(4));
   complex_float_access_at<Packet, Stride, Count>(misaligned.data);
-  EIGEN_ALIGN_MAX std::complex<float> aligned[Count];
+  EIGEN_ALIGN_MAX std::complex<float> aligned[static_cast<std::size_t>(Count)];
   complex_float_access_at<Packet, Stride, Count>(aligned);
 }
 

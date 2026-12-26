@@ -323,7 +323,7 @@ void selfadjoint_copy_fixed() {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wignored-attributes"
 #endif
-template <typename Scalar, int UpLo, int Order, typename Packet>
+template <typename Scalar, unsigned int UpLo, int Order, typename Packet>
 void check_selfadjoint_l1norm_explicit_case(Index n) {
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic, Order>;
   using RealScalar = typename NumTraits<Scalar>::Real;
@@ -337,7 +337,7 @@ void check_selfadjoint_l1norm_explicit_case(Index n) {
   VERIFY_IS_APPROX((internal::selfadjoint_l1_norm<UpLo, MatrixType, Packet>(m)), ref);
 }
 
-template <int UpLo, int Order, typename Packet>
+template <unsigned int UpLo, int Order, typename Packet>
 void check_selfadjoint_l1norm_explicit_lowprec_case(Index n) {
   using MatrixType = Matrix<half, Dynamic, Dynamic, Order>;
   STATIC_CHECK((std::is_same<typename internal::selfadjoint_l1norm<MatrixType, UpLo, Packet>::L1NormImpl,

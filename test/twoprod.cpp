@@ -8,7 +8,7 @@
 template <typename Scalar, typename Packet>
 void check_doubleword_product(const Scalar (&data)[7], bool fast = false) {
   constexpr Index size = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_MAX Scalar hi[size], lo[size];
+  EIGEN_ALIGN_MAX Scalar hi[static_cast<std::size_t>(size)], lo[static_cast<std::size_t>(size)];
   const Scalar epsilon = NumTraits<Scalar>::epsilon();
   const Scalar bound = Scalar(1.25) * epsilon * epsilon * numext::abs(data[4]);  // 5*u^2, u = eps/2.
   for (int exponent : {-20, 0, 20}) {
@@ -47,7 +47,7 @@ void check_fast_twoprod_scalar_matches_packet(const Scalar (&data)[7]) {
 #ifdef EIGEN_VECTORIZE_FMA
   EIGEN_IF_CONSTEXPR (internal::is_fused_madd<Packet>::value) {
     constexpr Index size = internal::unpacket_traits<Packet>::size;
-    EIGEN_ALIGN_MAX Scalar hi[size], lo[size];
+    EIGEN_ALIGN_MAX Scalar hi[static_cast<std::size_t>(size)], lo[static_cast<std::size_t>(size)];
     // Keep the operands runtime so constant folding cannot replace the arithmetic under test.
     volatile Scalar operands[4] = {data[0], data[1], data[2], data[3]};
     const Scalar x_hi = operands[0], x_lo = operands[1], y_hi = operands[2], y_lo = operands[3];

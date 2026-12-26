@@ -99,10 +99,10 @@ struct tensor_static_symgroup {
   constexpr static std::size_t size = type::static_size;
 };
 
-template <typename Index, std::size_t N, int... ii, int... jj>
+template <typename Index, std::size_t N, int... ii, std::size_t... jj>
 constexpr static std::array<Index, N> tensor_static_symgroup_index_permute(const std::array<Index, N>& idx,
                                                                            std::integer_sequence<int, ii...>,
-                                                                           std::integer_sequence<int, jj...>) {
+                                                                           std::index_sequence<jj...>) {
   return {{idx[ii]..., idx[sizeof...(ii) + jj]...}};
 }
 
@@ -125,8 +125,8 @@ struct tensor_static_symgroup_do_apply<internal::type_list<first, next...>> {
   static inline RV run(const std::array<Index, NumIndices>& idx, RV initial, Args&&... args) {
     static_assert(NumIndices >= SGNumIndices,
                   "Can only apply symmetry group to objects that have at least the required amount of indices.");
-    initial = Op::run(tensor_static_symgroup_index_permute(
-                          idx, typename first::indices(), std::make_integer_sequence<int, NumIndices - SGNumIndices>{}),
+    initial = Op::run(tensor_static_symgroup_index_permute(idx, typename first::indices(),
+                                                           std::make_index_sequence<NumIndices - SGNumIndices>{}),
                       first::flags, initial, std::forward<Args>(args)...);
     return tensor_static_symgroup_do_apply<internal::type_list<next...>>::template run<Op, RV, SGNumIndices>(
         idx, initial, args...);
@@ -166,8 +166,9 @@ class StaticSGroup {
   constexpr static std::size_t NumIndices = internal::tensor_symmetry_num_indices<Gen...>::value;
   using group_elements = internal::group_theory::enumerate_group_elements<
       internal::tensor_static_symgroup_multiply, internal::tensor_static_symgroup_equality,
-      typename internal::tensor_static_symgroup_identity_ctor<NumIndices>::type,
-      internal::type_list<typename internal::tensor_static_symgroup_element_ctor<Gen, NumIndices>::type...>>;
+      typename internal::tensor_static_symgroup_identity_ctor<static_cast<int>(NumIndices)>::type,
+      internal::type_list<
+          typename internal::tensor_static_symgroup_element_ctor<Gen, static_cast<int>(NumIndices)>::type...>>;
   using ge = typename group_elements::type;
 
  public:

@@ -1756,7 +1756,7 @@ void direct_selfadjoint_safe_scaling() {
             const unsigned int ftz = (flushMode & 1) ? _MM_FLUSH_ZERO_ON : _MM_FLUSH_ZERO_OFF;
             const unsigned int daz = (flushMode & 2) ? _MM_DENORMALS_ZERO_ON : _MM_DENORMALS_ZERO_OFF;
             _MM_SET_FLUSH_ZERO_MODE(ftz);
-            _MM_SET_DENORMALS_ZERO_MODE(daz);
+            _mm_setcsr((_mm_getcsr() & ~static_cast<unsigned int>(_MM_DENORMALS_ZERO_MASK)) | daz);
             VERIFY(mode.isSupported());
             VERIFY_IS_EQUAL(_MM_GET_FLUSH_ZERO_MODE(), ftz);
             VERIFY_IS_EQUAL(_MM_GET_DENORMALS_ZERO_MODE(), daz);

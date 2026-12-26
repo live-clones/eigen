@@ -103,7 +103,7 @@ void check_scaled_constant_prefix() {
 template <typename Scalar, typename Packet>
 void check_full_width_store() {
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_MAX Scalar buffer[PacketSize];
+  EIGEN_ALIGN_MAX Scalar buffer[static_cast<std::size_t>(PacketSize)];
   Scalar value = Scalar(1);
 
   Scalar* p = buffer;

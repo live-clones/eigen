@@ -152,17 +152,17 @@ EIGEN_STRONG_INLINE Packet8h pzero(const Packet8h& /*a*/) {
 // pset1frombits
 template <>
 EIGEN_STRONG_INLINE Packet32h pset1frombits<Packet32h>(unsigned short from) {
-  return _mm512_castsi512_ph(_mm512_set1_epi16(from));
+  return _mm512_castsi512_ph(_mm512_set1_epi16(numext::bit_cast<short>(from)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pset1frombits<Packet16h>(unsigned short from) {
-  return _mm256_castsi256_ph(_mm256_set1_epi16(from));
+  return _mm256_castsi256_ph(_mm256_set1_epi16(numext::bit_cast<short>(from)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pset1frombits<Packet8h>(unsigned short from) {
-  return _mm_castsi128_ph(_mm_set1_epi16(from));
+  return _mm_castsi128_ph(_mm_set1_epi16(numext::bit_cast<short>(from)));
 }
 
 // pfirst
@@ -467,19 +467,19 @@ EIGEN_DEVICE_FUNC inline Packet8h pselect(const Packet8h& mask, const Packet8h& 
 
 template <>
 EIGEN_STRONG_INLINE Packet32h pcmp_eq(const Packet32h& a, const Packet32h& b) {
-  __mmask32 mask = _mm512_cmp_ph_mask(a, b, _CMP_EQ_OQ);
+  __mmask32 mask = _mm512_mask_cmp_ph_mask(static_cast<__mmask32>(-1), a, b, _CMP_EQ_OQ);
   return _mm512_castsi512_ph(_mm512_mask_set1_epi16(_mm512_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pcmp_eq(const Packet16h& a, const Packet16h& b) {
-  __mmask16 mask = _mm256_cmp_ph_mask(a, b, _CMP_EQ_OQ);
+  __mmask16 mask = _mm256_mask_cmp_ph_mask(static_cast<__mmask16>(-1), a, b, _CMP_EQ_OQ);
   return _mm256_castsi256_ph(_mm256_mask_set1_epi16(_mm256_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pcmp_eq(const Packet8h& a, const Packet8h& b) {
-  __mmask8 mask = _mm_cmp_ph_mask(a, b, _CMP_EQ_OQ);
+  __mmask8 mask = _mm_mask_cmp_ph_mask(static_cast<__mmask8>(-1), a, b, _CMP_EQ_OQ);
   return _mm_castsi128_ph(_mm_mask_set1_epi16(_mm_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
@@ -487,19 +487,19 @@ EIGEN_STRONG_INLINE Packet8h pcmp_eq(const Packet8h& a, const Packet8h& b) {
 
 template <>
 EIGEN_STRONG_INLINE Packet32h pcmp_le(const Packet32h& a, const Packet32h& b) {
-  __mmask32 mask = _mm512_cmp_ph_mask(a, b, _CMP_LE_OQ);
+  __mmask32 mask = _mm512_mask_cmp_ph_mask(static_cast<__mmask32>(-1), a, b, _CMP_LE_OQ);
   return _mm512_castsi512_ph(_mm512_mask_set1_epi16(_mm512_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pcmp_le(const Packet16h& a, const Packet16h& b) {
-  __mmask16 mask = _mm256_cmp_ph_mask(a, b, _CMP_LE_OQ);
+  __mmask16 mask = _mm256_mask_cmp_ph_mask(static_cast<__mmask16>(-1), a, b, _CMP_LE_OQ);
   return _mm256_castsi256_ph(_mm256_mask_set1_epi16(_mm256_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pcmp_le(const Packet8h& a, const Packet8h& b) {
-  __mmask8 mask = _mm_cmp_ph_mask(a, b, _CMP_LE_OQ);
+  __mmask8 mask = _mm_mask_cmp_ph_mask(static_cast<__mmask8>(-1), a, b, _CMP_LE_OQ);
   return _mm_castsi128_ph(_mm_mask_set1_epi16(_mm_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
@@ -507,19 +507,19 @@ EIGEN_STRONG_INLINE Packet8h pcmp_le(const Packet8h& a, const Packet8h& b) {
 
 template <>
 EIGEN_STRONG_INLINE Packet32h pcmp_lt(const Packet32h& a, const Packet32h& b) {
-  __mmask32 mask = _mm512_cmp_ph_mask(a, b, _CMP_LT_OQ);
+  __mmask32 mask = _mm512_mask_cmp_ph_mask(static_cast<__mmask32>(-1), a, b, _CMP_LT_OQ);
   return _mm512_castsi512_ph(_mm512_mask_set1_epi16(_mm512_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pcmp_lt(const Packet16h& a, const Packet16h& b) {
-  __mmask16 mask = _mm256_cmp_ph_mask(a, b, _CMP_LT_OQ);
+  __mmask16 mask = _mm256_mask_cmp_ph_mask(static_cast<__mmask16>(-1), a, b, _CMP_LT_OQ);
   return _mm256_castsi256_ph(_mm256_mask_set1_epi16(_mm256_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pcmp_lt(const Packet8h& a, const Packet8h& b) {
-  __mmask8 mask = _mm_cmp_ph_mask(a, b, _CMP_LT_OQ);
+  __mmask8 mask = _mm_mask_cmp_ph_mask(static_cast<__mmask8>(-1), a, b, _CMP_LT_OQ);
   return _mm_castsi128_ph(_mm_mask_set1_epi16(_mm_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
@@ -527,19 +527,19 @@ EIGEN_STRONG_INLINE Packet8h pcmp_lt(const Packet8h& a, const Packet8h& b) {
 
 template <>
 EIGEN_STRONG_INLINE Packet32h pcmp_lt_or_nan(const Packet32h& a, const Packet32h& b) {
-  __mmask32 mask = _mm512_cmp_ph_mask(a, b, _CMP_NGE_UQ);
+  __mmask32 mask = _mm512_mask_cmp_ph_mask(static_cast<__mmask32>(-1), a, b, _CMP_NGE_UQ);
   return _mm512_castsi512_ph(_mm512_mask_set1_epi16(_mm512_set1_epi16(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pcmp_lt_or_nan(const Packet16h& a, const Packet16h& b) {
-  __mmask16 mask = _mm256_cmp_ph_mask(a, b, _CMP_NGE_UQ);
+  __mmask16 mask = _mm256_mask_cmp_ph_mask(static_cast<__mmask16>(-1), a, b, _CMP_NGE_UQ);
   return _mm256_castsi256_ph(_mm256_mask_set1_epi16(_mm256_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pcmp_lt_or_nan(const Packet8h& a, const Packet8h& b) {
-  __mmask8 mask = _mm_cmp_ph_mask(a, b, _CMP_NGE_UQ);
+  __mmask8 mask = _mm_mask_cmp_ph_mask(static_cast<__mmask8>(-1), a, b, _CMP_NGE_UQ);
   return _mm_castsi128_ph(_mm_mask_set1_epi16(_mm_set1_epi32(0), mask, static_cast<short>(0xffffu)));
 }
 
@@ -755,17 +755,17 @@ EIGEN_STRONG_INLINE bool predux_any(const Packet8h& a) {
 
 template <>
 EIGEN_STRONG_INLINE bool predux_all(const Packet32h& a) {
-  return _mm512_cmp_ph_mask(a, _mm512_setzero_ph(), _CMP_EQ_OQ) == 0;
+  return _mm512_mask_cmp_ph_mask(static_cast<__mmask32>(-1), a, _mm512_setzero_ph(), _CMP_EQ_OQ) == 0;
 }
 
 template <>
 EIGEN_STRONG_INLINE bool predux_all(const Packet16h& a) {
-  return _mm256_cmp_ph_mask(a, _mm256_setzero_ph(), _CMP_EQ_OQ) == 0;
+  return _mm256_mask_cmp_ph_mask(static_cast<__mmask16>(-1), a, _mm256_setzero_ph(), _CMP_EQ_OQ) == 0;
 }
 
 template <>
 EIGEN_STRONG_INLINE bool predux_all(const Packet8h& a) {
-  return _mm_cmp_ph_mask(a, _mm_setzero_ph(), _CMP_EQ_OQ) == 0;
+  return _mm_mask_cmp_ph_mask(static_cast<__mmask8>(-1), a, _mm_setzero_ph(), _CMP_EQ_OQ) == 0;
 }
 
 // predux_half

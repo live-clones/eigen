@@ -459,7 +459,7 @@ void test_chip_packet_boundary_for_stride(Index inner_dim) {
 
   Tensor<Scalar, 4, Layout> tensor(dims);
   for (Index i = 0; i < tensor.size(); ++i) {
-    tensor.data()[i] = static_cast<Scalar>((i % 29) - 14);
+    tensor.data()[i] = Eigen::internal::scalar_from_index<Scalar>((i % 29) - 14);
   }
 
   DefaultDevice device;
@@ -503,7 +503,7 @@ void test_chip_packet_boundary_for_stride(Index inner_dim) {
 
       for (Index idx = start_phase; idx + packet_size <= total_size; idx += packet_size) {
         for (int lane = 0; lane < packet_size; ++lane) {
-          unpacked[lane] = static_cast<Scalar>(((idx + lane) % 19) + 3);
+          unpacked[lane] = Eigen::internal::scalar_from_index<Scalar>(((idx + lane) % 19) + 3);
           ref_eval.coeffRef(idx + lane) = unpacked[lane];
         }
         auto pkt =
@@ -703,7 +703,8 @@ void verify_subpackets_for_eval(const EvalT& eval) {
   const Index total_size = eval.dimensions().TotalSize();
   if (total_size < kSubSize) return;
 
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<SubPacket>::alignment) Scalar unpacked[kSubSize];
+  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<SubPacket>::alignment)
+  Scalar unpacked[static_cast<std::size_t>(kSubSize)];
   for (Index idx = 0; idx + kSubSize <= total_size; ++idx) {
     SubPacket pkt = eval.template packet<Unaligned, SubPacket>(idx);
     internal::pstore<Scalar>(unpacked, pkt);

@@ -324,13 +324,15 @@ EIGEN_STRONG_INLINE void pstoreu<Eigen::half>(Eigen::half* to, const Packet1Xh& 
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet1Xh pgather<Eigen::half, Packet1Xh>(const Eigen::half* from, Index stride) {
-  return __riscv_vlse16_v_f16m1(reinterpret_cast<const _Float16*>(from), stride * sizeof(Eigen::half),
+  return __riscv_vlse16_v_f16m1(reinterpret_cast<const _Float16*>(from),
+                                stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)),
                                 unpacket_traits<Packet1Xh>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<Eigen::half, Packet1Xh>(Eigen::half* to, const Packet1Xh& from, Index stride) {
-  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * sizeof(Eigen::half), from, unpacket_traits<Packet1Xh>::size);
+  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)), from,
+                 unpacket_traits<Packet1Xh>::size);
 }
 
 template <>
@@ -438,7 +440,7 @@ EIGEN_STRONG_INLINE Eigen::half predux_max<Packet1Xh>(const Packet1Xh& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet1Xh, N>& kernel) {
-  Eigen::half buffer[unpacket_traits<Packet1Xh>::size * N];
+  Eigen::half buffer[static_cast<std::size_t>(unpacket_traits<Packet1Xh>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -707,13 +709,15 @@ EIGEN_STRONG_INLINE void pstoreu<Eigen::half>(Eigen::half* to, const Packet2Xh& 
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet2Xh pgather<Eigen::half, Packet2Xh>(const Eigen::half* from, Index stride) {
-  return __riscv_vlse16_v_f16m2(reinterpret_cast<const _Float16*>(from), stride * sizeof(Eigen::half),
+  return __riscv_vlse16_v_f16m2(reinterpret_cast<const _Float16*>(from),
+                                stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)),
                                 unpacket_traits<Packet2Xh>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<Eigen::half, Packet2Xh>(Eigen::half* to, const Packet2Xh& from, Index stride) {
-  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * sizeof(Eigen::half), from, unpacket_traits<Packet2Xh>::size);
+  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)), from,
+                 unpacket_traits<Packet2Xh>::size);
 }
 
 template <>
@@ -796,7 +800,7 @@ EIGEN_STRONG_INLINE Eigen::half predux_max<Packet2Xh>(const Packet2Xh& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet2Xh, N>& kernel) {
-  Eigen::half buffer[unpacket_traits<Packet2Xh>::size * N];
+  Eigen::half buffer[static_cast<std::size_t>(unpacket_traits<Packet2Xh>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {

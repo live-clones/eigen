@@ -71,7 +71,7 @@ void SparseLUImpl<Scalar, StorageIndex>::heap_relax_snode(const Index n, IndexVe
   for (j = 0; j < n; j++) {
     parent = et(j);
     if (parent != n)  // not the dummy root
-      descendants(parent) += descendants(j) + 1;
+      descendants(parent) = static_cast<StorageIndex>(descendants(parent) + descendants(j) + 1);
   }
   // Identify the relaxed supernodes by postorder traversal of the etree
   Index snode_start;  // beginning of a snode

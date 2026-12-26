@@ -49,7 +49,7 @@ void DeviceAssign(Device& d, Dst& dst, Expr expr) {
 }
 
 template <int NumDims>
-static array<Index, NumDims> RandomDims(int min_dim = 1, int max_dim = 20) {
+static array<Index, static_cast<std::size_t>(NumDims)> RandomDims(int min_dim = 1, int max_dim = 20) {
   return randomTensorDims<NumDims, int>(min_dim, max_dim);
 }
 
@@ -340,7 +340,8 @@ void test_execute_ternary_tiled(DefaultDevice default_device, ThreadPoolDevice t
 template <typename T, int NumDims, typename Device, bool Vectorizable, TiledEvaluation Tiling, int Layout>
 struct test_execute_chipping_rvalue_runner {
   template <int ChipDim>
-  static std::enable_if_t<0 <= ChipDim, void> run_dim(Device& d, const array<Index, NumDims>& dims,
+  static std::enable_if_t<0 <= ChipDim, void> run_dim(Device& d,
+                                                      const array<Index, static_cast<std::size_t>(NumDims)>& dims,
                                                       const Tensor<T, NumDims, Layout, Index>& src) {
     const auto offset = internal::random<Index>(0, dims[(ChipDim)] - 1);
     const auto expr = src.template chip<ChipDim>(offset);
@@ -365,7 +366,8 @@ struct test_execute_chipping_rvalue_runner {
 
   template <int ChipDim>
       static std::enable_if_t <
-      ChipDim<0, void> run_dim(Device&, const array<Index, NumDims>&, const Tensor<T, NumDims, Layout, Index>&) {}
+      ChipDim<0, void> run_dim(Device&, const array<Index, static_cast<std::size_t>(NumDims)>&,
+                               const Tensor<T, NumDims, Layout, Index>&) {}
 
   static void run(Device d) {
     auto dims = RandomDims<NumDims>(1, 10);
@@ -383,9 +385,10 @@ void test_execute_chipping_rvalue(Device d) {
 template <typename T, int NumDims, typename Device, bool Vectorizable, TiledEvaluation Tiling, int Layout>
 struct test_execute_chipping_lvalue_runner {
   template <int ChipDim>
-  static std::enable_if_t<0 <= ChipDim> run_dim(Device& d, const array<Index, NumDims>& dims) {
+  static std::enable_if_t<0 <= ChipDim> run_dim(Device& d,
+                                                const array<Index, static_cast<std::size_t>(NumDims)>& dims) {
     /* Generate random data that we'll assign to the chipped tensor dim. */
-    array<Index, NumDims - 1> src_dims;
+    array<Index, static_cast<std::size_t>(NumDims - 1)> src_dims;
     for (int i = 0; i < NumDims - 1; ++i) {
       int dim = i < (ChipDim) ? i : i + 1;
       src_dims[static_cast<std::size_t>(i)] = dims[static_cast<std::size_t>(dim)];
@@ -420,7 +423,8 @@ struct test_execute_chipping_lvalue_runner {
   }
 
   template <int ChipDim>
-      static std::enable_if_t < ChipDim<0, void> run_dim(Device&, const array<Index, NumDims>&) {}
+      static std::enable_if_t <
+      ChipDim<0, void> run_dim(Device&, const array<Index, static_cast<std::size_t>(NumDims)>&) {}
 
   static void run(Device d) {
     auto dims = RandomDims<NumDims>(1, 10);
@@ -462,11 +466,11 @@ void test_execute_shuffle_rvalue(Device d) {
     for (Index o = 0; o < total; ++o) {
       Index rem = o;
       Index s = 0;
-      for (int k = 0; k < NumDims; ++k) {
-        const int dim = (Layout == RowMajor) ? k : (NumDims - 1 - k);
+      for (std::size_t k = 0; k < NumDims; ++k) {
+        const std::size_t dim = (Layout == RowMajor) ? k : (NumDims - 1 - k);
         const Index coord = rem / out_strides[dim];
         rem -= coord * out_strides[dim];
-        s += coord * in_strides[shuffle[dim]];
+        s += coord * in_strides[static_cast<std::size_t>(shuffle[dim])];
       }
       golden.coeffRef(o) = src.coeff(s);
     }
@@ -608,7 +612,7 @@ void test_execute_slice_rvalue_bool_boundaries(Device d) {
 
   const Index boundary_sizes[] = {15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65};
   for (Index sz : boundary_sizes) {
-    array<Index, NumDims> src_dims;
+    array<Index, static_cast<std::size_t>(NumDims)> src_dims;
     for (std::size_t i = 0; i < NumDims; ++i) src_dims[i] = sz;
 
     Tensor<bool, NumDims, Options, Index> src(src_dims);
@@ -707,7 +711,8 @@ void test_execute_broadcasting_of_forced_eval(Device d) {
 
 template <typename T, int NumDims>
 struct DummyGenerator {
-  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE T operator()(const array<Index, NumDims>& dims) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE T
+  operator()(const array<Index, static_cast<std::size_t>(NumDims)>& dims) const {
     T result = static_cast<T>(0);
     for (int i = 0; i < NumDims; ++i) {
       result += static_cast<T>((i + 1) * dims[static_cast<std::size_t>(i)]);
@@ -753,7 +758,7 @@ void test_execute_reverse_rvalue(Device d) {
   src.setRandom();
 
   // Reverse half of the dimensions.
-  Eigen::array<bool, NumDims> reverse;
+  Eigen::array<bool, static_cast<std::size_t>(NumDims)> reverse;
   for (std::size_t i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
 
   const auto expr = src.reverse(reverse);

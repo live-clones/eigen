@@ -538,7 +538,7 @@ struct gemv_leading_constant<
 // Inline initialization so the compiler can keep the accumulator array in registers.
 template <typename Scalar, int Count>
 struct gemv_ordered_accumulators {
-  Scalar values[Count];
+  Scalar values[static_cast<std::size_t>(Count)];
   template <typename Term, int... Indices>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE explicit gemv_ordered_accumulators(const Term& term, Index offset,
                                                                            std::integer_sequence<int, Indices...>)
@@ -672,7 +672,7 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
       if (numext::is_exactly_zero(alpha) || blas_traits<Lhs>::hasZeroScalarFactor(lhs) ||
           blas_traits<Rhs>::hasZeroScalarFactor(rhs))
         return;
-      dst.coeffRef(0, 0) += alpha * lhs.row(0).conjugate().dot(rhs.col(0));
+      internal::accumulate_product(dst.coeffRef(0, 0), alpha, lhs.row(0).conjugate().dot(rhs.col(0)));
       return;
     }
     LhsNested actual_lhs(lhs);
@@ -900,7 +900,7 @@ struct fixed_product_tail_pair_terms {
   const Real* lhs;
   const Real* rhs;
   EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet coeff(Index k) const {
-    Real l[Width], r[Width];
+    Real l[static_cast<std::size_t>(Width)], r[static_cast<std::size_t>(Width)];
     for (int t = 0; t < Width; ++t) {
       l[t] = lhs[k * N + t % Tail];
       r[t] = rhs[k + t / Tail * N];
@@ -974,7 +974,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void product_packet_assign(std::false_type
                 fixed_product_packet<Packet, Scalar, N>(a + i, b + N, std::make_integer_sequence<int, N - 1>()));
       }
       using Terms = fixed_product_tail_pair_terms<Packet, N>;
-      Scalar tail[width];
+      Scalar tail[static_cast<std::size_t>(width)];
       pstoreu(tail, redux_novec_linear_unroller<fixed_product_packet_sum, Terms, 0, N>::run(
                         {a + packetEnd, b}, fixed_product_packet_sum()));
       for (int u = 0; u < Terms::Tail; ++u) {

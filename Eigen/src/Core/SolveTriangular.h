@@ -250,7 +250,7 @@ EIGEN_DEVICE_FUNC void triangular_solve_in_place(const TriangularView<MatrixType
   std::conditional_t<EvalLhs, const Lhs, const MatrixType&> lhs(triangular_solve_lhs_source<EvalLhs>::run(tri));
 
   using Traits = trsolve_traits<Lhs, OtherCopyCleaned, Side>;
-  triangular_solver_selector<Lhs, OtherCopyCleaned, Side, Mode, Traits::Unrolling, Traits::RhsVectors,
+  triangular_solver_selector<Lhs, OtherCopyCleaned, Side, static_cast<int>(Mode), Traits::Unrolling, Traits::RhsVectors,
                              SafeDiagonal>::run(lhs, otherCopy);
 
   if (copy) other = otherCopy;

@@ -935,13 +935,13 @@ void sme_pack_rhs_fallback(Scalar* dst_base, const DataMapper& rhs, Index depth,
       // Loop-invariant in k, but not hoisted out of the k loop by the compiler
       // for a mapper that returns its sub-mappers by value -- which is the hot
       // path here: tensor contractions pack through TensorContractionSubMapper.
-      const std::array<LinearMapper, PacketSize> dm =
-          sme_column_mappers(rhs, j + c, std::make_index_sequence<PacketSize>{});
+      const std::array<LinearMapper, static_cast<std::size_t>(PacketSize)> dm =
+          sme_column_mappers(rhs, j + c, std::make_index_sequence<static_cast<std::size_t>(PacketSize)>{});
       Index k = 0;
       for (; k < peeled_depth; k += Index(PacketSize)) {
         PacketBlock<Packet, PacketSize> block;
         for (int p = 0; p < PacketSize; ++p) {
-          block.packet[p] = dm[p].template loadPacket<Packet>(k);
+          block.packet[p] = dm[static_cast<std::size_t>(p)].template loadPacket<Packet>(k);
         }
         ptranspose(block);
         for (int p = 0; p < PacketSize; ++p) {
@@ -2638,14 +2638,17 @@ struct sme_neon_cols<double, 8> {
 template <int C, int NCol>
 struct sme_neon_col_loop {
   template <typename Cols, typename Packet, int NPack>
-  static EIGEN_ALWAYS_INLINE void real(Packet (&acc)[NPack][NCol], const Packet (&av)[NPack], typename Cols::Vec b) {
+  static EIGEN_ALWAYS_INLINE void real(Packet (&acc)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+                                       const Packet (&av)[static_cast<std::size_t>(NPack)], typename Cols::Vec b) {
     for (int p = 0; p < NPack; ++p) acc[p][C] = Cols::template madd<C>(acc[p][C], av[p], b);
     sme_neon_col_loop<C + 1, NCol>::template real<Cols, Packet, NPack>(acc, av, b);
   }
   template <bool ConjLhs, bool ConjRhs, typename Cols, typename Packet, int NPack>
-  static EIGEN_ALWAYS_INLINE void cplx(Packet (&acc_re)[NPack][NCol], Packet (&acc_im)[NPack][NCol],
-                                       const Packet (&are)[NPack], const Packet (&aim)[NPack], typename Cols::Vec bre,
-                                       typename Cols::Vec bim) {
+  static EIGEN_ALWAYS_INLINE void cplx(
+      Packet (&acc_re)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+      Packet (&acc_im)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+      const Packet (&are)[static_cast<std::size_t>(NPack)], const Packet (&aim)[static_cast<std::size_t>(NPack)],
+      typename Cols::Vec bre, typename Cols::Vec bim) {
     for (int p = 0; p < NPack; ++p) {
       acc_re[p][C] = Cols::template madd<C>(acc_re[p][C], are[p], bre);
       acc_re[p][C] = (ConjLhs != ConjRhs) ? Cols::template madd<C>(acc_re[p][C], aim[p], bim)
@@ -2662,10 +2665,14 @@ struct sme_neon_col_loop {
 template <int NCol>
 struct sme_neon_col_loop<NCol, NCol> {
   template <typename Cols, typename Packet, int NPack>
-  static EIGEN_ALWAYS_INLINE void real(Packet (&)[NPack][NCol], const Packet (&)[NPack], typename Cols::Vec) {}
+  static EIGEN_ALWAYS_INLINE void real(Packet (&)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+                                       const Packet (&)[static_cast<std::size_t>(NPack)], typename Cols::Vec) {}
   template <bool ConjLhs, bool ConjRhs, typename Cols, typename Packet, int NPack>
-  static EIGEN_ALWAYS_INLINE void cplx(Packet (&)[NPack][NCol], Packet (&)[NPack][NCol], const Packet (&)[NPack],
-                                       const Packet (&)[NPack], typename Cols::Vec, typename Cols::Vec) {}
+  static EIGEN_ALWAYS_INLINE void cplx(Packet (&)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+                                       Packet (&)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+                                       const Packet (&)[static_cast<std::size_t>(NPack)],
+                                       const Packet (&)[static_cast<std::size_t>(NPack)], typename Cols::Vec,
+                                       typename Cols::Vec) {}
 };
 
 // One (NPack * PacketSize) x NCol micro-tile of a real block; NPack == 0 is a
@@ -2678,14 +2685,15 @@ struct sme_neon_tile {
   static constexpr int PS = packet_traits<Scalar>::size;
   // Narrow tiles split the depth over KU accumulator sets, for at least 8 FMA chains.
   static constexpr int KU = (NPack * NCol >= 8) ? 1 : 8 / (NPack * NCol);
-  static EIGEN_ALWAYS_INLINE void step(Packet (&acc)[NPack][NCol], const Scalar* a, const Scalar* b) {
-    Packet av[NPack];
+  static EIGEN_ALWAYS_INLINE void step(Packet (&acc)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+                                       const Scalar* a, const Scalar* b) {
+    Packet av[static_cast<std::size_t>(NPack)];
     for (int p = 0; p < NPack; ++p) av[p] = ploadu<Packet>(a + p * PS);
     sme_neon_col_loop<0, NCol>::template real<Cols, Packet, NPack>(acc, av, Cols::load(b));
   }
   static EIGEN_ALWAYS_INLINE void run(Scalar* C, Index rs, Index cs, const Scalar* blA, const Scalar* blB, Index depth,
                                       Scalar alpha, Index as, Index bs) {
-    Packet acc[KU][NPack][NCol];
+    Packet acc[static_cast<std::size_t>(KU)][static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)];
     for (int u = 0; u < KU; ++u)
       for (int p = 0; p < NPack; ++p)
         for (int c = 0; c < NCol; ++c) acc[u][p][c] = pset1<Packet>(Scalar(0));
@@ -2717,7 +2725,7 @@ struct sme_neon_tile<Scalar, Index, 0, NCol> {
                                       Scalar alpha, Index as, Index bs) {
     EIGEN_UNUSED_VARIABLE(rs);
     constexpr int KU = (NCol >= 4) ? 1 : 4 / NCol;
-    Scalar acc[KU][NCol];
+    Scalar acc[static_cast<std::size_t>(KU)][static_cast<std::size_t>(NCol)];
     for (int u = 0; u < KU; ++u)
       for (int c = 0; c < NCol; ++c) acc[u][c] = Scalar(0);
     Index k = 0;
@@ -2767,8 +2775,10 @@ struct sme_neon_ctile {
   // folding C into that chain overflows on finite results (see
   // sme_accumulate_pair_real_alpha).
   template <bool RealAlpha>
-  static EIGEN_ALWAYS_INLINE void store_unit_stride(Scalar* C, Index cs, const Packet (&acc_re)[NPack][NCol],
-                                                    const Packet (&acc_im)[NPack][NCol], RealScalar ar, RealScalar ai) {
+  static EIGEN_ALWAYS_INLINE void store_unit_stride(
+      Scalar* C, Index cs, const Packet (&acc_re)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+      const Packet (&acc_im)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)], RealScalar ar,
+      RealScalar ai) {
     const Packet valpha_re = pset1<Packet>(ar), valpha_im = pset1<Packet>(ai);
     for (int c = 0; c < NCol; ++c) {
       for (int p = 0; p < NPack; ++p) {
@@ -2788,9 +2798,11 @@ struct sme_neon_ctile {
   }
   // Narrow tiles split the depth over KU accumulator sets, for at least 16 FMA chains (two per cell).
   static constexpr int KU = (NPack * NCol >= 8) ? 1 : 8 / (NPack * NCol);
-  static EIGEN_ALWAYS_INLINE void step(Packet (&acc_re)[NPack][NCol], Packet (&acc_im)[NPack][NCol],
-                                       const RealScalar* a, const RealScalar* b, Index pw, Index cw) {
-    Packet are[NPack], aim[NPack];
+  static EIGEN_ALWAYS_INLINE void step(
+      Packet (&acc_re)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+      Packet (&acc_im)[static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)], const RealScalar* a,
+      const RealScalar* b, Index pw, Index cw) {
+    Packet are[static_cast<std::size_t>(NPack)], aim[static_cast<std::size_t>(NPack)];
     for (int p = 0; p < NPack; ++p) {
       are[p] = ploadu<Packet>(a + p * PS);
       aim[p] = ploadu<Packet>(a + pw + p * PS);
@@ -2800,7 +2812,8 @@ struct sme_neon_ctile {
   }
   static EIGEN_ALWAYS_INLINE void run(Scalar* C, Index rs, Index cs, const RealScalar* rA, const RealScalar* rB,
                                       Index depth, Scalar alpha, Index pw, Index cw) {
-    Packet acc_re[KU][NPack][NCol], acc_im[KU][NPack][NCol];
+    Packet acc_re[static_cast<std::size_t>(KU)][static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)],
+        acc_im[static_cast<std::size_t>(KU)][static_cast<std::size_t>(NPack)][static_cast<std::size_t>(NCol)];
     for (int u = 0; u < KU; ++u) {
       for (int p = 0; p < NPack; ++p) {
         for (int c = 0; c < NCol; ++c) {
@@ -2834,7 +2847,7 @@ struct sme_neon_ctile {
     for (int c = 0; c < NCol; ++c) {
       for (int p = 0; p < NPack; ++p) {
         RealScalar* pc = reinterpret_cast<RealScalar*>(C + Index(p * PS) * rs + Index(c) * cs);
-        RealScalar re[PS], im[PS];
+        RealScalar re[static_cast<std::size_t>(PS)], im[static_cast<std::size_t>(PS)];
         pstoreu(re, acc_re[0][p][c]);
         pstoreu(im, acc_im[0][p][c]);
         for (int l = 0; l < PS; ++l) sme_neon_cstore_scalar(pc + Index(l) * 2 * rs, re[l], im[l], ar, ai);
@@ -2850,7 +2863,8 @@ struct sme_neon_ctile<RealScalar, Index, ConjLhs, ConjRhs, 0, NCol> {
                                       Index depth, Scalar alpha, Index pw, Index cw) {
     EIGEN_UNUSED_VARIABLE(rs);
     constexpr int KU = (NCol >= 4) ? 1 : 4 / NCol;
-    RealScalar acc_re[KU][NCol], acc_im[KU][NCol];
+    RealScalar acc_re[static_cast<std::size_t>(KU)][static_cast<std::size_t>(NCol)],
+        acc_im[static_cast<std::size_t>(KU)][static_cast<std::size_t>(NCol)];
     for (int u = 0; u < KU; ++u)
       for (int c = 0; c < NCol; ++c) acc_re[u][c] = acc_im[u][c] = RealScalar(0);
     for (Index k = 0; k < depth; ++k) {
@@ -3058,8 +3072,8 @@ struct sme_gebp_kernel {
     if (rows <= 0 || cols <= 0) return;
 
     Scalar* C_base = const_cast<Scalar*>(&res(0, 0));
-    const Index C_stride_row = &res(1, 0) - &res(0, 0);
-    const Index C_stride_col = &res(0, 1) - &res(0, 0);
+    const Index C_stride_row = internal::convert_index<Index>(&res(1, 0) - &res(0, 0));
+    const Index C_stride_col = internal::convert_index<Index>(&res(0, 1) - &res(0, 0));
 
     if (depth <= 0) {
       if (overwrite) gemm_zero_result(C_base, rows, cols, C_stride_row, C_stride_col);
@@ -3088,8 +3102,8 @@ struct sme_gebp_kernel {
     if (strideB == -1) strideB = depth;
     if (rows <= 0 || cols <= 0) return;
     Scalar* C_base = const_cast<Scalar*>(&res(0, 0));
-    const Index C_stride_row = &res(1, 0) - &res(0, 0);
-    const Index C_stride_col = &res(0, 1) - &res(0, 0);
+    const Index C_stride_row = internal::convert_index<Index>(&res(1, 0) - &res(0, 0));
+    const Index C_stride_col = internal::convert_index<Index>(&res(0, 1) - &res(0, 0));
     if (depth <= 0) {
       if (overwrite) gemm_zero_result(C_base, rows, cols, C_stride_row, C_stride_col);
       return;
@@ -3396,8 +3410,10 @@ struct sme_tiny_step {
   static constexpr int PS = T::PS;
   // ColMajor B: b[j] holds depth steps k .. k + PS - 1 of column j; lane U is step k + U.
   template <int U>
-  static EIGEN_ALWAYS_INLINE void col(V (&acc)[S][NC][RV], const V (&a)[PS][RV], const V (&b)[NC],
-                                      std::integral_constant<int, U>) {
+  static EIGEN_ALWAYS_INLINE void col(
+      V (&acc)[static_cast<std::size_t>(S)][static_cast<std::size_t>(NC)][static_cast<std::size_t>(RV)],
+      const V (&a)[static_cast<std::size_t>(PS)][static_cast<std::size_t>(RV)],
+      const V (&b)[static_cast<std::size_t>(NC)], std::integral_constant<int, U>) {
     EIGEN_UNROLL_LOOP
     for (int j = 0; j < NC; ++j) {
       EIGEN_UNROLL_LOOP
@@ -3405,18 +3421,23 @@ struct sme_tiny_step {
     }
     col(acc, a, b, std::integral_constant<int, U + 1>());
   }
-  static EIGEN_ALWAYS_INLINE void col(V (&)[S][NC][RV], const V (&)[PS][RV], const V (&)[NC],
-                                      std::integral_constant<int, PS>) {}
+  static EIGEN_ALWAYS_INLINE void col(
+      V (&)[static_cast<std::size_t>(S)][static_cast<std::size_t>(NC)][static_cast<std::size_t>(RV)],
+      const V (&)[static_cast<std::size_t>(PS)][static_cast<std::size_t>(RV)],
+      const V (&)[static_cast<std::size_t>(NC)], std::integral_constant<int, PS>) {}
   // RowMajor B: b[c] holds columns c * PS .. of one depth step.
   template <int J>
-  static EIGEN_ALWAYS_INLINE void row(V (&acc)[NC][RV], const V (&a)[RV], const V (&b)[NC / PS],
-                                      std::integral_constant<int, J>) {
+  static EIGEN_ALWAYS_INLINE void row(V (&acc)[static_cast<std::size_t>(NC)][static_cast<std::size_t>(RV)],
+                                      const V (&a)[static_cast<std::size_t>(RV)],
+                                      const V (&b)[static_cast<std::size_t>(NC / PS)], std::integral_constant<int, J>) {
     EIGEN_UNROLL_LOOP
     for (int r = 0; r < RV; ++r) acc[J][r] = T::template fma_lane<J % PS>(acc[J][r], a[r], b[J / PS]);
     row(acc, a, b, std::integral_constant<int, J + 1>());
   }
-  static EIGEN_ALWAYS_INLINE void row(V (&)[NC][RV], const V (&)[RV], const V (&)[NC / PS],
-                                      std::integral_constant<int, NC>) {}
+  static EIGEN_ALWAYS_INLINE void row(V (&)[static_cast<std::size_t>(NC)][static_cast<std::size_t>(RV)],
+                                      const V (&)[static_cast<std::size_t>(RV)],
+                                      const V (&)[static_cast<std::size_t>(NC / PS)], std::integral_constant<int, NC>) {
+  }
 };
 
 // C (m x n, m <= RV * PS, n <= NC) += alpha * A * B, reading only A's m rows and B's n columns: rows and columns
@@ -3428,7 +3449,7 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
   using V = typename T::V;
   constexpr int PS = T::PS, MR = RV * PS, S = 16 / (RV * NC) < PS ? 16 / (RV * NC) : PS;
   using Step = sme_tiny_step<T, RV, NC, S>;
-  V acc[S][NC][RV];
+  V acc[static_cast<std::size_t>(S)][static_cast<std::size_t>(NC)][static_cast<std::size_t>(RV)];
   EIGEN_UNROLL_LOOP
   for (int t = 0; t < S; ++t) {
     EIGEN_UNROLL_LOOP
@@ -3437,15 +3458,15 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
       for (int r = 0; r < RV; ++r) acc[t][j][r] = T::zero();
     }
   }
-  const Scalar* a_row[MR];
+  const Scalar* a_row[static_cast<std::size_t>(MR)];
   for (int i = 0; i < MR; ++i) a_row[i] = A + numext::mini(Index(i), m - 1) * lda;
-  const Scalar* b_col[NC];
+  const Scalar* b_col[static_cast<std::size_t>(NC)];
   for (int j = 0; j < NC; ++j) b_col[j] = B + numext::mini(Index(j), n - 1) * ldb;
   // A column (B row) vector r holds cnt valid scalars. Once m (n) >= PS, each is one full load ending at its last
   // valid scalar, shifted down by a byte table with zeros after; below that, a partial load.
-  int a_cnt[RV], b_cnt[NC / PS];
-  Index a_off[RV], b_off[NC / PS];
-  uint8x16_t a_idx[RV], b_idx[NC / PS];
+  int a_cnt[static_cast<std::size_t>(RV)], b_cnt[static_cast<std::size_t>(NC / PS)];
+  Index a_off[static_cast<std::size_t>(RV)], b_off[static_cast<std::size_t>(NC / PS)];
+  uint8x16_t a_idx[static_cast<std::size_t>(RV)], b_idx[static_cast<std::size_t>(NC / PS)];
   const auto shift_table = [](int cnt) {
     EIGEN_ALIGN16 uint8_t t[16];
     for (int b = 0; b < 16; ++b)
@@ -3465,7 +3486,7 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
   const bool a_full = m >= PS, b_full = n >= PS;
   const Index kmain = (depth / PS) * PS;
   for (Index k = 0; k < kmain; k += PS) {
-    V a[PS][RV];
+    V a[static_cast<std::size_t>(PS)][static_cast<std::size_t>(RV)];
     EIGEN_IF_CONSTEXPR (LhsOrder == ColMajor) {
       EIGEN_UNROLL_LOOP
       for (int u = 0; u < PS; ++u) {
@@ -3478,7 +3499,7 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
     } else {
       EIGEN_UNROLL_LOOP
       for (int r = 0; r < RV; ++r) {
-        V blk[PS];
+        V blk[static_cast<std::size_t>(PS)];
         EIGEN_UNROLL_LOOP
         for (int q = 0; q < PS; ++q) blk[q] = T::ld(a_row[r * PS + q] + k);
         T::transpose(blk);
@@ -3487,14 +3508,14 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
       }
     }
     EIGEN_IF_CONSTEXPR (RhsOrder == ColMajor) {
-      V b[NC];
+      V b[static_cast<std::size_t>(NC)];
       EIGEN_UNROLL_LOOP
       for (int j = 0; j < NC; ++j) b[j] = T::ld(b_col[j] + k);
       Step::col(acc, a, b, std::integral_constant<int, 0>());
     } else {
       EIGEN_UNROLL_LOOP
       for (int u = 0; u < PS; ++u) {
-        V b[NC / PS];
+        V b[static_cast<std::size_t>(NC / PS)];
         EIGEN_UNROLL_LOOP
         for (int c = 0; c < NC / PS; ++c)
           b[c] = b_cnt[c] == PS  ? T::ld(B + (k + u) * ldb + c * PS)
@@ -3506,10 +3527,10 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
     }
   }
   for (Index k = kmain; k < depth; ++k) {
-    EIGEN_ALIGN16 Scalar at[MR];
+    EIGEN_ALIGN16 Scalar at[static_cast<std::size_t>(MR)];
     for (int i = 0; i < MR; ++i)
       at[i] = LhsOrder == ColMajor ? A[k * lda + numext::mini(Index(i), m - 1)] : a_row[i][k];
-    V a[RV];
+    V a[static_cast<std::size_t>(RV)];
     EIGEN_UNROLL_LOOP
     for (int r = 0; r < RV; ++r) a[r] = T::ld(at + r * PS);
     EIGEN_UNROLL_LOOP
@@ -3527,7 +3548,7 @@ EIGEN_DONT_INLINE void sme_tiny_gemm_kernel(Index m, Index n, Index depth, const
       for (int r = 0; r < RV; ++r) acc[0][j][r] = T::add(acc[0][j][r], acc[t][j][r]);
     }
   }
-  EIGEN_ALIGN16 Scalar out[NC][MR];
+  EIGEN_ALIGN16 Scalar out[static_cast<std::size_t>(NC)][static_cast<std::size_t>(MR)];
   EIGEN_UNROLL_LOOP
   for (int j = 0; j < NC; ++j) {
     EIGEN_UNROLL_LOOP

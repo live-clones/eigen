@@ -852,7 +852,7 @@ struct UnlimitedReal {
   double v;
   UnlimitedReal() : v(0) {}
   UnlimitedReal(double x) : v(x) {}
-  template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
+  template <typename T, std::enable_if_t<std::is_arithmetic<T>::value, int> = 0>
   explicit UnlimitedReal(T x) : v(static_cast<double>(x)) {}
   explicit operator double() const { return v; }
   UnlimitedReal operator-() const { return -v; }

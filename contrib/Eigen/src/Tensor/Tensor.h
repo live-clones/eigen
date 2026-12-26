@@ -89,7 +89,8 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
 
   template <typename CustomIndices>
   struct isOfNormalIndex {
-    static constexpr bool is_array = std::is_base_of<array<Index, NumIndices>, CustomIndices>::value;
+    static constexpr bool is_array =
+        std::is_base_of<array<Index, static_cast<std::size_t>(NumIndices)>, CustomIndices>::value;
     static constexpr bool is_int = NumTraits<CustomIndices>::IsInteger;
     static constexpr bool value = is_array | is_int;
   };
@@ -123,11 +124,13 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
     // The number of indices used to access a tensor coefficient must be equal to the rank of the tensor.
     EIGEN_STATIC_ASSERT(sizeof...(otherIndices) + 2 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
     eigen_assert(internal::indices_fit<Index>(otherIndices...));
-    return coeff(array<Index, NumIndices>{{firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
+    return coeff(array<Index, static_cast<std::size_t>(NumIndices)>{
+        {firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
   }
 
   // normal indices
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar& coeff(const array<Index, NumIndices>& indices) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar& coeff(
+      const array<Index, static_cast<std::size_t>(NumIndices)>& indices) const {
     eigen_internal_assert(checkIndexRange(indices));
     return m_storage.data()[linearizedIndex(indices)];
   }
@@ -153,11 +156,13 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
     // The number of indices used to access a tensor coefficient must be equal to the rank of the tensor.
     EIGEN_STATIC_ASSERT(sizeof...(otherIndices) + 2 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
     eigen_assert(internal::indices_fit<Index>(otherIndices...));
-    return coeffRef(array<Index, NumIndices>{{firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
+    return coeffRef(array<Index, static_cast<std::size_t>(NumIndices)>{
+        {firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
   }
 
   // normal indices
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar& coeffRef(const array<Index, NumIndices>& indices) {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar& coeffRef(
+      const array<Index, static_cast<std::size_t>(NumIndices)>& indices) {
     eigen_internal_assert(checkIndexRange(indices));
     return m_storage.data()[linearizedIndex(indices)];
   }
@@ -183,7 +188,8 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
     // The number of indices used to access a tensor coefficient must be equal to the rank of the tensor.
     EIGEN_STATIC_ASSERT(sizeof...(otherIndices) + 2 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
     eigen_assert(internal::indices_fit<Index>(otherIndices...));
-    return this->operator()(array<Index, NumIndices>{{firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
+    return this->operator()(array<Index, static_cast<std::size_t>(NumIndices)>{
+        {firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
   }
 
   // custom indices
@@ -193,7 +199,8 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
   }
 
   // normal indices
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar& operator()(const array<Index, NumIndices>& indices) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar& operator()(
+      const array<Index, static_cast<std::size_t>(NumIndices)>& indices) const {
     return coeff(indices);
   }
 
@@ -218,11 +225,13 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
     // The number of indices used to access a tensor coefficient must be equal to the rank of the tensor.
     EIGEN_STATIC_ASSERT(sizeof...(otherIndices) + 2 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
     eigen_assert(internal::indices_fit<Index>(otherIndices...));
-    return operator()(array<Index, NumIndices>{{firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
+    return operator()(array<Index, static_cast<std::size_t>(NumIndices)>{
+        {firstIndex, secondIndex, static_cast<Index>(otherIndices)...}});
   }
 
   // normal indices
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar& operator()(const array<Index, NumIndices>& indices) {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar& operator()(
+      const array<Index, static_cast<std::size_t>(NumIndices)>& indices) {
     return coeffRef(indices);
   }
 
@@ -265,7 +274,8 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
   }
 
   /** Normal Dimension */
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE explicit Tensor(const array<Index, NumIndices>& dimensions)
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE explicit Tensor(
+      const array<Index, static_cast<std::size_t>(NumIndices)>& dimensions)
       : m_storage(internal::checked_array_prod(dimensions), dimensions) {
     EIGEN_INITIALIZE_COEFFS_IF_THAT_OPTION_IS_ENABLED
   }
@@ -329,7 +339,7 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
   }
 
   /** Normal Dimension */
-  EIGEN_DEVICE_FUNC void resize(const array<Index, NumIndices>& dimensions) {
+  EIGEN_DEVICE_FUNC void resize(const array<Index, static_cast<std::size_t>(NumIndices)>& dimensions) {
     Index size = internal::checked_array_prod(dimensions);
 
 #ifdef EIGEN_INITIALIZE_COEFFS
@@ -376,18 +386,20 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
   EIGEN_DEVICE_FUNC void resizeDimensions(Index firstDimension, IndexTypes&... otherDimensions) {
     // The number of dimensions used to resize a tensor must be equal to the rank of the tensor.
     EIGEN_STATIC_ASSERT(sizeof...(otherDimensions) + 1 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
-    resize(array<Index, NumIndices>{{firstDimension, internal::checked_tensor_dimension<Index>(otherDimensions)...}});
+    resize(array<Index, static_cast<std::size_t>(NumIndices)>{
+        {firstDimension, internal::checked_tensor_dimension<Index>(otherDimensions)...}});
   }
 
  protected:
-  bool checkIndexRange(const array<Index, NumIndices>& indices) const {
+  bool checkIndexRange(const array<Index, static_cast<std::size_t>(NumIndices)>& indices) const {
     for (std::size_t i = 0; i < NumIndices; ++i) {
       if (indices[i] < 0 || indices[i] >= m_storage.dimensions()[i]) return false;
     }
     return true;
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index linearizedIndex(const array<Index, NumIndices>& indices) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index
+  linearizedIndex(const array<Index, static_cast<std::size_t>(NumIndices)>& indices) const {
     EIGEN_IF_CONSTEXPR (Options & RowMajor) {
       return m_storage.dimensions().IndexOfRowMajor(indices);
     } else {

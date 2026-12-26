@@ -129,7 +129,7 @@ struct unary_evaluator<CoherentPadOp<ArgType, SizeAtCompileTime>>
     } else if (index < m_size.value()) {
       // Partial packet.
       EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[kPacketSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(kPacketSize)];
       const int partial = m_size.value() - index;
       for (int i = 0; i < partial && i < kPacketSize; ++i) {
         values[i] = m_argImpl.coeff(index + i);

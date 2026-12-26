@@ -222,20 +222,20 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
       m_inputCols = input_dims[NumInputDims - 4];
     }
 
-    const Index patch_planes = op.patch_planes();
-    const Index patch_rows = op.patch_rows();
-    const Index patch_cols = op.patch_cols();
-    m_plane_strides = op.plane_strides();
-    m_row_strides = op.row_strides();
-    m_col_strides = op.col_strides();
+    const Index patch_planes = internal::checked_tensor_dimension<Index>(op.patch_planes());
+    const Index patch_rows = internal::checked_tensor_dimension<Index>(op.patch_rows());
+    const Index patch_cols = internal::checked_tensor_dimension<Index>(op.patch_cols());
+    m_plane_strides = internal::checked_tensor_dimension<Index>(op.plane_strides());
+    m_row_strides = internal::checked_tensor_dimension<Index>(op.row_strides());
+    m_col_strides = internal::checked_tensor_dimension<Index>(op.col_strides());
 
     // Input strides and effective input/patch size
-    m_in_plane_strides = op.in_plane_strides();
-    m_in_row_strides = op.in_row_strides();
-    m_in_col_strides = op.in_col_strides();
-    m_plane_inflate_strides = op.plane_inflate_strides();
-    m_row_inflate_strides = op.row_inflate_strides();
-    m_col_inflate_strides = op.col_inflate_strides();
+    m_in_plane_strides = internal::checked_tensor_dimension<Index>(op.in_plane_strides());
+    m_in_row_strides = internal::checked_tensor_dimension<Index>(op.in_row_strides());
+    m_in_col_strides = internal::checked_tensor_dimension<Index>(op.in_col_strides());
+    m_plane_inflate_strides = internal::checked_tensor_dimension<Index>(op.plane_inflate_strides());
+    m_row_inflate_strides = internal::checked_tensor_dimension<Index>(op.row_inflate_strides());
+    m_col_inflate_strides = internal::checked_tensor_dimension<Index>(op.col_inflate_strides());
 
     // The "effective" spatial size after inflating data with zeros.
     m_input_planes_eff = internal::checked_inflated_extent<Index>(m_inputPlanes, m_plane_inflate_strides);
@@ -518,7 +518,7 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
 
     // Output coordinates of the block's corner.
     const DSizes<Index, NumDims> output_strides = internal::strides<Layout>(m_dimensions);
-    array<Index, NumDims> coords;
+    array<Index, static_cast<std::size_t>(NumDims)> coords;
     Index remaining = desc.offset();
     EIGEN_IF_CONSTEXPR (is_col_major) {
       for (std::size_t i = NumDims; i > 1;) {
@@ -555,9 +555,9 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
 
     // Odometer over the remaining (batch etc.) dimensions, tracking the input
     // offset they contribute.
-    array<Index, NumDims> other_sizes;
-    array<Index, NumDims> other_src_stride;
-    array<Index, NumDims> other_count;
+    array<Index, static_cast<std::size_t>(NumDims)> other_sizes;
+    array<Index, static_cast<std::size_t>(NumDims)> other_src_stride;
+    array<Index, static_cast<std::size_t>(NumDims)> other_count;
     int num_other = 0;
     Index src_other = 0;
     {
@@ -691,7 +691,7 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
  protected:
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketReturnType packetWithPossibleZero(Index index) const {
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {
       values[i] = coeff(index + i);

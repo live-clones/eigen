@@ -240,7 +240,8 @@ void check_overaligned_dynamic_storage() {
   overaligned_scalar_misplaced_objects() = 0;
   std::vector<void *> perturbation;
   for (int n = 1; n <= 24; ++n) {
-    perturbation.push_back(std::malloc(8 * n));
+    const auto count = static_cast<std::size_t>(n);
+    perturbation.push_back(std::malloc(8 * count));
     Vec v(n);
     VERIFY(aligned(v.data()));
     v.conservativeResize(n + 5);
@@ -253,13 +254,13 @@ void check_overaligned_dynamic_storage() {
     VERIFY(aligned(m.data()));
     m.conservativeResize(n + 1, 4);
     VERIFY(aligned(m.data()));
-    StdVec std_vec(n);
+    StdVec std_vec(count);
     VERIFY(aligned(std_vec.data()));
-    std_vec.resize(3 * n);
+    std_vec.resize(3 * count);
     VERIFY(aligned(std_vec.data()));
-    Scalar *array = internal::aligned_new<Scalar>(n);
+    Scalar *array = internal::aligned_new<Scalar>(count);
     VERIFY(aligned(array));
-    internal::aligned_delete(array, n);
+    internal::aligned_delete(array, count);
   }
   for (void *p : perturbation) std::free(p);
   VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
@@ -275,7 +276,8 @@ void check_page_aligned_storage() {
   overaligned_scalar_misplaced_objects() = 0;
   std::vector<void *> perturbation;
   for (int n = 1; n <= 12; ++n) {
-    perturbation.push_back(std::malloc(24 * n));
+    const auto count = static_cast<std::size_t>(n);
+    perturbation.push_back(std::malloc(24 * count));
     Vec v(n);
     for (int i = 0; i < n; ++i) v(i) = Scalar(i);
     for (int size : {n + 1, 7 * n, 3 * n, n}) {
@@ -288,10 +290,10 @@ void check_page_aligned_storage() {
       std_vec.push_back(Scalar(i));
       VERIFY(aligned(std_vec.data()));
     }
-    for (int i = 0; i < 3 * n; ++i) VERIFY_IS_EQUAL(std_vec[i].value, float(i));
-    Scalar *array = internal::aligned_new<Scalar>(n);
+    for (std::size_t i = 0; i < 3 * count; ++i) VERIFY_IS_EQUAL(std_vec[i].value, float(i));
+    Scalar *array = internal::aligned_new<Scalar>(count);
     VERIFY(aligned(array));
-    internal::aligned_delete(array, n);
+    internal::aligned_delete(array, count);
   }
   for (void *p : perturbation) std::free(p);
   VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);

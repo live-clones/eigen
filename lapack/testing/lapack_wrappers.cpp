@@ -81,13 +81,13 @@ void ev(const char* jobz, const char* uplo, Int* n, double* a, Int* lda, double*
 }
 void ev(const char* jobz, const char* uplo, Int* n, complex<float>* a, Int* lda, float* w, complex<float>* work,
         Int* lwork, Int* info) {
-  std::vector<float> rwork((std::max)(Int(1), 3 * *n - 2));
+  std::vector<float> rwork(static_cast<std::size_t>((std::max)(Int(1), 3 * *n - 2)));
   BLASFUNC(cheev)
   (jobz, uplo, n, reinterpret_cast<float*>(a), lda, w, reinterpret_cast<float*>(work), lwork, rwork.data(), info);
 }
 void ev(const char* jobz, const char* uplo, Int* n, complex<double>* a, Int* lda, double* w, complex<double>* work,
         Int* lwork, Int* info) {
-  std::vector<double> rwork((std::max)(Int(1), 3 * *n - 2));
+  std::vector<double> rwork(static_cast<std::size_t>((std::max)(Int(1), 3 * *n - 2)));
   BLASFUNC(zheev)
   (jobz, uplo, n, reinterpret_cast<double*>(a), lda, w, reinterpret_cast<double*>(work), lwork, rwork.data(), info);
 }
@@ -218,8 +218,8 @@ Mat<Scalar> random_triangular(Int n, char uplo) {
 template <typename Scalar>
 Int call_pstrf(char uplo, Mat<Scalar>& A, std::vector<Int>& piv, Int& rank, RealOf<Scalar> tol) {
   Int n = Int(A.rows()), lda = n, info = -99;
-  piv.assign(n, 0);
-  std::vector<RealOf<Scalar> > work(2 * size_t(n));
+  piv.assign(static_cast<std::size_t>(n), 0);
+  std::vector<RealOf<Scalar> > work(2 * piv.size());
   Lapack<Scalar>::pstrf(&uplo, &n, rp(A.data()), &lda, piv.data(), &rank, &tol, work.data(), &info);
   return info;
 }
@@ -233,11 +233,12 @@ void check_pstrf_factor(char uplo, const Mat<Scalar>& A0, const Mat<Scalar>& A, 
   const Int n = Int(A0.rows());
   std::vector<Int> sorted(piv);
   std::sort(sorted.begin(), sorted.end());
-  for (Int i = 0; i < n; ++i) VERIFY_IS_EQUAL(sorted[i], i + 1);
+  for (Int i = 0; i < n; ++i) VERIFY_IS_EQUAL(sorted[static_cast<std::size_t>(i)], i + 1);
 
   Mat<Scalar> permuted(n, n);
   for (Int j = 0; j < n; ++j)
-    for (Int i = 0; i < n; ++i) permuted(i, j) = A0(piv[i] - 1, piv[j] - 1);
+    for (Int i = 0; i < n; ++i)
+      permuted(i, j) = A0(piv[static_cast<std::size_t>(i)] - 1, piv[static_cast<std::size_t>(j)] - 1);
   Mat<Scalar> F = Mat<Scalar>::Zero(n, rank);
   if (uplo == 'L') {
     F.template triangularView<Lower>() = A.leftCols(rank);
@@ -248,7 +249,7 @@ void check_pstrf_factor(char uplo, const Mat<Scalar>& A0, const Mat<Scalar>& A, 
   }
   const Real eps = NumTraits<Real>::epsilon();
   const Real err = (permuted - F * F.adjoint()).norm();
-  VERIFY(err <= 8 * n * eps * A0.norm());
+  VERIFY(err <= 8 * Real(n) * eps * A0.norm());
 }
 
 template <typename Scalar>
@@ -294,7 +295,7 @@ void test_pstrf() {
         VERIFY_IS_EQUAL(call_pstrf(uplo, A, piv, rank, Real(-1)), 1);
         VERIFY_IS_EQUAL(rank, 0);
         VERIFY(same_bits(A, before));
-        for (Int i = 0; i < n; ++i) VERIFY_IS_EQUAL(piv[i], i + 1);
+        for (Int i = 0; i < n; ++i) VERIFY_IS_EQUAL(piv[static_cast<std::size_t>(i)], i + 1);
       }
     }
 
@@ -367,7 +368,7 @@ void test_pstrf() {
         VERIFY_IS_EQUAL(call_pstrf(uplo, A, piv, rank, Real(-1)), 1);
         VERIFY_IS_EQUAL(rank, n - 1);
         VERIFY_IS_EQUAL(piv[0], n / 2 + 2);
-        VERIFY_IS_EQUAL(piv[n - 1], n / 2 + 1);
+        VERIFY_IS_EQUAL(piv.back(), n / 2 + 1);
       }
     }
   }
@@ -380,7 +381,7 @@ void test_pstrf() {
 template <typename Scalar>
 Int call_bktrf(char uplo, Mat<Scalar>& A, std::vector<Int>& ipiv) {
   Int n = Int(A.rows()), lda = n, lwork = -1, info = -99;
-  ipiv.assign(n, 0);
+  ipiv.assign(static_cast<std::size_t>(n), 0);
   Scalar query(-1);
   const Mat<Scalar> before = A;
   Lapack<Scalar>::bktrf(&uplo, &n, rp(A.data()), &lda, ipiv.data(), rp(&query), &lwork, &info);
@@ -388,7 +389,7 @@ Int call_bktrf(char uplo, Mat<Scalar>& A, std::vector<Int>& ipiv) {
   VERIFY(numext::real(query) >= 1);
   VERIFY(same_bits(A, before));
   lwork = Int(numext::real(query));
-  std::vector<Scalar> work(lwork);
+  std::vector<Scalar> work(static_cast<std::size_t>(lwork));
   Lapack<Scalar>::bktrf(&uplo, &n, rp(A.data()), &lda, ipiv.data(), rp(work.data()), &lwork, &info);
   return info;
 }
@@ -399,13 +400,13 @@ Int call_bktrf(char uplo, Mat<Scalar>& A, std::vector<Int>& ipiv) {
 void check_ipiv(char uplo, const std::vector<Int>& ipiv) {
   const Int n = Int(ipiv.size());
   for (Int i = 0; i < n;) {
-    const Int p = ipiv[i];
+    const Int p = ipiv[static_cast<std::size_t>(i)];
     VERIFY(p != 0 && std::abs(p) <= n);
     VERIFY(uplo == 'L' ? std::abs(p) >= i + 1 : std::abs(p) <= i + 1);
     if (p > 0) {
       ++i;
     } else {
-      VERIFY(i + 1 < n && ipiv[i + 1] == p);
+      VERIFY(i + 1 < n && ipiv[static_cast<std::size_t>(i + 1)] == p);
       i += 2;
     }
   }
@@ -423,9 +424,10 @@ void check_bk_factor(char uplo, const Mat<Scalar>& A0, const Mat<Scalar>& F, con
   for (Index step = 0; step < n;) {
     const bool lower = uplo == 'L';
     const Index k = lower ? step : n - 1 - step;
-    const Index s = ipiv[k] > 0 ? 1 : 2;
+    const Int pivot = ipiv[static_cast<std::size_t>(k)];
+    const Index s = pivot > 0 ? 1 : 2;
     const Index first = lower ? k : k - s + 1;  // the block is rows and columns first .. first + s - 1
-    M.col(lower ? first + s - 1 : first).swap(M.col(std::abs(ipiv[k]) - 1));
+    M.col(lower ? first + s - 1 : first).swap(M.col(std::abs(pivot) - 1));
     if (lower)
       M.middleCols(first, s) += M.rightCols(n - first - s) * F.block(first + s, first, n - first - s, s);
     else
@@ -461,7 +463,7 @@ void check_bktrs(char uplo, const Mat<Scalar>& A0, const Mat<Scalar>& F, const s
   VERIFY(same_bits(factor, F) && pivots == ipiv);
   VERIFY(X.allFinite());  // the bound below scales with ||X||
   const Real err = (A0 * X - B).norm();
-  VERIFY(err <= 8 * n * NumTraits<Real>::epsilon() * A0.norm() * X.norm());
+  VERIFY(err <= 8 * Real(n) * NumTraits<Real>::epsilon() * A0.norm() * X.norm());
 }
 
 template <typename Scalar>
@@ -504,8 +506,8 @@ void test_bunch_kaufman_padded_lda() {
         Mat<Scalar> padded = Mat<Scalar>::Constant(lda, n, make_nan<Scalar>());
         padded.topRows(n) = A;
         const Mat<Scalar> before = padded;
-        std::vector<Int> ipiv(n, 0);
-        std::vector<Scalar> work(lwork);
+        std::vector<Int> ipiv(static_cast<std::size_t>(n), 0);
+        std::vector<Scalar> work(static_cast<std::size_t>(lwork));
         Lapack<Scalar>::bktrf(&uplo, &size, rp(padded.data()), &lda, ipiv.data(), rp(work.data()), &lwork, &info);
         VERIFY_IS_EQUAL(info, 0);
         check_ipiv(uplo, ipiv);
@@ -534,7 +536,7 @@ void test_bunch_kaufman_shared_array() {
     // Sizes come from shared, not n: MSVC 14.29 rejects reading an uncaptured constant (C3493), and Clang warns
     // about capturing one (-Wunused-lambda-capture).
     Int size = Int(shared.cols()), lda = Int(shared.rows()), lwork = size;
-    std::vector<Scalar> work(lwork);
+    std::vector<Scalar> work(static_cast<std::size_t>(lwork));
     Scalar* a = shared.data() + (uplo == 'U' ? 0 : 1);
     Lapack<Scalar>::bktrf(&uplo, &size, rp(a), &lda, ipiv.data(), rp(work.data()), &lwork, &info);
   };
@@ -715,7 +717,7 @@ void test_trtri() {
         const Mat<Scalar> Teff = triangle(T, uplo, unit), X = triangle(A, uplo, unit);
         VERIFY(X.allFinite());
         const Real err = (X * Teff - Mat<Scalar>::Identity(n, n)).norm();
-        VERIFY(err <= 8 * n * eps * X.norm() * Teff.norm());
+        VERIFY(err <= 8 * Real(n) * eps * X.norm() * Teff.norm());
       }
     }
   }
@@ -788,7 +790,7 @@ void test_trtrs() {
             op = Teff.adjoint();
           VERIFY(X.allFinite());
           const Real err = (op * X - B).norm();
-          VERIFY(err <= 8 * n * eps * Teff.norm() * X.norm());
+          VERIFY(err <= 8 * Real(n) * eps * Teff.norm() * X.norm());
         }
       }
     }
@@ -813,7 +815,7 @@ void test_lauum() {
       // U U^H or L^H L, compared on the stored triangle: the entries are dot products of length <= n.
       const Mat<Scalar> E = uplo == 'U' ? Mat<Scalar>(T * T.adjoint()) : Mat<Scalar>(T.adjoint() * T);
       const Real err = (triangle(A, uplo, false) - triangle(E, uplo, false)).norm();
-      VERIFY(err <= 8 * n * eps * T.norm() * T.norm());
+      VERIFY(err <= 8 * Real(n) * eps * T.norm() * T.norm());
     }
   }
 }
@@ -841,7 +843,7 @@ void test_potri() {
       const Mat<Scalar> inverse = A0.partialPivLu().inverse();
       // ||X - A^-1|| <= c n eps cond(A) ||A^-1||, the forward error of a backward stable inverse.
       const Real err = (X - inverse).norm();
-      VERIFY(err <= 16 * n * eps * A0.norm() * inverse.norm() * inverse.norm());
+      VERIFY(err <= 16 * Real(n) * eps * A0.norm() * inverse.norm() * inverse.norm());
     }
   }
 }
@@ -853,7 +855,7 @@ void test_getri() {
   for (Int n : {1, 5, 40, 130}) {  // 130 > 64: the blocked solve, if LWORK >= 2 N
     const Mat<Scalar> A0 = Mat<Scalar>::Random(n, n);
     Mat<Scalar> lu = A0;
-    std::vector<Int> ipiv(n);
+    std::vector<Int> ipiv(static_cast<std::size_t>(n));
     Int nn = n, lda = n, info = -99;
     Lapack<Scalar>::getrf(&nn, &nn, rp(lu.data()), &lda, ipiv.data(), &info);
     VERIFY_IS_EQUAL(info, 0);
@@ -864,25 +866,25 @@ void test_getri() {
     Lapack<Scalar>::getri(&nn, rp(lu.data()), &lda, ipiv.data(), rp(&query), &lwork, &info);
     VERIFY_IS_EQUAL(info, 0);
     VERIFY(same_bits(lu, lu_before));
-    VERIFY(numext::real(query) >= n);
+    VERIFY(numext::real(query) >= Real(n));
     const Int optimal = Int(numext::real(query));
 
     for (Int w : {n, 2 * n, 64 * n, optimal}) {
       Mat<Scalar> X = lu_before;
-      std::vector<Scalar> work(w);
+      std::vector<Scalar> work(static_cast<std::size_t>(w));
       lwork = w;
       Lapack<Scalar>::getri(&nn, rp(X.data()), &lda, ipiv.data(), rp(work.data()), &lwork, &info);
       VERIFY_IS_EQUAL(info, 0);
       VERIFY(X.allFinite());
       // ||I - A inv(A)|| <= c n eps ||A|| ||inv(A)||, as in the reference's xGET03.
       const Real err = (Mat<Scalar>::Identity(n, n) - A0 * X).norm();
-      VERIFY(err <= 8 * n * eps * A0.norm() * X.norm());
+      VERIFY(err <= 8 * Real(n) * eps * A0.norm() * X.norm());
     }
 
     // LWORK < N is an error: XERBLA argument 6.
     if (n > 1) {
       Mat<Scalar> X = lu_before;
-      std::vector<Scalar> work(n);
+      std::vector<Scalar> work(static_cast<std::size_t>(n));
       lwork = n - 1;
       reset_xerbla();
       Lapack<Scalar>::getri(&nn, rp(X.data()), &lda, ipiv.data(), rp(work.data()), &lwork, &info);
@@ -923,7 +925,7 @@ Int call_ev(char jobz, char uplo, Mat<Scalar>& A, RealOf<Scalar>* w) {
   VERIFY_IS_EQUAL(info, 0);
   VERIFY(Int(numext::real(query)) >= (std::max<Int>)(1, ev_workspace_factor<Scalar>() * n - 1));
   lwork = Int(numext::real(query));
-  std::vector<Scalar> work(lwork);
+  std::vector<Scalar> work(static_cast<std::size_t>(lwork));
   ev(&jobz, &uplo, &n, A.data(), &lda, w, work.data(), &lwork, &info);
   return info;
 }
@@ -947,11 +949,11 @@ void test_ev() {
         } else {
           // A V = V W and V^H V = I, to c n eps ||A||.
           const Real residual = (A0 * A - A * w.template cast<Scalar>().asDiagonal()).norm();
-          VERIFY(residual <= 8 * n * eps * A0.norm());
+          VERIFY(residual <= 8 * Real(n) * eps * A0.norm());
           const Real orthogonality = (A.adjoint() * A - Mat<Scalar>::Identity(n, n)).norm();
-          VERIFY(orthogonality <= 16 * n * eps);
+          VERIFY(orthogonality <= 16 * Real(n) * eps);
           const Real dw = (w - w_values).norm();
-          VERIFY(dw <= 8 * n * eps * A0.norm());
+          VERIFY(dw <= 8 * Real(n) * eps * A0.norm());
         }
       }
     }
@@ -1062,7 +1064,7 @@ Mat<Scalar> reflector_input(const Mat<Scalar>& factored, Int ld, Int cols, Int k
 template <typename Scalar>
 void geqrf(Mat<Scalar>& A, Vec<Scalar>& tau, Int lwork) {
   Int m = Int(A.rows()), n = Int(A.cols()), lda = m, info = -99;
-  std::vector<Scalar> work((std::max<Int>)(lwork, 1));
+  std::vector<Scalar> work(static_cast<std::size_t>((std::max<Int>)(lwork, 1)));
   tau.resize((std::min)(m, n));
   Lapack<Scalar>::geqrf(&m, &n, rp(A.data()), &lda, rp(tau.data()), rp(work.data()), &lwork, &info);
   VERIFY_IS_EQUAL(info, 0);
@@ -1083,7 +1085,7 @@ void test_qr_factor(Int m, Int n) {
     Scalar query(-1);
     Lapack<Scalar>::geqrf(&mm, &nn, rp(A.data()), &lda, rp(&query), rp(&query), &lwork, &info);
     VERIFY_IS_EQUAL(info, 0);
-    VERIFY(numext::real(query) >= n);
+    VERIFY(numext::real(query) >= Real(n));
     VERIFY(same_bits(A, A0));
   }
   Vec<Scalar> tau;
@@ -1097,16 +1099,16 @@ void test_qr_factor(Int m, Int n) {
   for (Int cols : {m, k}) {
     Mat<Scalar> Q = reflector_input(A, m, cols, k);
     Int mm = m, nn = cols, kk = k, lda = m, lwork = cols, info = -99;
-    std::vector<Scalar> work((std::max<Int>)(cols, 1));
+    std::vector<Scalar> work(static_cast<std::size_t>((std::max<Int>)(cols, 1)));
     Lapack<Scalar>::qrgen(&mm, &nn, &kk, rp(Q.data()), &lda, rp(tau.data()), rp(work.data()), &lwork, &info);
     VERIFY_IS_EQUAL(info, 0);
     const Real orthogonality = (Q.adjoint() * Q - Mat<Scalar>::Identity(cols, cols)).norm();
-    VERIFY(orthogonality <= 16 * m * eps);
+    VERIFY(orthogonality <= 16 * Real(m) * eps);
     const Real convention = (Q - Qe.leftCols(cols)).norm();
-    VERIFY(convention <= 8 * m * eps * Qe.norm());
+    VERIFY(convention <= 8 * Real(m) * eps * Qe.norm());
     if (cols == m) {
       const Real reconstruction = (A0 - Q * R).norm();
-      VERIFY(reconstruction <= 16 * m * eps * A0.norm());
+      VERIFY(reconstruction <= 16 * Real(m) * eps * A0.norm());
     }
   }
 }
@@ -1122,14 +1124,14 @@ void test_orgqr_fewer_reflectors(Int m, Int n) {
   for (Int k : {Int(0), Int(1), (std::min)(m, n) / 2}) {
     Mat<Scalar> Q = reflector_input(A, m, n, k);
     Int mm = m, nn = n, kk = k, lda = m, lwork = n, info = -99;
-    std::vector<Scalar> work(n);
+    std::vector<Scalar> work(static_cast<std::size_t>(n));
     Lapack<Scalar>::qrgen(&mm, &nn, &kk, rp(Q.data()), &lda, rp(tau.data()), rp(work.data()), &lwork, &info);
     VERIFY_IS_EQUAL(info, 0);
     if (k == 0) {
       VERIFY(same_bits(Q, Mat<Scalar>(Mat<Scalar>::Identity(m, n))));
     } else {
       const Real err = (Q - explicit_q(A, tau, k).leftCols(n)).norm();
-      VERIFY(err <= 8 * m * eps * Real(std::sqrt(double(m))));
+      VERIFY(err <= 8 * Real(m) * eps * Real(std::sqrt(double(m))));
     }
   }
 }
@@ -1160,12 +1162,12 @@ void test_ormqr(Int nq) {
           const Mat<Scalar> expected = side == 'L' ? Mat<Scalar>(op * C0) : Mat<Scalar>(C0 * op);
 
           Int mm = rows, nn = cols, kk = k, lda = nq + 3, ldc = rows + 2, lwork = side == 'L' ? cols : rows, info = -99;
-          std::vector<Scalar> work(lwork);
+          std::vector<Scalar> work(static_cast<std::size_t>(lwork));
           Lapack<Scalar>::qrmul(&side, &trans, &mm, &nn, &kk, rp(const_cast<Scalar*>(V.data())), &lda, rp(tau.data()),
                                 rp(C.data()), &ldc, rp(work.data()), &lwork, &info);
           VERIFY_IS_EQUAL(info, 0);
           const Real err = (C.topRows(rows) - expected).norm();
-          VERIFY(err <= 8 * nq * eps * C0.norm());
+          VERIFY(err <= 8 * Real(nq) * eps * C0.norm());
           VERIFY(same_bits(Mat<Scalar>(C.bottomRows(2)), Mat<Scalar>(C_before.bottomRows(2))));
         }
       }

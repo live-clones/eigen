@@ -169,7 +169,7 @@ static void check_empty_convolution(const Input& input, const Kernel& kernel,
                                     const Eigen::array<ptrdiff_t, Rank>& expected) {
   constexpr int Layout = internal::traits<Input>::Layout;
   const Tensor<float, static_cast<int>(Rank), Layout> result = input.convolve(kernel, dims);
-  for (std::size_t d = 0; d < Rank; ++d) VERIFY_IS_EQUAL(result.dimension(d), expected[d]);
+  for (std::size_t d = 0; d < Rank; ++d) VERIFY_IS_EQUAL(result.dimensions()[d], expected[d]);
   VERIFY_IS_EQUAL(result.size(), ptrdiff_t(0));
   const Tensor<float, 0, Layout> sum = input.convolve(kernel, dims).sum();
   VERIFY_IS_EQUAL(sum(), 0.0f);

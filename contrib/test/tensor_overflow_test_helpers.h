@@ -12,7 +12,7 @@ namespace Eigen {
 
 // Extent `dim` of the evaluator of `expr`. Only the constructor runs, as in evaluator_rejects_extents().
 template <typename Expr>
-typename Expr::Index evaluator_extent(const Expr& expr, int dim) {
+typename Expr::Index evaluator_extent(const Expr& expr, std::size_t dim) {
   return TensorEvaluator<const Expr, DefaultDevice>(expr, DefaultDevice()).dimensions()[dim];
 }
 

@@ -31,7 +31,7 @@ namespace internal {
 
 template <typename T>
 inline T amd_flip(const T& i) {
-  return -i - 2;
+  return static_cast<T>(-i - 2);
 }
 
 /* clear w */
@@ -101,7 +101,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
   StorageIndex cnz = StorageIndex(C.nonZeros());
   if (cnz / 5 > max_index - cnz || n > (max_index - cnz - cnz / 5) / 2) internal::throw_std_bad_alloc();
   perm.resize(Index(n) + 1);
-  t = cnz + cnz / 5 + 2 * n; /* add elbow room to C */
+  t = static_cast<StorageIndex>(cnz + cnz / 5 + 2 * n); /* add elbow room to C */
   C.resizeNonZeros(Index(t));
 
   // get workspace: 8 arrays of n + 1 entries, indexed by node. 8 * (n + 1) can exceed the range of StorageIndex.
@@ -208,7 +208,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
 
     /* --- Construct new element ---------------------------------------- */
     dk = 0;
-    nv[k] = -nvk; /* flag k as in Lk */
+    nv[k] = static_cast<StorageIndex>(-nvk); /* flag k as in Lk */
     p = Cp[k];
     pk1 = (elenk == 0) ? p : cnz; /* do in place if elen[k] == 0 */
     pk2 = pk1;
@@ -227,7 +227,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
         nvi = nv[i];
         if (nvi <= 0) continue;           /* node i dead, or seen */
         dk += nvi;                        /* degree[Lk] += size of node i */
-        nv[i] = -nvi;                     /* negate nv[i] to denote i in Lk*/
+        nv[i] = static_cast<StorageIndex>(-nvi); /* negate nv[i] to denote i in Lk*/
         Ci[pk2++] = i;                    /* place i in Lk */
         if (next[i] != -1) last[next[i]] = last[i];
         if (last[i] != -1) /* remove i from degree list */
@@ -255,7 +255,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
       i = Ci[pk];
       eln = elen[i];
       if (eln <= 0) continue;             /* skip if elen[i] empty */
-      nvi = -nv[i];                       /* nv[i] was negated */
+      nvi = static_cast<StorageIndex>(-nv[i]); /* nv[i] was negated */
       wnvi = mark - nvi;
       for (p = Cp[i]; p <= Cp[i] + eln - 1; p++) /* scan Ei */
       {
@@ -274,7 +274,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
     {
       i = Ci[pk]; /* consider node i in Lk */
       p1 = Cp[i];
-      p2 = p1 + elen[i] - 1;
+      p2 = static_cast<StorageIndex>(p1 + elen[i] - 1);
       pn = p1;
       for (hash = 0, d = 0, p = p1; p <= p2; p++) /* scan Ei */
       {
@@ -292,7 +292,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
           }
         }
       }
-      elen[i] = pn - p1 + 1; /* elen[i] = |Ei| */
+      elen[i] = static_cast<StorageIndex>(pn - p1 + 1); /* elen[i] = |Ei| */
       p3 = pn;
       p4 = p1 + len[i];
       for (p = p2 + 1; p < p4; p++) /* prune edges in Ai */
@@ -307,7 +307,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
       if (d == 0) /* check for mass elimination */
       {
         Cp[i] = amd_flip(k); /* absorb i into k */
-        nvi = -nv[i];
+        nvi = static_cast<StorageIndex>(-nv[i]);
         dk -= nvi;  /* |Lk| -= |i| */
         nvk += nvi; /* |k| += nv[i] */
         nel += nvi;
@@ -318,7 +318,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
         Ci[pn] = Ci[p3];                                  /* move first node to end */
         Ci[p3] = Ci[p1];                                  /* move 1st el. to end of Ei */
         Ci[p1] = k;                                       /* add k as 1st element in Ei */
-        len[i] = pn - p1 + 1;                             /* new len of adj. list of node i */
+        len[i] = static_cast<StorageIndex>(pn - p1 + 1);  /* new len of adj. list of node i */
         h = StorageIndex(hash % UnsignedIndex(n));        /* finalize hash of i */
         next[i] = hhead[h];                               /* place i in hash bucket */
         hhead[h] = i;
@@ -367,11 +367,11 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
     for (p = pk1, pk = pk1; pk < pk2; pk++) /* finalize Lk */
     {
       i = Ci[pk];
-      nvi = -nv[i];
+      nvi = static_cast<StorageIndex>(-nv[i]);
       if (nvi <= 0) continue;            /* skip if i is dead */
       nv[i] = nvi;                       /* restore nv[i] */
-      d = degree[i] + dk - nvi;          /* compute external degree(i) */
-      d = std::min<StorageIndex>(d, n - nel - nvi);
+      d = static_cast<StorageIndex>(degree[i] + dk - nvi); /* compute external degree(i) */
+      d = std::min<StorageIndex>(d, static_cast<StorageIndex>(n - nel - nvi));
       if (head[d] != -1) last[head[d]] = i;
       next[i] = head[d]; /* put i back in degree list */
       last[i] = -1;

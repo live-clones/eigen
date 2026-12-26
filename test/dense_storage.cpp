@@ -140,7 +140,7 @@ void dense_storage_swap(int rowsa, int colsa, int rowsb, int colsb) {
   for (int i = 0; i < sizeb; i++) VERIFY_IS_EQUAL(a.data()[i], referenceb(i));
 }
 
-template <typename T, int Size, std::size_t Alignment>
+template <typename T, int Size, int Alignment>
 void dense_storage_alignment() {
   struct alignas(Alignment) Empty1 {};
   VERIFY_IS_EQUAL(std::alignment_of<Empty1>::value, Alignment);
@@ -149,7 +149,7 @@ void dense_storage_alignment() {
   VERIFY_IS_EQUAL(std::alignment_of<Empty2>::value, Alignment);
 
   struct Nested1 {
-    EIGEN_ALIGN_TO_BOUNDARY(Alignment) T data[Size];
+    EIGEN_ALIGN_TO_BOUNDARY(Alignment) T data[static_cast<std::size_t>(Size)];
   };
   VERIFY_IS_EQUAL(std::alignment_of<Nested1>::value, Alignment);
 

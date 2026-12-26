@@ -16,7 +16,7 @@
 // -------------------------------------------------------------------------- //
 // A set of tests for TensorBlockIO: copying data between tensor blocks.
 
-template <int Layout, int NumDims>
+template <int Layout, std::size_t NumDims>
 static Index GetInputIndex(Index output_index, const array<int, NumDims>& output_to_input_dim_map,
                            const array<Index, NumDims>& input_strides, const array<Index, NumDims>& output_strides) {
   Index input_index = 0;

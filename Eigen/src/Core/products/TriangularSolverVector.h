@@ -98,7 +98,7 @@ EIGEN_ALWAYS_INLINE bool trsv_is_finite(const std::complex<T>& x) {
 template <int Mode, int Width, bool SafeDiagonal, typename Tri, typename Index, typename Scalar>
 EIGEN_ALWAYS_INLINE bool trsv_solve_panel_in_registers(const Tri& tri, Index start, Scalar* rhs) {
   // diagonal_divider initializes its members: under UnitDiag inv is never read, but GCC at -O0 warns that it may be.
-  diagonal_divider<Scalar> inv[Width];
+  diagonal_divider<Scalar> inv[static_cast<std::size_t>(Width)];
   EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) {
     EIGEN_IF_CONSTEXPR (!SafeDiagonal) {
       bool safe = true;
@@ -107,7 +107,7 @@ EIGEN_ALWAYS_INLINE bool trsv_solve_panel_in_registers(const Tri& tri, Index sta
     }
     for (int k = 0; k < Width; ++k) inv[k].set(tri.coeff(start + k, start + k));
   }
-  Scalar x[Width];
+  Scalar x[static_cast<std::size_t>(Width)];
   for (int k = 0; k < Width; ++k) x[k] = rhs[start + k];
   trsv_panel_solve<Mode, Width>::run(tri, start, x, inv);
   // The caller solves a row-major triangle with each row's dot product, whose terms can cancel before they overflow;

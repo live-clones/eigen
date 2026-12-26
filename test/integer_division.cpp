@@ -151,7 +151,7 @@ void verify_packet_kernel(Divisor d) {
   while (numerators.size() < 2 * special_count || numerators.size() % kSize != 0) {
     numerators.push_back(boundary_numerator<Scalar>(d));
   }
-  Scalar result[kSize];
+  Scalar result[static_cast<std::size_t>(kSize)];
   for (size_t next = 0; next < numerators.size(); next += kSize) {
     internal::pstoreu(result, by.functor().packetOp(internal::ploadu<Packet>(numerators.data() + next)));
     for (std::size_t i = 0; i < kSize; ++i) VERIFY_IS_EQUAL(result[i], reference_quotient(numerators[next + i], d));

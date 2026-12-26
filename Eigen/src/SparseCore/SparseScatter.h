@@ -31,7 +31,7 @@ struct sparse_scatter_sub_impl<Scalar, true> {
     constexpr Index PacketSize = unpacket_traits<Packet>::size;
     const Index end = size - size % PacketSize;
     for (Index i = 0; i < end; i += PacketSize) {
-      EIGEN_ALIGN_MAX Scalar gathered[PacketSize];
+      EIGEN_ALIGN_MAX Scalar gathered[static_cast<std::size_t>(PacketSize)];
       for (Index lane = 0; lane < PacketSize; ++lane) gathered[lane] = dense[indices[i + lane]];
       pstoreu(gathered, psub(ploadu<Packet>(gathered), values.template packet<Unaligned, Packet>(i)));
       for (Index lane = 0; lane < PacketSize; ++lane) dense[indices[i + lane]] = gathered[lane];

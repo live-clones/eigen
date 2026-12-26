@@ -748,9 +748,20 @@ struct redux_dispatch<Func, Evaluator, XprType, true> {
 
 // sum() and prod() pass the identity as a std::integral_constant<int, V>, so that its conversion is Scalar(V) of
 // a constant: converting a runtime int to float warns under -Wconversion, even through a cast.
-template <typename Scalar, typename Identity>
+template <typename Scalar, typename Identity,
+          std::enable_if_t<!std::is_same<Scalar, std::complex<typename NumTraits<Scalar>::Real>>::value ||
+                               !std::is_integral<remove_all_t<Identity>>::value,
+                           int> = 0>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar redux_identity_value(Identity&& identity) {
   return Scalar(std::forward<Identity>(identity));
+}
+
+template <typename Scalar, typename Identity,
+          std::enable_if_t<std::is_same<Scalar, std::complex<typename NumTraits<Scalar>::Real>>::value &&
+                               std::is_integral<remove_all_t<Identity>>::value,
+                           int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar redux_identity_value(Identity&& identity) {
+  return cast<remove_all_t<Identity>, Scalar>(identity);
 }
 
 template <typename Scalar, int Value>

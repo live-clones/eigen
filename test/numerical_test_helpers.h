@@ -420,8 +420,8 @@ void verify_values_match_scaled(const MatrixBase<Derived>& values, const MatrixB
 namespace test {
 
 template <typename T>
-Map<const Array<unsigned char, sizeof(T), 1>> bits(const T& x) {
-  return Map<const Array<unsigned char, sizeof(T), 1>>(reinterpret_cast<const unsigned char*>(&x));
+Map<const Array<unsigned char, static_cast<int>(sizeof(T)), 1>> bits(const T& x) {
+  return Map<const Array<unsigned char, static_cast<int>(sizeof(T)), 1>>(reinterpret_cast<const unsigned char*>(&x));
 }
 
 template <typename T>

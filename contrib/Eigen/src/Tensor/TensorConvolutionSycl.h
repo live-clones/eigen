@@ -506,7 +506,7 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorOpCost costPerCoeff(bool vectorized) const {
     // TODO(rmlarsen): For now, this is just a copy of the CPU cost
     // model.
-    const double kernel_size = m_kernelImpl.dimensions().TotalSize();
+    const double kernel_size = static_cast<double>(m_kernelImpl.dimensions().TotalSize());
     // We ignore the use of fused multiply-add.
     const double convolve_compute_cost = TensorOpCost::AddCost<Scalar>() + TensorOpCost::MulCost<Scalar>();
     const double firstIndex_compute_cost =

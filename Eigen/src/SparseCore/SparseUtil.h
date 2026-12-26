@@ -69,7 +69,7 @@ struct sparse_scalar_product_op {
   // Keep multiply and addition in one expression for -ffp-contract=on.
   template <typename Acc>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void accumulate(Acc& acc, const LhsScalar& lhs, const RhsScalar& rhs) const {
-    acc += lhs * rhs;
+    internal::accumulate_product(acc, lhs, rhs);
   }
 };
 

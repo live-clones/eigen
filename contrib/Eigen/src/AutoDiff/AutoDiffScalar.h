@@ -127,6 +127,9 @@ class AutoDiffScalar
     if (m_derivatives.size() > 0) m_derivatives.setZero();
   }
 
+  template <typename T, std::enable_if_t<std::is_integral<T>::value && std::is_floating_point<Real>::value, int> = 0>
+  AutoDiffScalar(const T& value) : AutoDiffScalar(static_cast<Real>(value)) {}
+
   /** Constructs an active scalar from its \a value and derivatives \a der */
   AutoDiffScalar(const Scalar& value, const DerType& der) : m_value(value), m_derivatives(der) {}
 

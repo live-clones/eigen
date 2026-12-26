@@ -149,7 +149,6 @@ class BunchKaufman : public SolverBase<BunchKaufman<MatrixType_, UpLo_> > {
       : m_matrix(size, size),
         m_l1_norm(0),
         m_transpositions(size),
-        m_subdiag(size),
         // Pre-allocate the panel workspace to the exact shape compute() needs, so that a subsequent
         // compute() on a problem of this size performs no heap allocation (the blocked factorization
         // resizes it to n x (nb+1); resizing to the same shape is a no-op).
@@ -158,7 +157,9 @@ class BunchKaufman : public SolverBase<BunchKaufman<MatrixType_, UpLo_> > {
         m_n_neg(0),
         m_n_zero(0),
         m_isInitialized(false),
-        m_info(InvalidInput) {}
+        m_info(InvalidInput) {
+    m_subdiag.resize(size);
+  }
 
   /** \brief Constructor with decomposition
    *
@@ -171,7 +172,6 @@ class BunchKaufman : public SolverBase<BunchKaufman<MatrixType_, UpLo_> > {
       : m_matrix(matrix.rows(), matrix.cols()),
         m_l1_norm(0),
         m_transpositions(matrix.rows()),
-        m_subdiag(matrix.rows()),
         m_n_pos(0),
         m_n_neg(0),
         m_n_zero(0),
@@ -192,7 +192,6 @@ class BunchKaufman : public SolverBase<BunchKaufman<MatrixType_, UpLo_> > {
       : m_matrix(matrix.derived()),
         m_l1_norm(0),
         m_transpositions(matrix.rows()),
-        m_subdiag(matrix.rows()),
         m_n_pos(0),
         m_n_neg(0),
         m_n_zero(0),
@@ -1199,9 +1198,8 @@ MatrixType BunchKaufman<MatrixType, UpLo_>::reconstructedMatrix() const {
  * \sa SelfAdjointView::bunchKaufman()
  */
 template <typename MatrixType, unsigned int UpLo>
-inline BunchKaufman<typename SelfAdjointView<MatrixType, UpLo>::PlainObject, UpLo>
-SelfAdjointView<MatrixType, UpLo>::bunchKaufman() const {
-  return BunchKaufman<PlainObject, UpLo>(m_matrix);
+inline auto SelfAdjointView<MatrixType, UpLo>::bunchKaufman() const -> BunchKaufman<PlainObject, CholeskyUpLo> {
+  return BunchKaufman<PlainObject, CholeskyUpLo>(m_matrix);
 }
 
 /** \cholesky_module

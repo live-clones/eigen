@@ -26,7 +26,7 @@ SparseMatrix<Scalar, ColMajor, int> make_sparse(Index rows, Index cols, double d
   using RealScalar = typename NumTraits<Scalar>::Real;
 
   SpMat R(rows, cols);
-  R.reserve(VectorXi::Constant(cols, static_cast<int>(rows * density) + 1));
+  R.reserve(VectorXi::Constant(cols, static_cast<int>(static_cast<double>(rows) * density) + 1));
   for (Index j = 0; j < cols; ++j) {
     for (Index i = 0; i < rows; ++i) {
       if ((std::rand() / double(RAND_MAX)) < density) {

@@ -103,7 +103,7 @@ struct chipping_packet_load {
   static constexpr int kSize = unpacket_traits<PacketT>::size;
 
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketT run(const ArgEvaluator& impl, Index index) {
-    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketT>::alignment) Scalar values[kSize];
+    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketT>::alignment) Scalar values[static_cast<std::size_t>(kSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < kSize; ++i) {
       values[i] = impl.coeff(index + i);
@@ -309,7 +309,7 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
             m_impl, inputIndex);
       } else {
         EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnTypeT>::alignment)
-        std::remove_const_t<CoeffReturnType> values[RequestedPacketSize];
+        std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(RequestedPacketSize)];
         const Index strideDelta = m_inputStride - m_stride;
         Index lane_in_slice = rem;
         EIGEN_UNROLL_LOOP
@@ -358,7 +358,7 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
                                                                                                  umask);
       }
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnTypeT>::alignment)
-      RawCoeffType values[RequestedPacketSize];
+      RawCoeffType values[static_cast<std::size_t>(RequestedPacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < RequestedPacketSize; ++i) {
         values[i] = RawCoeffType(0);
@@ -374,7 +374,7 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
 
     if (isInnerChipping()) {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnTypeT>::alignment)
-      RawCoeffType values[RequestedPacketSize];
+      RawCoeffType values[static_cast<std::size_t>(RequestedPacketSize)];
       EIGEN_UNROLL_LOOP
       for (int i = 0; i < RequestedPacketSize; ++i) {
         values[i] = RawCoeffType(0);
@@ -401,7 +401,7 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
     }
 
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnTypeT>::alignment)
-    RawCoeffType values[RequestedPacketSize];
+    RawCoeffType values[static_cast<std::size_t>(RequestedPacketSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < RequestedPacketSize; ++i) {
       values[i] = RawCoeffType(0);
@@ -533,7 +533,7 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketReturnTypeT packetInnerChipping(Index index) const {
     constexpr int RequestedPacketSize = internal::unpacket_traits<PacketReturnTypeT>::size;
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnTypeT>::alignment)
-    std::remove_const_t<CoeffReturnType> values[RequestedPacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(RequestedPacketSize)];
     Index inputIndex = srcCoeffInnerChipping(index);
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < RequestedPacketSize; ++i) {
@@ -624,7 +624,7 @@ struct TensorEvaluator<TensorChippingOp<DimId, ArgType>, Device>
         this->m_impl.template writePacket<StoreMode>(inputIndex, x);
       } else {
         EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-        std::remove_const_t<CoeffReturnType> values[PacketSize];
+        std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
         internal::pstore<CoeffReturnType, PacketReturnType>(values, x);
         const Index strideDelta = this->m_inputStride - this->m_stride;
         Index lane_in_slice = rem;
@@ -661,7 +661,7 @@ struct TensorEvaluator<TensorChippingOp<DimId, ArgType>, Device>
   template <int StoreMode>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void writePacketInnerChipping(Index index, const PacketReturnType& x) const {
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     internal::pstore<CoeffReturnType, PacketReturnType>(values, x);
     Index inputIndex = this->srcCoeffInnerChipping(index);
     EIGEN_UNROLL_LOOP

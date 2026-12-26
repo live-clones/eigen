@@ -106,12 +106,13 @@ void verify_status_after_failed_allocation(const SpMat& a, const SpMat& other, C
 // The n x n matrix with 5 on the diagonal and -1 at distance 1 and 5 from it: symmetric and strictly diagonally
 // dominant, so positive definite.
 template <typename SpMat>
-SpMat banded_spd_matrix(Index n) {
+SpMat banded_spd_matrix(typename SpMat::StorageIndex n) {
   using Scalar = typename SpMat::Scalar;
-  std::vector<Triplet<Scalar>> triplets;
-  for (Index j = 0; j < n; ++j) {
+  using StorageIndex = typename SpMat::StorageIndex;
+  std::vector<Triplet<Scalar, StorageIndex>> triplets;
+  for (StorageIndex j = 0; j < n; ++j) {
     triplets.emplace_back(j, j, Scalar(5));
-    for (Index distance : {1, 5}) {
+    for (StorageIndex distance : {1, 5}) {
       if (j < distance) continue;
       triplets.emplace_back(j, j - distance, Scalar(-1));
       triplets.emplace_back(j - distance, j, Scalar(-1));

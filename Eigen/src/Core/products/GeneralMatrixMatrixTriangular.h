@@ -90,7 +90,7 @@ struct general_matrix_matrix_triangular_product<Index, LhsScalar, LhsStorageOrde
     // !!! mc must be a multiple of nr
     if (mc > Traits::nr) {
       using UnsignedIndex = std::make_unsigned_t<Index>;
-      mc = (UnsignedIndex(mc) / Traits::nr) * Traits::nr;
+      mc = static_cast<Index>((UnsignedIndex(mc) / Traits::nr) * Traits::nr);
     }
 
     std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
@@ -220,10 +220,10 @@ struct tribb_kernel {
 
 // high level API
 
-template <typename MatrixType, typename ProductType, int UpLo, bool IsOuterProduct>
+template <typename MatrixType, typename ProductType, unsigned int UpLo, bool IsOuterProduct>
 struct general_product_to_triangular_selector;
 
-template <typename MatrixType, typename ProductType, int UpLo>
+template <typename MatrixType, typename ProductType, unsigned int UpLo>
 struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, true> {
   static void run(MatrixType& mat, const ProductType& prod, const typename MatrixType::Scalar& alpha, bool beta) {
     using Scalar = typename MatrixType::Scalar;
@@ -285,7 +285,7 @@ struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, tru
     const Index size = actualLhs.size() - skipDiag;
     if (size <= 0) return;
     Scalar* res = mat.data() + (!skipDiag ? 0 : (int(StorageOrder) == RowMajor) != isLower ? 1 : mat.outerStride());
-    selfadjoint_rank1_update<Scalar, Index, StorageOrder, UpLo&(Lower | Upper),
+    selfadjoint_rank1_update<Scalar, Index, StorageOrder, static_cast<int>(UpLo & (Lower | Upper)),
                              LhsBlasTraits::NeedToConjugate && NumTraits<Scalar>::IsComplex,
                              RhsBlasTraits::NeedToConjugate &&
                                  NumTraits<Scalar>::IsComplex>::run(size, res, mat.outerStride(),
@@ -294,7 +294,7 @@ struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, tru
   }
 };
 
-template <typename MatrixType, typename ProductType, int UpLo>
+template <typename MatrixType, typename ProductType, unsigned int UpLo>
 struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, false> {
   using Lhs = internal::remove_all_t<typename ProductType::LhsNested>;
   using LhsBlasTraits = internal::blas_traits<Lhs>;
@@ -353,16 +353,13 @@ struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, fal
     internal::general_matrix_matrix_triangular_product<
         Index, typename Lhs::Scalar, LhsIsRowMajor ? RowMajor : ColMajor, LhsBlasTraits::NeedToConjugate,
         typename Rhs::Scalar, RhsIsRowMajor ? RowMajor : ColMajor, RhsBlasTraits::NeedToConjugate,
-        IsRowMajor ? RowMajor : ColMajor, Dest::InnerStrideAtCompileTime,
-        UpLo&(Lower | Upper)>::run(size, depth, &actualLhs.coeffRef(SkipDiag && (UpLo & Lower) == Lower ? 1 : 0, 0),
-                                   actualLhs.outerStride(),
-                                   &actualRhs.coeffRef(0, SkipDiag && (UpLo & Upper) == Upper ? 1 : 0),
-                                   actualRhs.outerStride(),
-                                   mat.data() +
-                                       (SkipDiag ? (bool(IsRowMajor) != ((UpLo & Lower) == Lower) ? mat.innerStride()
-                                                                                                  : mat.outerStride())
-                                                 : 0),
-                                   mat.innerStride(), mat.outerStride(), actualAlpha, blocking);
+        IsRowMajor ? RowMajor : ColMajor, Dest::InnerStrideAtCompileTime, static_cast<int>(UpLo & (Lower | Upper))>::
+        run(size, depth, &actualLhs.coeffRef(SkipDiag && (UpLo & Lower) == Lower ? 1 : 0, 0), actualLhs.outerStride(),
+            &actualRhs.coeffRef(0, SkipDiag && (UpLo & Upper) == Upper ? 1 : 0), actualRhs.outerStride(),
+            mat.data() + (SkipDiag
+                              ? (bool(IsRowMajor) != ((UpLo & Lower) == Lower) ? mat.innerStride() : mat.outerStride())
+                              : 0),
+            mat.innerStride(), mat.outerStride(), actualAlpha, blocking);
   }
 };
 

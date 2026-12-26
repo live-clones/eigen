@@ -119,7 +119,7 @@ void test_misc1() {
       TensorUInt128<static_val<0>, uint64_t> j(0, j2);
       uint128_t b = static_cast<uint128_t>(j2);
       uint64_t actual = (i * j).high;
-      uint64_t expected = (a * b) >> 64;
+      uint64_t expected = static_cast<uint64_t>((a * b) >> 64);
       VERIFY_IS_EQUAL(actual, expected);
     }
   }
