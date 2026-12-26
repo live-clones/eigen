@@ -321,10 +321,18 @@ struct test_cast {
     using SrcScalar = typename internal::unpacket_traits<SrcPacket>::type;
     using TgtScalar = typename internal::unpacket_traits<TgtPacket>::type;
     using TypeCastingTraits = typename internal::type_casting_traits<SrcScalar, TgtScalar>;
-    static const int SrcCoeffRatio = TypeCastingTraits::SrcCoeffRatio;
-    static const int TgtCoeffRatio = TypeCastingTraits::TgtCoeffRatio;
     static const int SrcPacketSize = internal::unpacket_traits<SrcPacket>::size;
     static const int TgtPacketSize = internal::unpacket_traits<TgtPacket>::size;
+    // The cast evaluator reads one TgtPacket from the packet of the same size if there is one, and otherwise from the
+    // default packet if that is larger, discarding the rest.
+    using SrcPacketOfTgtSize = internal::find_packet_by_size<SrcScalar, TgtPacketSize>;
+    using SinglePacket = std::conditional_t<SrcPacketOfTgtSize::value, typename SrcPacketOfTgtSize::type,
+                                            typename internal::packet_traits<SrcScalar>::type>;
+    static const bool FromSinglePacket =
+        std::is_same<SrcPacket, SinglePacket>::value && (TgtPacketSize <= SrcPacketSize);
+    static const int SrcCoeffRatio = FromSinglePacket ? 1 : int(TypeCastingTraits::SrcCoeffRatio);
+    static const int TgtCoeffRatio =
+        FromSinglePacket ? SrcPacketSize / TgtPacketSize : int(TypeCastingTraits::TgtCoeffRatio);
     static const bool HasCast =
         internal::unpacket_traits<SrcPacket>::vectorizable && internal::unpacket_traits<TgtPacket>::vectorizable &&
         TypeCastingTraits::VectorizedCast && (SrcPacketSize * SrcCoeffRatio == TgtPacketSize * TgtCoeffRatio);

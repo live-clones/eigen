@@ -930,6 +930,81 @@ EIGEN_STRONG_INLINE Packet2Xs pcast<Packet1Xh, Packet2Xs>(const Packet1Xh& a, co
                                        __riscv_vfcvt_rtz_x_f_v_i16m1(b, unpacket_traits<Packet1Xh>::size));
 }
 
+template <>
+struct type_casting_traits<Eigen::half, float> : vectorized_type_casting_traits<Eigen::half, float> {};
+
+template <>
+struct type_casting_traits<float, Eigen::half> : vectorized_type_casting_traits<float, Eigen::half> {};
+
+// Casts to fewer coefficients discard the upper part of the input.
+template <>
+EIGEN_STRONG_INLINE Packet1Xf pcast<Packet1Xh, Packet1Xf>(const Packet1Xh& a) {
+  return __riscv_vfwcvt_f_f_v_f32m1(__riscv_vlmul_trunc_v_f16m1_f16mf2(a), unpacket_traits<Packet1Xf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xf pcast<Packet2Xh, Packet1Xf>(const Packet2Xh& a) {
+  return __riscv_vfwcvt_f_f_v_f32m1(__riscv_vlmul_trunc_v_f16m2_f16mf2(a), unpacket_traits<Packet1Xf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xf pcast<Packet1Xh, Packet2Xf>(const Packet1Xh& a) {
+  return half2float(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xf pcast<Packet2Xh, Packet2Xf>(const Packet2Xh& a) {
+  return __riscv_vfwcvt_f_f_v_f32m2(__riscv_vlmul_trunc_v_f16m2_f16m1(a), unpacket_traits<Packet2Xf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4Xf pcast<Packet2Xh, Packet4Xf>(const Packet2Xh& a) {
+  return half2float(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xh pcast<Packet1Xf, Packet1Xh>(const Packet1Xf& a, const Packet1Xf& b) {
+  return float2half(Packet2Xf(__riscv_vcreate_v_f32m1_f32m2(a, b)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xh pcast<Packet2Xf, Packet1Xh>(const Packet2Xf& a) {
+  return float2half(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xh pcast<Packet2Xf, Packet2Xh>(const Packet2Xf& a, const Packet2Xf& b) {
+  return float2half(Packet4Xf(__riscv_vcreate_v_f32m2_f32m4(a, b)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xh pcast<Packet4Xf, Packet2Xh>(const Packet4Xf& a) {
+  return float2half(a);
+}
+
+// A cast to float reads a segment of a packet if no packet type has the size of the packet of floats.
+template <>
+EIGEN_STRONG_INLINE Packet1Xh ploaduSegment<Packet1Xh>(const Eigen::half* from, Index begin, Index count) {
+  eigen_assert(begin >= 0 && count >= 0 && begin + count <= unpacket_traits<Packet1Xh>::size);
+  const size_t offset = static_cast<size_t>(begin);
+  const size_t vl = static_cast<size_t>(count);
+  const Packet1Xh zero = __riscv_vfmv_v_f_f16m1(static_cast<_Float16>(0), unpacket_traits<Packet1Xh>::size);
+  const _Float16* data = reinterpret_cast<const _Float16*>(from);
+  if (begin == 0 || count == 0) return __riscv_vle16_v_f16m1_tu(zero, data, vl);
+  return __riscv_vslideup_vx_f16m1_tu(zero, __riscv_vle16_v_f16m1(data + begin, vl), offset, offset + vl);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xh ploaduSegment<Packet2Xh>(const Eigen::half* from, Index begin, Index count) {
+  eigen_assert(begin >= 0 && count >= 0 && begin + count <= unpacket_traits<Packet2Xh>::size);
+  const size_t offset = static_cast<size_t>(begin);
+  const size_t vl = static_cast<size_t>(count);
+  const Packet2Xh zero = __riscv_vfmv_v_f_f16m2(static_cast<_Float16>(0), unpacket_traits<Packet2Xh>::size);
+  const _Float16* data = reinterpret_cast<const _Float16*>(from);
+  if (begin == 0 || count == 0) return __riscv_vle16_v_f16m2_tu(zero, data, vl);
+  return __riscv_vslideup_vx_f16m2_tu(zero, __riscv_vle16_v_f16m2(data + begin, vl), offset, offset + vl);
+}
+
 }  // namespace internal
 }  // namespace Eigen
 
