@@ -44,7 +44,7 @@ struct sparse_approx_comparison {
 template <typename Scalar>
 struct sparse_approx_comparison<Scalar, true> {
   using RealScalar = typename NumTraits<Scalar>::Real;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   // Coefficients widened to the accumulator, as approx_comparison_wide_t widens an expression's.
   using Wide = std::conditional_t<NumTraits<Scalar>::IsComplex, std::complex<Accumulator>, Accumulator>;
   using Dense = approx_comparison_impl<Scalar, true>;

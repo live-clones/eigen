@@ -161,9 +161,9 @@ EIGEN_DEVICE_FUNC typename Components::Scalar scaled_comparison_max_coeff(const 
 }
 
 template <typename Derived>
-EIGEN_DEVICE_FUNC comparison_magnitude<typename stable_norm_accumulator<typename Derived::RealScalar>::type>
+EIGEN_DEVICE_FUNC comparison_magnitude<typename scalar_accumulator<typename Derived::RealScalar>::type>
 scaled_comparison_norm_impl(const MatrixBase<Derived>& matrix) {
-  using RealScalar = typename stable_norm_accumulator<typename Derived::RealScalar>::type;
+  using RealScalar = typename scalar_accumulator<typename Derived::RealScalar>::type;
   const auto& realComponents = matrix.realView();
   const auto& components = realComponents.template cast<RealScalar>();
   const RealScalar scale = scaled_comparison_max_coeff(components);
@@ -178,9 +178,9 @@ scaled_comparison_norm_impl(const MatrixBase<Derived>& matrix) {
 }
 
 template <typename X, typename Y>
-EIGEN_DEVICE_FUNC comparison_magnitude<typename stable_norm_accumulator<typename X::RealScalar>::type>
+EIGEN_DEVICE_FUNC comparison_magnitude<typename scalar_accumulator<typename X::RealScalar>::type>
 scaled_comparison_distance_impl(const MatrixBase<X>& matrixX, const MatrixBase<Y>& matrixY) {
-  using Accumulator = typename stable_norm_accumulator<typename X::RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<typename X::RealScalar>::type;
   using WideScalar =
       std::conditional_t<NumTraits<typename X::Scalar>::IsComplex || NumTraits<typename Y::Scalar>::IsComplex,
                          std::complex<Accumulator>, Accumulator>;
@@ -207,7 +207,7 @@ scaled_comparison_distance_impl(const MatrixBase<X>& matrixX, const MatrixBase<Y
 }
 
 template <typename Derived>
-EIGEN_DEVICE_FUNC comparison_magnitude<typename stable_norm_accumulator<typename Derived::RealScalar>::type>
+EIGEN_DEVICE_FUNC comparison_magnitude<typename scalar_accumulator<typename Derived::RealScalar>::type>
 scaled_comparison_norm(const Derived& x) {
   return scaled_comparison_norm_impl(scaled_comparison_operand<Derived>(x).view);
 }
@@ -217,8 +217,8 @@ scaled_comparison_norm(const Derived& x) {
 template <typename X>
 using approx_comparison_wide_t =
     std::conditional_t<NumTraits<typename X::Scalar>::IsComplex,
-                       std::complex<typename stable_norm_accumulator<typename X::RealScalar>::type>,
-                       typename stable_norm_accumulator<typename X::RealScalar>::type>;
+                       std::complex<typename scalar_accumulator<typename X::RealScalar>::type>,
+                       typename scalar_accumulator<typename X::RealScalar>::type>;
 
 template <typename Scalar, bool = use_scaled_comparison<Scalar>::value>
 struct approx_comparison_impl {
@@ -244,14 +244,13 @@ struct approx_comparison_impl {
 template <typename Scalar>
 struct approx_comparison_impl<Scalar, true> {
   using RealScalar = typename NumTraits<Scalar>::Real;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   template <typename Y>
-  using CommonAccumulator =
-      std::common_type_t<Accumulator, typename stable_norm_accumulator<typename Y::RealScalar>::type>;
+  using CommonAccumulator = std::common_type_t<Accumulator, typename scalar_accumulator<typename Y::RealScalar>::type>;
 
   template <typename ValueScalar>
-  EIGEN_DEVICE_FUNC static typename stable_norm_accumulator<ValueScalar>::type squared_norm_lower_bound(Index size) {
-    using ValueAccumulator = typename stable_norm_accumulator<ValueScalar>::type;
+  EIGEN_DEVICE_FUNC static typename scalar_accumulator<ValueScalar>::type squared_norm_lower_bound(Index size) {
+    using ValueAccumulator = typename scalar_accumulator<ValueScalar>::type;
     // Squares accumulate in ValueAccumulator; below n * min / epsilon, flushed squares can affect the comparison.
     return stable_normalization_normal_min<ValueAccumulator, ValueAccumulator>::run() /
            NumTraits<ValueAccumulator>::epsilon() * ValueAccumulator(size);
@@ -433,9 +432,9 @@ struct is_orthogonal_impl {
 template <typename Derived, typename OtherDerived>
 struct is_orthogonal_impl<Derived, OtherDerived, true> {
   // half and bfloat16 are compared in float, which holds them exactly.
-  using Accumulator = std::common_type_t<
-      typename stable_norm_accumulator<typename NumTraits<typename Derived::Scalar>::Real>::type,
-      typename stable_norm_accumulator<typename NumTraits<typename OtherDerived::Scalar>::Real>::type>;
+  using Accumulator =
+      std::common_type_t<typename scalar_accumulator<typename NumTraits<typename Derived::Scalar>::Real>::type,
+                         typename scalar_accumulator<typename NumTraits<typename OtherDerived::Scalar>::Real>::type>;
   template <typename Xpr>
   using Wide = std::conditional_t<NumTraits<typename Xpr::Scalar>::IsComplex, std::complex<Accumulator>, Accumulator>;
 

@@ -26,7 +26,7 @@ template <>
 struct decrement_size<Dynamic> : std::integral_constant<int, Dynamic> {};
 
 template <typename RealScalar>
-struct householder_norm_accumulator : stable_norm_accumulator<RealScalar> {};
+struct householder_norm_accumulator : scalar_accumulator<RealScalar> {};
 
 template <>
 struct householder_norm_accumulator<float> {

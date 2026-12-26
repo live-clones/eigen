@@ -355,7 +355,7 @@ class SparseQR : public SparseSolverBase<SparseQR<MatrixType_, OrderingType_> > 
   static constexpr Index PivotLookAheadMaxExtraCandidateColumns = 64;
 
   // A sum of squares in half or bfloat16 overflows early, and it stagnates for long columns.
-  using NormReal = typename internal::stable_norm_accumulator<RealScalar>::type;
+  using NormReal = typename internal::scalar_accumulator<RealScalar>::type;
   static constexpr bool HasWideNorm = !std::is_same<NormReal, RealScalar>::value;
   using WideScalar = std::conditional_t<HasWideNorm, NormReal, Scalar>;  // half and bfloat16 are real
 

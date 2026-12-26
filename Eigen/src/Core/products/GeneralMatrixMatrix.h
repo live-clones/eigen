@@ -903,12 +903,14 @@ namespace internal {
 // to 11 or 8 significand bits (#3158).
 template <typename LhsScalar, typename RhsScalar>
 struct gemm_accumulates_in_float : std::false_type {};
-template <>
-struct gemm_accumulates_in_float<half, half> : std::true_type {};
+template <typename Scalar>
+struct gemm_accumulates_in_float<Scalar, Scalar>
+    : bool_constant<!std::is_same<Scalar, float>::value &&
+                    std::is_same<typename scalar_accumulator<Scalar>::type, float>::value> {};
 // OpenBLAS's sbgemm already accumulates bfloat16 in float; Eigen/Core reaches it only under EIGEN_USE_BLAS.
-#if !(defined(EIGEN_USE_BLAS) && defined(EIGEN_USE_OPENBLAS_BFLOAT16) && EIGEN_USE_OPENBLAS_BFLOAT16)
+#if defined(EIGEN_USE_BLAS) && defined(EIGEN_USE_OPENBLAS_BFLOAT16) && EIGEN_USE_OPENBLAS_BFLOAT16
 template <>
-struct gemm_accumulates_in_float<bfloat16, bfloat16> : std::true_type {};
+struct gemm_accumulates_in_float<bfloat16, bfloat16> : std::false_type {};
 #endif
 
 // blas_traits of a GEMM operand, which also sees through a cast of a real operand with direct access: the packers then

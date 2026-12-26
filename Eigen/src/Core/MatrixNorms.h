@@ -238,7 +238,7 @@ struct selfadjoint_l1norm_packet_impl : Lanes {
 // (float for half and bfloat16); an explicit packet must hold that scalar, and the scalar itself selects
 // the coefficient loop. The per-column path and out-of-range fallback always use the default packet.
 template <typename Scalar>
-using selfadjoint_l1norm_packet_t = typename packet_traits<typename stable_norm_accumulator<Scalar>::type>::type;
+using selfadjoint_l1norm_packet_t = typename packet_traits<typename scalar_accumulator<Scalar>::type>::type;
 
 // Coefficient fallback: custom complex types, or complex packets without a plain real view.
 template <typename Scalar_, typename Packet_ = selfadjoint_l1norm_packet_t<Scalar_>, typename Enable = void>
@@ -267,8 +267,8 @@ struct selfadjoint_l1norm_impl {
 // half and bfloat16 accumulate in float, as stableNorm does.
 template <typename Scalar, typename Packet>
 struct selfadjoint_l1norm_impl<Scalar, Packet, std::enable_if_t<!NumTraits<Scalar>::IsComplex>>
-    : selfadjoint_l1norm_packet_impl<
-          selfadjoint_l1norm_real_lanes<typename stable_norm_accumulator<Scalar>::type, Packet>> {};
+    : selfadjoint_l1norm_packet_impl<selfadjoint_l1norm_real_lanes<typename scalar_accumulator<Scalar>::type, Packet>> {
+};
 // The real view must lay the components out one per lane, which the lane masks assume.
 template <typename Packet, typename Enable = void>
 struct selfadjoint_l1norm_plain_real_view : std::false_type {};
@@ -286,9 +286,8 @@ template <typename MatrixType, unsigned int UpLo,
 class selfadjoint_l1norm {
   using Scalar = typename MatrixType::Scalar;
   using RealScalar = typename MatrixType::RealScalar;
-  static_assert(
-      std::is_same<typename unpacket_traits<Packet>::type, typename stable_norm_accumulator<Scalar>::type>::value,
-      "Packet scalar type must match stable_norm_accumulator<Scalar>::type");
+  static_assert(std::is_same<typename unpacket_traits<Packet>::type, typename scalar_accumulator<Scalar>::type>::value,
+                "Packet scalar type must match scalar_accumulator<Scalar>::type");
 
  public:
   using L1NormImpl = internal::selfadjoint_l1norm_impl<Scalar, Packet>;

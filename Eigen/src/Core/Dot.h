@@ -18,22 +18,6 @@ namespace Eigen {
 
 namespace internal {
 
-// Accumulate low-precision norms in float without changing the public result type.
-template <typename RealScalar>
-struct stable_norm_accumulator {
-  using type = RealScalar;
-};
-
-template <>
-struct stable_norm_accumulator<half> {
-  using type = float;
-};
-
-template <>
-struct stable_norm_accumulator<bfloat16> {
-  using type = float;
-};
-
 template <typename RealScalar, typename Accumulator>
 struct stable_normalization_normal_min {
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Accumulator run() {
@@ -381,7 +365,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const typename MatrixBase<Derived>::PlainO
 MatrixBase<Derived>::stableNormalized() const {
   using Nested_ = typename internal::nested_eval<Derived, 3>::type;
   using NestedClean = internal::remove_all_t<Nested_>;
-  using Accumulator = typename internal::stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename internal::scalar_accumulator<RealScalar>::type;
   using Dispatch = internal::stable_normalization_dispatch<NestedClean, Accumulator>;
   Nested_ vec(derived());
   if (EIGEN_PREDICT_FALSE(vec.size() == 0)) return vec;
@@ -438,7 +422,7 @@ MatrixBase<Derived>::stableNormalized() const {
  */
 template <typename Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void MatrixBase<Derived>::stableNormalize() {
-  using Accumulator = typename internal::stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename internal::scalar_accumulator<RealScalar>::type;
   using Dispatch = internal::stable_normalization_dispatch<Derived, Accumulator>;
   if (EIGEN_PREDICT_FALSE(size() == 0)) return;
 
@@ -480,7 +464,7 @@ namespace internal {
 template <typename RealScalar>
 EIGEN_DEVICE_FUNC inline RealScalar lp_norm_root(const RealScalar& sum, int p, std::false_type /* IsInteger */) {
   // Rounding 1/p to half or bfloat16 can change the rounded root. Large p can also overflow half.
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   using Divisor = std::conditional_t<std::is_floating_point<Accumulator>::value, Accumulator, int>;
   return RealScalar(numext::pow(static_cast<Accumulator>(sum), Accumulator(1) / Divisor(p)));
 }
@@ -526,7 +510,7 @@ EIGEN_DEVICE_FUNC inline RealScalar lp_norm_root(const RealScalar& sum, int p, s
 // the smallest normal number; for m / eps < S that is below n eps S, the order of the rounding error of the sum.
 template <typename RealScalar>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool lp_norm_sum_in_range(const RealScalar& sum) {
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   const Accumulator s = static_cast<Accumulator>(sum);
   const Accumulator highest = static_cast<Accumulator>(NumTraits<RealScalar>::highest());
   // A custom scalar whose NumTraits leaves highest() at zero gives nothing to test against.
@@ -581,7 +565,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar lp_norm_unscale(Scalar value, const
 template <int p, typename Derived, typename RealScalar = typename Derived::RealScalar>
 EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE RealScalar lp_norm_rescaled(const Derived& x) {
   using Scalar = typename Derived::Scalar;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   using IsNarrowComplex = bool_constant<NumTraits<Scalar>::IsComplex && !std::is_same<Accumulator, RealScalar>::value>;
   typename nested_eval<Derived, 3>::type nested(x);
   const auto& wide = lp_norm_widen<Accumulator>(nested, IsNarrowComplex());

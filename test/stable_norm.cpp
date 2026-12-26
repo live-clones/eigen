@@ -1010,7 +1010,7 @@ template <typename Derived>
 void check_lp_norm_value(const MatrixBase<Derived>& x, int p, typename Derived::RealScalar actual) {
   using Scalar = typename Derived::Scalar;
   using RealScalar = typename Derived::RealScalar;
-  using Accumulator = typename internal::stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename internal::scalar_accumulator<RealScalar>::type;
   using Wide = long double;
   const Wide eps = static_cast<Wide>(NumTraits<RealScalar>::epsilon());
   const Wide accumulator_eps = static_cast<Wide>(NumTraits<Accumulator>::epsilon());
