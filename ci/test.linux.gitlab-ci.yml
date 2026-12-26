@@ -126,6 +126,23 @@ test:linux:x86-64:gcc-10:novec:contrib:
   variables:
     EIGEN_CI_CTEST_LABEL: Contrib
 
+.test:linux:x86-64:gcc-13:row-major:
+  extends: .test:linux:x86-64
+  needs: [ build:linux:cross:x86-64:gcc-13:row-major ]
+  variables:
+    EIGEN_CI_INSTALL: g++-13
+  rules: !reference [.rules:libeigen:row-major, rules]
+
+test:linux:x86-64:gcc-13:row-major:official:
+  extends: .test:linux:x86-64:gcc-13:row-major
+  variables:
+    EIGEN_CI_CTEST_LABEL: Official
+
+test:linux:x86-64:gcc-13:row-major:contrib:
+  extends: .test:linux:x86-64:gcc-13:row-major
+  variables:
+    EIGEN_CI_CTEST_LABEL: Contrib
+
 # Runs every part of the tests build:linux:cross:x86-64:gcc-10:openmp builds; keep the two lists in step.
 test:linux:x86-64:gcc-10:openmp:
   extends: .test:linux:x86-64

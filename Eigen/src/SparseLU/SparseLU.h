@@ -46,11 +46,19 @@ class SparseLUTransposeView : public SparseSolverBase<SparseLUTransposeView<Conj
   void setIsInitialized(const bool isInitialized) { this->m_isInitialized = isInitialized; }
   void setSparseLU(SparseLUType* sparseLU) { m_sparseLU = sparseLU; }
   using APIBase::_solve_impl;
-  template <typename Rhs, typename Dest>
+  // The supernodal solves need a column-major array, so a row-major destination is filled from a temporary.
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) != 0, int> = 0>
+  bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
+    Matrix<typename Dest::Scalar, Dynamic, Dynamic, ColMajor> x(B.rows(), B.cols());
+    const bool ok = _solve_impl(B, x);
+    X_base = x;
+    return ok;
+  }
+
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) == 0, int> = 0>
   bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
     Dest& X(X_base.derived());
     eigen_assert(m_sparseLU->info() == Success && "The matrix should be factorized first");
-    EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
     // Where assertions are off, the factors of a failed factorization go unread and the solution is zero.
     if (m_sparseLU->info() != Success) {
       X.setZero();
@@ -352,11 +360,19 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    */
   std::string lastErrorMessage() const { return m_lastError; }
 
-  template <typename Rhs, typename Dest>
+  // The supernodal solves need a column-major array, so a row-major destination is filled from a temporary.
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) != 0, int> = 0>
+  bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
+    Matrix<typename Dest::Scalar, Dynamic, Dynamic, ColMajor> x(B.rows(), B.cols());
+    const bool ok = _solve_impl(B, x);
+    X_base = x;
+    return ok;
+  }
+
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) == 0, int> = 0>
   bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
     Dest& X(X_base.derived());
     eigen_assert(m_factorizationIsOk && "The matrix should be factorized first");
-    EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
     // A failed factorization, as of a singular matrix, leaves the factors and the row permutation incomplete. Where
     // assertions are off, they go unread and the solution is zero.
     if (!m_factorizationIsOk) {

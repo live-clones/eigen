@@ -1575,7 +1575,8 @@ void householder_essential_expressions() {
 template <int Size>
 void householder_noncommutative_scalar() {
   using Scalar = noncommutative_scalar::Quaternion;
-  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  // Only column-major storage selects the fused loop.
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   using EssentialType = Matrix<Scalar, Size - 1, 1>;
   STATIC_CHECK((householder_fused<Mat, EssentialType>()));
   const Scalar i(0, 1), j(0, 0, 1), k(0, 0, 0, 1);
@@ -1712,6 +1713,8 @@ void householder_right_fixed_columns() {
 template <typename Scalar>
 void householder_structured_products(Index size) {
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  // A product with a Householder sequence is column-major whatever the default storage order.
+  using ProductType = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   using VectorType = Matrix<Scalar, Dynamic, 1>;
 
   const MatrixType a = MatrixType::Random(size, size);
@@ -1725,8 +1728,8 @@ void householder_structured_products(Index size) {
   const MatrixType upperDense = a.template triangularView<Upper>();
   const MatrixType selfadjointDense = a.template selfadjointView<Lower>();
 
-  STATIC_CHECK((internal::is_same<decltype(qr.householderQ() * d), MatrixType>::value));
-  STATIC_CHECK((internal::is_same<decltype(p * qr.householderQ()), MatrixType>::value));
+  STATIC_CHECK((internal::is_same<decltype(qr.householderQ() * d), ProductType>::value));
+  STATIC_CHECK((internal::is_same<decltype(p * qr.householderQ()), ProductType>::value));
 
   MatrixType result = qr.householderQ() * d;
   VERIFY_IS_APPROX(result, q * dDense);
@@ -1773,7 +1776,7 @@ void householder_structured_products(Index size) {
   using RealMatrixType = Matrix<RealScalar, Dynamic, Dynamic>;
   const DiagonalMatrix<RealScalar, Dynamic> dReal(Matrix<RealScalar, Dynamic, 1>::Random(size));
   const RealMatrixType aReal = RealMatrixType::Random(size, size);
-  STATIC_CHECK((internal::is_same<decltype(qr.householderQ() * dReal), MatrixType>::value));
+  STATIC_CHECK((internal::is_same<decltype(qr.householderQ() * dReal), ProductType>::value));
   result = qr.householderQ() * dReal;
   VERIFY_IS_APPROX(result, q * dReal.toDenseMatrix());
   result = dReal * qr.householderQ();
@@ -2185,7 +2188,7 @@ void verify_block_householder_triangular_factor(FactorType& factor, const Vector
 // with an inner stride of 2, and as an expression without direct access.
 template <typename Scalar>
 void block_householder_triangular_factor_layouts() {
-  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;  // the strided Maps below assume column-major
   using RowMajorMatrixX = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
   using VectorX = Matrix<Scalar, Dynamic, 1>;
   constexpr int kFixedSize = 7;

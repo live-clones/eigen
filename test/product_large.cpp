@@ -180,8 +180,9 @@ void gebp_bfloat16_panel_mode() {
   using Traits = internal::gebp_traits<bfloat16, bfloat16>;
   using ResMapper = internal::blas_data_mapper<bfloat16, Index, ColMajor>;
   using Mapper = internal::const_blas_data_mapper<bfloat16, Index, ColMajor>;
-  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
-  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic>;
+  // Column-major, as the mappers below read and write them.
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic, ColMajor>;
+  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic, ColMajor>;
   internal::gemm_pack_lhs<bfloat16, Index, Mapper, Traits::mr, Traits::LhsProgress, typename Traits::LhsPacket4Packing,
                           ColMajor, false, true>
       pack_lhs;
@@ -582,8 +583,9 @@ void gemm_padded_scaled_product() {
 // Sizes that are not multiples of 8 end that array inside a packet of the conversion back to bfloat16.
 template <int>
 void bfloat16_products_above_stack_limit() {
-  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
-  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic>;
+  // Column-major: the kernel below is run through column-major mappers.
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic, ColMajor>;
+  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic, ColMajor>;
   const Index limit = EIGEN_STACK_ALLOCATION_LIMIT / Index(sizeof(float));
   // Entries in {-1, 0, 1} make the products exact in bfloat16 (see gemv_bfloat16_col_major_tail).
   const Index rows = limit + 3;

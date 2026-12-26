@@ -213,23 +213,24 @@ void bug1453() {
   using RowMatrixXi = Matrix<int, Dynamic, Dynamic, RowMajor>;
   using ColMatrix23i = Matrix<int, 2, 3, ColMajor>;
   using ColMatrix32i = Matrix<int, 3, 2, ColMajor>;
+  using ColMatrixXi = Matrix<int, Dynamic, Dynamic, ColMajor>;
   using RowMatrix23i = Matrix<int, 2, 3, RowMajor>;
   using RowMatrix32i = Matrix<int, 3, 2, RowMajor>;
 
-  VERIFY_IS_APPROX(MatrixXi::Map(data, 2, 3, InnerStride<2>()), MatrixXi::Map(data, 2, 3, Stride<4, 2>()));
-  VERIFY_IS_APPROX(MatrixXi::Map(data, 2, 3, InnerStride<>(2)), MatrixXi::Map(data, 2, 3, Stride<4, 2>()));
-  VERIFY_IS_APPROX(MatrixXi::Map(data, 3, 2, InnerStride<2>()), MatrixXi::Map(data, 3, 2, Stride<6, 2>()));
-  VERIFY_IS_APPROX(MatrixXi::Map(data, 3, 2, InnerStride<>(2)), MatrixXi::Map(data, 3, 2, Stride<6, 2>()));
+  VERIFY_IS_APPROX(ColMatrixXi::Map(data, 2, 3, InnerStride<2>()), ColMatrixXi::Map(data, 2, 3, Stride<4, 2>()));
+  VERIFY_IS_APPROX(ColMatrixXi::Map(data, 2, 3, InnerStride<>(2)), ColMatrixXi::Map(data, 2, 3, Stride<4, 2>()));
+  VERIFY_IS_APPROX(ColMatrixXi::Map(data, 3, 2, InnerStride<2>()), ColMatrixXi::Map(data, 3, 2, Stride<6, 2>()));
+  VERIFY_IS_APPROX(ColMatrixXi::Map(data, 3, 2, InnerStride<>(2)), ColMatrixXi::Map(data, 3, 2, Stride<6, 2>()));
 
   VERIFY_IS_APPROX(RowMatrixXi::Map(data, 2, 3, InnerStride<2>()), RowMatrixXi::Map(data, 2, 3, Stride<6, 2>()));
   VERIFY_IS_APPROX(RowMatrixXi::Map(data, 2, 3, InnerStride<>(2)), RowMatrixXi::Map(data, 2, 3, Stride<6, 2>()));
   VERIFY_IS_APPROX(RowMatrixXi::Map(data, 3, 2, InnerStride<2>()), RowMatrixXi::Map(data, 3, 2, Stride<4, 2>()));
   VERIFY_IS_APPROX(RowMatrixXi::Map(data, 3, 2, InnerStride<>(2)), RowMatrixXi::Map(data, 3, 2, Stride<4, 2>()));
 
-  VERIFY_IS_APPROX(ColMatrix23i::Map(data, InnerStride<2>()), MatrixXi::Map(data, 2, 3, Stride<4, 2>()));
-  VERIFY_IS_APPROX(ColMatrix23i::Map(data, InnerStride<>(2)), MatrixXi::Map(data, 2, 3, Stride<4, 2>()));
-  VERIFY_IS_APPROX(ColMatrix32i::Map(data, InnerStride<2>()), MatrixXi::Map(data, 3, 2, Stride<6, 2>()));
-  VERIFY_IS_APPROX(ColMatrix32i::Map(data, InnerStride<>(2)), MatrixXi::Map(data, 3, 2, Stride<6, 2>()));
+  VERIFY_IS_APPROX(ColMatrix23i::Map(data, InnerStride<2>()), ColMatrixXi::Map(data, 2, 3, Stride<4, 2>()));
+  VERIFY_IS_APPROX(ColMatrix23i::Map(data, InnerStride<>(2)), ColMatrixXi::Map(data, 2, 3, Stride<4, 2>()));
+  VERIFY_IS_APPROX(ColMatrix32i::Map(data, InnerStride<2>()), ColMatrixXi::Map(data, 3, 2, Stride<6, 2>()));
+  VERIFY_IS_APPROX(ColMatrix32i::Map(data, InnerStride<>(2)), ColMatrixXi::Map(data, 3, 2, Stride<6, 2>()));
 
   VERIFY_IS_APPROX(RowMatrix23i::Map(data, InnerStride<2>()), RowMatrixXi::Map(data, 2, 3, Stride<6, 2>()));
   VERIFY_IS_APPROX(RowMatrix23i::Map(data, InnerStride<>(2)), RowMatrixXi::Map(data, 2, 3, Stride<6, 2>()));

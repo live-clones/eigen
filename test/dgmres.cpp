@@ -196,6 +196,13 @@ void test_dgmres_multi_rhs_info() {
       VERIFY_IS_EQUAL(solver.info(), worst);
       const Mat Xs = solver.solve(B.sparseView());
       VERIFY_IS_EQUAL(solver.info(), worst);
+      // A row-major sparse right-hand side, whose solution is first stored row-major.
+      const SparseMatrix<T, RowMajor> rowB = B.sparseView();
+      const Mat fromRowMajor = solver.solve(rowB);
+      VERIFY_IS_EQUAL(solver.info(), worst);
+      VERIFY_IS_APPROX(DenseMat(fromRowMajor), DenseMat(Xs));
+      const SparseMatrix<T, RowMajor> rowX = solver.solve(rowB);
+      VERIFY_IS_APPROX(DenseMat(rowX), DenseMat(Xs));
     }
   }
 }

@@ -21,8 +21,9 @@ using Eigen::MatrixXf;
 using Eigen::Tensor;
 
 static void test_simple() {
-  MatrixXf m1(3, 3);
-  MatrixXf m2(3, 3);
+  // Column-major, like the tensors that map them.
+  Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor> m1(3, 3);
+  Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor> m2(3, 3);
   m1.setRandom();
   m2.setRandom();
 
@@ -50,9 +51,10 @@ static void test_simple() {
 }
 
 static void test_const() {
-  MatrixXf input(3, 3);
+  // Column-major, like the tensors that map them.
+  Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor> input(3, 3);
   input.setRandom();
-  MatrixXf output = input;
+  Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor> output = input;
   output.rowwise() -= input.colwise().maxCoeff();
 
   Eigen::array<int, 1> depth_dim;

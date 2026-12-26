@@ -2034,14 +2034,16 @@ void test_sparse_product_add_assign_selection() {
   using Scaled = std::decay_t<decltype(2.0 * (a * a))>;
   using ScaledRight = std::decay_t<decltype((a * a) * 2.0)>;
   STATIC_CHECK((std::is_same<std::decay_t<decltype(a * a)>, Prod>::value));
-  STATIC_CHECK((std::is_same<Scaled, CwiseBinaryOp<internal::scalar_product_op<double, double>,
-                                                   const CwiseNullaryOp<internal::scalar_constant_op<double>,
-                                                                        const Matrix<double, Dynamic, Dynamic>>,
-                                                   const Prod>>::value));
   STATIC_CHECK(
-      (std::is_same<ScaledRight, CwiseBinaryOp<internal::scalar_product_op<double, double>, const Prod,
-                                               const CwiseNullaryOp<internal::scalar_constant_op<double>,
-                                                                    const Matrix<double, Dynamic, Dynamic>>>>::value));
+      (std::is_same<Scaled, CwiseBinaryOp<internal::scalar_product_op<double, double>,
+                                          const CwiseNullaryOp<internal::scalar_constant_op<double>,
+                                                               const Matrix<double, Dynamic, Dynamic, ColMajor>>,
+                                          const Prod>>::value));
+  STATIC_CHECK(
+      (std::is_same<ScaledRight,
+                    CwiseBinaryOp<internal::scalar_product_op<double, double>, const Prod,
+                                  const CwiseNullaryOp<internal::scalar_constant_op<double>,
+                                                       const Matrix<double, Dynamic, Dynamic, ColMajor>>>>::value));
 }
 
 template <typename = void>

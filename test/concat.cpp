@@ -268,7 +268,8 @@ template <typename Scalar, typename Lhs, typename Rhs, int Rows, int Cols, int M
 void check_concat_size_traits() {
   using LhsT = ConcatTransposed<Scalar, Lhs>;
   using RhsT = ConcatTransposed<Scalar, Rhs>;
-  using Plain = Matrix<Scalar, Rows, Cols, 0, MaxRows, MaxCols>;
+  // A concatenation takes the storage order of its lhs.
+  using Plain = Matrix<Scalar, Rows, Cols, Lhs::IsRowMajor ? RowMajor : ColMajor, MaxRows, MaxCols>;
   using PlainT = Matrix<Scalar, Cols, Rows, 0, MaxCols, MaxRows>;
 
   const Lhs a = random_with_sizes<Lhs>(2, 3);

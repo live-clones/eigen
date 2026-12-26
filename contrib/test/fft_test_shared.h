@@ -288,7 +288,8 @@ template <typename T, int nrows, int ncols>
 void test_complex2d() {
   using Complex = typename Eigen::FFT<T>::Complex;
   FFT<T> fft;
-  Eigen::Matrix<Complex, nrows, ncols> src, src2, dst, dst2;
+  // fwd2() and inv2() take column-major data.
+  Eigen::Matrix<Complex, nrows, ncols, Eigen::ColMajor> src, src2, dst, dst2;
 
   src = Eigen::Matrix<Complex, nrows, ncols>::Random();
   // src =  Eigen::Matrix<Complex,nrows,ncols>::Identity();

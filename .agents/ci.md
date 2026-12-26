@@ -42,7 +42,7 @@ Three tiers, in increasing cost:
 |---|---|---|
 | smoke | every merge request with neither label below | the fixed list in [`cmake/EigenSmokeTestList.cmake`](../cmake/EigenSmokeTestList.cmake), usually one part per test, at baseline ISA on x86-64, aarch64 and riscv64, under gcc and clang, plus MSVC 14.44 x64 cross-compiled on Linux |
 | affected | `affected-tests` label | test parts reached by the diff on x86-64 (gcc AVX2, clang baseline) and aarch64 (gcc, clang), plus any platform the diff or a `*-tests` label selects |
-| full | `all-tests` label (needs the user's explicit permission; rule 8 in [`AGENTS.md`](../AGENTS.md#non-negotiable-rules)) | the whole suite across the entire compiler and ISA matrix, minus the NVHPC pair below |
+| full | `all-tests` label (needs the user's explicit permission; rule 8 in [`AGENTS.md`](../AGENTS.md#non-negotiable-rules)) | the whole suite across the entire compiler and ISA matrix, minus the NVHPC and row-major pairs below |
 
 One configuration sits outside all three tiers: the NVHPC (`nvc++`) build and test jobs. The `nvc++` frontend is so slow
 that the two NVHPC builds alone once took roughly a quarter of the project's hosted-runner minutes. They run on
@@ -76,6 +76,13 @@ buffers. Code that is compiled only when `EIGEN_MAX_ALIGN_BYTES == 0` is therefo
 The pair runs where the full-suite jobs do: schedules that are not GPU-scoped, web pipelines, and merge requests labeled
 `all-tests`, so the full tier includes it. The smoke and affected tiers never build it; when a change touches code that
 depends on `EIGEN_MAX_ALIGN_BYTES` or `EIGEN_DONT_VECTORIZE`, recommend `all-tests` or run the configuration locally.
+
+The pair `build:linux:cross:x86-64:gcc-13:row-major` and `test:linux:x86-64:gcc-13:row-major:{official,contrib}`
+builds and runs the whole suite with `EIGEN_DEFAULT_TO_ROW_MAJOR`, for the baseline x86-64 instruction set. No other job
+compiles with a row-major default. It runs only in the weekly scheduled pipeline: no label adds it to a merge request,
+`all-tests` included. A test that needs a particular storage order, for example one that passes raw pointers to a
+product kernel, must name it. To check such a change before the weekly run, configure with
+`-DEIGEN_DEFAULT_TO_ROW_MAJOR=ON` locally.
 
 The pair `build:linux:cross:x86-64:gcc-10:openmp` and `test:linux:x86-64:gcc-10:openmp` builds with
 `EIGEN_TEST_OPENMP`, which compiles the tests with `-fopenmp`. No other job compiles the code under `EIGEN_HAS_OPENMP`:

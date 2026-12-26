@@ -92,8 +92,8 @@ void check_strided_realview_products(Index n) {
   const Mat a = Mat::Random(n, n), b = Mat::Random(n, n);
   const Vec x = Vec::Random(n);
   Matrix<Complex, Dynamic, 1> buffer = Matrix<Complex, Dynamic, 1>::Random((n + 3) * n);
-  Map<Matrix<Complex, Dynamic, Dynamic>, 0, Stride<Dynamic, 2>> z(buffer.data(), n / 2, n,
-                                                                  Stride<Dynamic, 2>(n + 3, 2));
+  Map<Matrix<Complex, Dynamic, Dynamic, ColMajor>, 0, Stride<Dynamic, 2>> z(buffer.data(), n / 2, n,
+                                                                            Stride<Dynamic, 2>(n + 3, 2));
   auto r = z.realView();
   STATIC_CHECK(!internal::has_direct_access<decltype(r)>::value);
   Mat expected = r;

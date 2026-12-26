@@ -72,6 +72,13 @@
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_PROJECT_NAMESPACE == "libeigen"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/all-tests/"
 
+# The EIGEN_DEFAULT_TO_ROW_MAJOR jobs run in the weekly scheduled pipeline only.
+.rules:libeigen:row-major:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $EIGEN_CI_SCHEDULE_SCOPE == "gpu"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_NAMESPACE == "libeigen"
+
 # The EIGEN_TEST_OPENMP jobs: the full-suite triggers, the `openmp-tests` label,
 # and any merge request that changes code compiled only under EIGEN_HAS_OPENMP,
 # whatever its labels.  No other job compiles that code.  Every merge-request

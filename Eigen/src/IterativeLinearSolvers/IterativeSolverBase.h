@@ -478,8 +478,18 @@ class IterativeSolverBase : public SparseSolverBase<Derived> {
     return m_info;
   }
 
+  /** \internal
+   * The solution is written column by column, which a row-major destination does not allow. */
+  template <typename Rhs, typename DestDerived, std::enable_if_t<(DestDerived::Flags & RowMajorBit) != 0, int> = 0>
+  void _solve_with_guess_impl(const Rhs& b, SparseMatrixBase<DestDerived>& aDest) const {
+    DestDerived& dest(aDest.derived());
+    SparseMatrix<typename DestDerived::Scalar, ColMajor, typename DestDerived::StorageIndex> colMajorDest(dest);
+    _solve_with_guess_impl(b, colMajorDest);
+    dest = colMajorDest;
+  }
+
   /** \internal */
-  template <typename Rhs, typename DestDerived>
+  template <typename Rhs, typename DestDerived, std::enable_if_t<(DestDerived::Flags & RowMajorBit) == 0, int> = 0>
   void _solve_with_guess_impl(const Rhs& b, SparseMatrixBase<DestDerived>& aDest) const {
     EIGEN_INTERNAL_ASSERT_SOLVER_RHS(derived(), b, false);
 

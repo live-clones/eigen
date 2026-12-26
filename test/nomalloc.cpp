@@ -220,7 +220,7 @@ void strided_realview_fixed_no_malloc() {
   const Mat a = Mat::Random(), b = Mat::Random();
   const Vec x = Vec::Random();
   Matrix<std::complex<Scalar>, 25, 24> buffer = Matrix<std::complex<Scalar>, 25, 24>::Random();
-  Map<Matrix<std::complex<Scalar>, 12, 24>, 0, Stride<25, 2>> z(buffer.data());
+  Map<Matrix<std::complex<Scalar>, 12, 24, ColMajor>, 0, Stride<25, 2>> z(buffer.data());
   auto r = z.realView();
   Mat expected = r;
   const auto update = [&a, &b, &x](auto& dst) {
@@ -243,7 +243,9 @@ void selfadjoint_direct_operands_no_malloc() {
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   Eigen::internal::set_is_malloc_allowed(true);
-  Mat m = Mat::Random(9, 9), a = Mat::Random(9, 9);
+  // A rank-2 update of a row-major matrix conjugates complex vectors into temporaries.
+  Matrix<Scalar, Dynamic, Dynamic, ColMajor> m = Matrix<Scalar, Dynamic, Dynamic, ColMajor>::Random(9, 9);
+  Mat a = Mat::Random(9, 9);
   Vec u = Vec::Random(9), v = Vec::Random(9), y = Vec::Zero(9);
   Eigen::internal::set_is_malloc_allowed(false);
   m.template selfadjointView<Lower>().rankUpdate(u, v, Scalar(0.5));

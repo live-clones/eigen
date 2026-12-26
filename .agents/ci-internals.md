@@ -119,7 +119,8 @@ label is set; [`ci.md`](ci.md#test-tiers-on-merge-requests) gives the cost that 
 
 `.rules:libeigen:novec`, for the `EIGEN_DONT_VECTORIZE` pair, repeats the triggers of `.rules:libeigen:all-tests`. It is
 a set of its own so that moving the pair to another pipeline means editing one place. It opens with the GPU-schedule
-guard like the other sets, so a GPU-scoped schedule does not run it.
+guard like the other sets, so a GPU-scoped schedule does not run it. `.rules:libeigen:row-major`, for the
+`EIGEN_DEFAULT_TO_ROW_MAJOR` pair, has the same guard but only the schedule trigger, so the pair runs weekly.
 
 Under `affected-tests`, either of two independent triggers adds a platform beyond the four unconditional jobs: a change
 under the platform's backend directory, detected through `rules:changes:`, or a label, read from

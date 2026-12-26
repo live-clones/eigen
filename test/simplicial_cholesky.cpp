@@ -343,6 +343,42 @@ void test_simplicial_cholesky_sparse_rhs_aliases_destination() {
   }
 }
 
+// The solution of a row-major sparse right-hand side is first stored row-major.
+template <typename Solver>
+void check_row_major_sparse_rhs(const typename Solver::MatrixType& A) {
+  using Scalar = typename Solver::Scalar;
+  using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
+  const Solver solver(A);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  const DenseMatrix dB = DenseMatrix::Random(A.rows(), internal::random<Index>(1, 10));
+  const SparseMatrix<Scalar, RowMajor> B = dB.sparseView();
+  const DenseMatrix refX = solver.solve(dB);
+  const SparseMatrix<Scalar, ColMajor> colX = solver.solve(B);
+  VERIFY_IS_APPROX(DenseMatrix(colX), refX);
+  const SparseMatrix<Scalar, RowMajor> rowX = solver.solve(B);
+  VERIFY_IS_APPROX(DenseMatrix(rowX), refX);
+}
+
+template <typename Scalar>
+void test_simplicial_cholesky_row_major_sparse_rhs() {
+  using SparseMatrixType = SparseMatrix<Scalar>;
+  const Index n = internal::random<Index>(5, 30);
+  SparseMatrixType A(n, n);
+  for (Index j = 0; j < n; ++j) {
+    A.insert(j, j) = Scalar(4);
+    if (j > 0) {
+      A.insert(j, j - 1) = Scalar(1);
+      A.insert(j - 1, j) = Scalar(1);
+    }
+  }
+  A.makeCompressed();
+  check_row_major_sparse_rhs<SimplicialCholesky<SparseMatrixType>>(A);
+  check_row_major_sparse_rhs<SimplicialLLT<SparseMatrixType>>(A);
+  check_row_major_sparse_rhs<SimplicialLDLT<SparseMatrixType>>(A);
+  check_row_major_sparse_rhs<SimplicialNonHermitianLLT<SparseMatrixType>>(A);
+  check_row_major_sparse_rhs<SimplicialNonHermitianLDLT<SparseMatrixType>>(A);
+}
+
 #ifdef EIGEN_EXCEPTIONS
 // The numeric phase rewrites the factor in place, and a throw leaves it half written. AnnoyingScalar throws from the
 // pivot computation d = D(k,k) * scale + shift after a countdown. The status must not stay Success from the symbolic
@@ -505,4 +541,6 @@ EIGEN_DECLARE_TEST(simplicial_cholesky) {
   CALL_SUBTEST_23((test_simplicial_cholesky_T<double, long int, RowMajor>()));
   CALL_SUBTEST_11(test_simplicial_cholesky_sparse_rhs_aliases_destination<double>());
   CALL_SUBTEST_12(test_simplicial_cholesky_sparse_rhs_aliases_destination<std::complex<double>>());
+  CALL_SUBTEST_11(test_simplicial_cholesky_row_major_sparse_rhs<double>());
+  CALL_SUBTEST_12(test_simplicial_cholesky_row_major_sparse_rhs<std::complex<double>>());
 }

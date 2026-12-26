@@ -443,6 +443,45 @@ void test_sparselu_etree_index_limit() {
   VERIFY_IS_EQUAL(post, IndexVector::LinSpaced(Index(n) + 1, StorageIndex(0), n));
 }
 
+// Row-major dense destinations, and row-major sparse right-hand sides, whose solution is first stored row-major.
+template <typename T>
+void test_sparselu_rowmajor_solve() {
+  using ColSparse = SparseMatrix<T, ColMajor>;
+  using RowSparse = SparseMatrix<T, RowMajor>;
+  using ColDense = Matrix<T, Dynamic, Dynamic, ColMajor>;
+  using RowDense = Matrix<T, Dynamic, Dynamic, RowMajor>;
+
+  const Index n = 20, nrhs = 6;
+  ColDense dA = ColDense::Random(n, n);
+  dA.diagonal().array() += T(typename NumTraits<T>::Real(2 * n));
+  const ColSparse A = dA.sparseView();
+  SparseLU<ColSparse> lu(A);
+  VERIFY_IS_EQUAL(lu.info(), Success);
+
+  const ColDense B = ColDense::Random(n, nrhs);
+  const RowDense rowB = B;
+  const ColDense X = lu.solve(B);
+  RowDense rowX = lu.solve(rowB);
+  VERIFY_IS_APPROX(rowX, X);
+  // In place.
+  rowX = rowB;
+  rowX = lu.solve(rowX);
+  VERIFY_IS_APPROX(rowX, X);
+
+  const ColDense Xt = lu.transpose().solve(B);
+  rowX = lu.transpose().solve(rowB);
+  VERIFY_IS_APPROX(rowX, Xt);
+  const ColDense Xa = lu.adjoint().solve(B);
+  rowX = lu.adjoint().solve(rowB);
+  VERIFY_IS_APPROX(rowX, Xa);
+
+  const RowSparse sparseB = B.sparseView();
+  const ColSparse colSparseX = lu.solve(sparseB);
+  VERIFY_IS_APPROX(ColDense(colSparseX), X);
+  const RowSparse rowSparseX = lu.solve(sparseB);
+  VERIFY_IS_APPROX(ColDense(rowSparseX), X);
+}
+
 EIGEN_DECLARE_TEST(sparselu) {
   CALL_SUBTEST_10(test_sparselu_info_after_analyze<double>());
   CALL_SUBTEST_1(test_sparselu_T<float>());
@@ -455,6 +494,8 @@ EIGEN_DECLARE_TEST(sparselu) {
   CALL_SUBTEST_4(test_sparselu_determinants<std::complex<double> >());
   CALL_SUBTEST_5(test_sparselu_rowmajor_compressed_input<float>());
   CALL_SUBTEST_6(test_sparselu_rowmajor_compressed_input<double>());
+  CALL_SUBTEST_5(test_sparselu_rowmajor_solve<float>());
+  CALL_SUBTEST_6(test_sparselu_rowmajor_solve<std::complex<double>>());
   CALL_SUBTEST_7(test_sparselu_colmajor_uncompressed_input<float>());
   CALL_SUBTEST_8(test_sparselu_colmajor_uncompressed_input<double>());
   CALL_SUBTEST_9(test_sparselu_clear_error_state<float>());

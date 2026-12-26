@@ -201,7 +201,7 @@ void trsolve(int size = Size, int cols = Cols) {
 template <int>
 void trsolve_strided_boundary() {
   using Scalar = double;
-  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;  // the strided Maps below assume column-major
 
   const int sizes[] = {1, 2, 3, 4, 8, 12, 16, 24, 32, 47, 48, 49, 64};
   for (int si = 0; si < 13; ++si) {
@@ -297,7 +297,7 @@ void trsolve_strided_boundary() {
   // Complex with non-unit stride: tests conjugation in the scalar fallback path.
   {
     using CScalar = std::complex<double>;
-    using CMatrixX = Matrix<CScalar, Dynamic, Dynamic>;
+    using CMatrixX = Matrix<CScalar, Dynamic, Dynamic, ColMajor>;  // for the column-major strides below
     int n = 32;
     CMatrixX lhs = CMatrixX::Random(n, n);
     lhs *= CScalar(0.1);
@@ -471,7 +471,7 @@ void trsolve_no_malloc_all() {
 template <typename Scalar>
 void trsolve_panels(int size, int cols, bool allCases) {
   using RealScalar = typename NumTraits<Scalar>::Real;
-  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   using RowMatrixX = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
 
   const std::ptrdiff_t l1 = 32768, l2 = 65536;

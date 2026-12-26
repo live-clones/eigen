@@ -51,9 +51,31 @@ void test_klu_rejected_matrix() {
   VERIFY_RAISES_ASSERT(klu_empty.solve(b).eval());
 }
 
+// klu_solve() works on a column-major array, which the destination need not be.
+template <typename T>
+void test_klu_rowmajor_destination() {
+  using ColDense = Matrix<T, Dynamic, Dynamic, ColMajor>;
+  using RowDense = Matrix<T, Dynamic, Dynamic, RowMajor>;
+
+  const Index n = 20, nrhs = 6;
+  ColDense dA = ColDense::Random(n, n);
+  dA.diagonal().array() += T(typename NumTraits<T>::Real(2 * n));
+  KLU<SparseMatrix<T, ColMajor> > klu;
+  klu.compute(dA.sparseView());
+  VERIFY_IS_EQUAL(klu.info(), Success);
+
+  const RowDense B = RowDense::Random(n, nrhs);
+  const ColDense X = klu.solve(B);
+  const RowDense rowX = klu.solve(B);
+  VERIFY_IS_APPROX(rowX, X);
+  VERIFY_IS_APPROX(dA * rowX, B);
+}
+
 EIGEN_DECLARE_TEST(klu_support) {
   CALL_SUBTEST_1(test_klu_support_T<double>());
   CALL_SUBTEST_2(test_klu_support_T<std::complex<double> >());
   CALL_SUBTEST_1(test_klu_rejected_matrix<double>());
   CALL_SUBTEST_2(test_klu_rejected_matrix<std::complex<double> >());
+  CALL_SUBTEST_1(test_klu_rowmajor_destination<double>());
+  CALL_SUBTEST_2(test_klu_rowmajor_destination<std::complex<double> >());
 }

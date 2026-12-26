@@ -351,22 +351,25 @@ void product_small_regressions() {
     fixed_size_product_assignments<MatrixBelow>();
     fixed_size_product_assignments<MatrixAt>();
 
-    using Prod3d = internal::product_evaluator<Product<Matrix3d, Matrix3d, LazyProduct>, CoeffBasedProductMode,
+    // The traits below describe column-major operands and destinations.
+    using ColMatrix3d = Matrix<double, 3, 3, ColMajor>;
+    using ColMatrix4d = Matrix<double, 4, 4, ColMajor>;
+    using Prod3d = internal::product_evaluator<Product<ColMatrix3d, ColMatrix3d, LazyProduct>, CoeffBasedProductMode,
                                                DenseShape, DenseShape>;
-    using Prod4d = internal::product_evaluator<Product<Matrix4d, Matrix4d, LazyProduct>, CoeffBasedProductMode,
+    using Prod4d = internal::product_evaluator<Product<ColMatrix4d, ColMatrix4d, LazyProduct>, CoeffBasedProductMode,
                                                DenseShape, DenseShape>;
     using Add3d = internal::add_assign_op<double, double>;
-    using RowBlock3d = Block<Matrix3d, 1, 3>;
-    static_assert(!internal::product_packet_cascade_traits<Prod4d, Matrix4d, Add3d>::Enable,
+    using RowBlock3d = Block<ColMatrix3d, 1, 3>;
+    static_assert(!internal::product_packet_cascade_traits<Prod4d, ColMatrix4d, Add3d>::Enable,
                   "exact packet multiple keeps the generic path");
     static_assert(!internal::product_packet_cascade_traits<Prod3d, RowBlock3d, Add3d>::Enable,
                   "non-unit inner stride must not use the contiguous packet cascade");
 #if defined(EIGEN_VECTORIZE) && EIGEN_UNALIGNED_VECTORIZE
     EIGEN_IF_CONSTEXPR (internal::unpacket_traits<internal::find_largest_packet<double, 3>::type>::size == 2) {
-      VERIFY((internal::product_packet_cascade_traits<Prod3d, Matrix3d, Add3d>::Enable));
+      VERIFY((internal::product_packet_cascade_traits<Prod3d, ColMatrix3d, Add3d>::Enable));
     }
 #else
-    static_assert(!internal::product_packet_cascade_traits<Prod3d, Matrix3d, Add3d>::Enable,
+    static_assert(!internal::product_packet_cascade_traits<Prod3d, ColMatrix3d, Add3d>::Enable,
                   "cascade requires ActualPacketAccessBit and EIGEN_UNALIGNED_VECTORIZE");
 #endif
   }
@@ -502,12 +505,13 @@ void small_plain_square_product() {
   const Mat x = Mat::Random();
   const Mat y = Mat::Random();
   const Mat xy = x.lazyProduct(y);
-  const Mat xx = x.lazyProduct(x);
   dst.noalias() = x * y;
   VERIFY(bitwise_equal(dst, xy));
   dst = x;
   assign_square_product(dst, dst, dst);
-  VERIFY(bitwise_equal(dst, xx));
+  // In place, the product goes through a temporary, whose storage order need not be Mat's.
+  const typename Product<Mat, Mat>::PlainObject xxTemporary = x.lazyProduct(x);
+  VERIFY(bitwise_equal(dst, Mat(xxTemporary)));
 #endif
 }
 

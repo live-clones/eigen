@@ -442,7 +442,9 @@ void reshape_evaluator_outlives_expression() {
 
 // A coefficient-based reshape exposes DenseBase's InnerIterator, which blueNorm() uses.
 void reshape_inner_iterator() {
-  const MatrixXf a = MatrixXf::Random(4, 3);
+  // Column-major, so that the row-major reshape has no direct access.
+  using ColMajorMatrixXf = Matrix<float, Dynamic, Dynamic, ColMajor>;
+  const ColMajorMatrixXf a = ColMajorMatrixXf::Random(4, 3);
   const MatrixXf rowMajorCopy = a.reshaped<RowMajor>(3, 4);
   const auto view = a.reshaped<RowMajor>(3, 4);
   using View = std::decay_t<decltype(view)>;

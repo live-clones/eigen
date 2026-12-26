@@ -216,9 +216,10 @@ void syrk(const MatrixType& m) {
   // destination with a non-default inner-stride
   // see bug 1741
   {
-    using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+    // The strides are those of a column-major map.
+    using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
     MatrixX buffer(2 * rows, 2 * cols);
-    Map<MatrixType, 0, Stride<Dynamic, 2> > map1(buffer.data(), rows, cols, Stride<Dynamic, 2>(2 * rows, 2));
+    Map<MatrixX, 0, Stride<Dynamic, 2> > map1(buffer.data(), rows, cols, Stride<Dynamic, 2>(2 * rows, 2));
     buffer.setZero();
     map1.template selfadjointView<Lower>().rankUpdate(rhs2, s1);
     verifyRankUpdate<Lower>(map1, rhs2, s1);

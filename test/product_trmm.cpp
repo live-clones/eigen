@@ -279,7 +279,8 @@ void trmm_wide_depth_blocks() {
   using Kernel = internal::product_triangular_matrix_matrix<Scalar, Index, Mode, true, LhsOrder, false, ColMajor, false,
                                                             ColMajor, 1>;
   using Lhs = Matrix<Scalar, Dynamic, Dynamic, LhsOrder>;
-  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  // The kernel above takes a column-major rhs and result.
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   const Index panel = Kernel::HorizontalPanelWidth, nr = Kernel::Traits::nr;
   // Depth blocks of one full horizontal panel plus a row, and of three plus a partial one; an RHS of one column, which
   // only SME slices horizontally, and of one and two micro panels; an lhs block of every row, and of one panel, which

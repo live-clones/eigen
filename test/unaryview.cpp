@@ -356,8 +356,10 @@ void test_unaryview_fixed_offset_wrapper() {
   // Reads reach the functor through a const reference, so it takes one and casts it away, like unaryview_box_ref_op.
   auto imag_of = [](const Cd& c) -> double& { return numext::imag_ref(const_cast<Cd&>(c)); };
 
-  MatrixXcd Z = MatrixXcd::Random(4, 3);
-  const MatrixXcd Z0 = Z;
+  // Column-major, for the outer stride checked below.
+  using ColMajorMatrixXcd = Matrix<Cd, Dynamic, Dynamic, ColMajor>;
+  ColMajorMatrixXcd Z = ColMajorMatrixXcd::Random(4, 3);
+  const ColMajorMatrixXcd Z0 = Z;
 
   // Without the wrapper the view has no direct access.
   using Plain = decltype(Z.unaryViewExpr(imag_of));
@@ -379,7 +381,7 @@ void test_unaryview_fixed_offset_wrapper() {
   VERIFY_IS_EQUAL(MatrixXd(view), MatrixXd(Z.imag()));
 
   // A writable Ref binds to the view and writes through it.
-  Ref<MatrixXd, 0, Stride<Dynamic, Dynamic>> ref(view);
+  Ref<Matrix<double, Dynamic, Dynamic, ColMajor>, 0, Stride<Dynamic, Dynamic>> ref(view);
   VERIFY_IS_EQUAL(ref.data(), view.data());
   VERIFY_IS_EQUAL(ref.innerStride(), 2);
   VERIFY_IS_EQUAL(ref.outerStride(), 8);
@@ -388,7 +390,7 @@ void test_unaryview_fixed_offset_wrapper() {
   VERIFY_IS_EQUAL(Z.real(), Z0.real());
 
   // A Ref to a const view does not copy.
-  Ref<const MatrixXd, 0, Stride<Dynamic, Dynamic>> cref(view);
+  Ref<const Matrix<double, Dynamic, Dynamic, ColMajor>, 0, Stride<Dynamic, Dynamic>> cref(view);
   VERIFY_IS_EQUAL(cref.data(), view.data());
 
   // Vectors: Ref<Vector4d, 0, InnerStride<>>.

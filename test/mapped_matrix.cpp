@@ -217,7 +217,7 @@ void map_inner_stride_boundary() {
 template <typename Scalar>
 void map_outer_stride_boundary() {
   const Index PS = internal::packet_traits<Scalar>::size;
-  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   // Test various inner dimensions around packet size
   const Index inner_sizes[] = {1, PS - 1, PS, PS + 1, 2 * PS, 2 * PS + 1};
   const Index outer_stride = numext::maxi<Index>(64, 2 * PS + 1);  // large enough for any inner size

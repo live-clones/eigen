@@ -195,7 +195,7 @@ void test_ridders_repeated_stencil() {
 void test_ridders_dimensions() {
   Ridders<RiddersFunctor<double>> diff;
   VectorXd x = VectorXd::Ones(2), error;
-  MatrixXd jac(3, 2);
+  RiddersFunctor<double>::JacobianType jac(3, 2);
   VERIFY_RAISES_ASSERT(diff.df(x, jac));
 
   jac.resize(4, 1);
@@ -517,15 +517,15 @@ struct EmptyRiddersFunctor : RiddersFunctor<double> {
 void test_ridders_empty() {
   Ridders<EmptyRiddersFunctor> diff;
   VectorXd x = VectorXd::Ones(2), error;
-  MatrixXd jac(0, 2);
+  EmptyRiddersFunctor::JacobianType jac(0, 2);
   VERIFY_IS_EQUAL(diff.df(x, jac, error), 0);
   VERIFY_IS_EQUAL(error, VectorXd::Zero(2));
   VERIFY_IS_EQUAL(diff.functor().evaluations, 0);
 
   Ridders<RiddersFunctor<double>> noInputs;
   x.resize(0);
-  jac.resize(4, 0);
-  VERIFY_IS_EQUAL(noInputs.df(x, jac, error), 0);
+  RiddersFunctor<double>::JacobianType noInputsJac(4, 0);
+  VERIFY_IS_EQUAL(noInputs.df(x, noInputsJac, error), 0);
   VERIFY_IS_EQUAL(error.size(), 0);
   VERIFY_IS_EQUAL(noInputs.functor().evaluations, 0);
 }

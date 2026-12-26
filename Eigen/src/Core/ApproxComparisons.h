@@ -124,7 +124,8 @@ struct scaled_comparison_operand {
 
 template <typename X>
 struct scaled_comparison_operand<X, true, false> {
-  using View = Map<const Matrix<typename X::Scalar, Dynamic, Dynamic>, 0, Stride<Dynamic, Dynamic>>;
+  // The strides below are outer and inner only for column-major storage.
+  using View = Map<const Matrix<typename X::Scalar, Dynamic, Dynamic, ColMajor>, 0, Stride<Dynamic, Dynamic>>;
   EIGEN_DEVICE_FUNC explicit scaled_comparison_operand(const X& x)
       : view(x.data(), x.rows(), x.cols(), Stride<Dynamic, Dynamic>(x.colStride(), x.rowStride())) {}
   View view;

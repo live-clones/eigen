@@ -588,7 +588,8 @@ void test_ksum_eigenvalues(Index n1, Index n2) {
   using RealScalar = typename NumTraits<Scalar>::Real;
   using Complex = std::complex<RealScalar>;
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
-  using CMat = Matrix<Complex, Dynamic, Dynamic>;
+  // Column-major, as the operator's own eigensolvers: the eigenvalues are compared exactly.
+  using CMat = Matrix<Complex, Dynamic, Dynamic, ColMajor>;
   using ColMajorCMat = Matrix<Complex, Dynamic, Dynamic, ColMajor>;
   using CVec = Matrix<Complex, Dynamic, 1>;
   using RealVec = Matrix<RealScalar, Dynamic, 1>;

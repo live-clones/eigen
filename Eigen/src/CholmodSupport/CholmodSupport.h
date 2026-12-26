@@ -375,8 +375,8 @@ class CholmodBase : public SparseSolverBase<Derived> {
     }
     // TODO: optimize this copy by swapping when possible (be careful with alignment, etc.)
     // NOTE Actually, the copy can be avoided by calling cholmod_solve2 instead of cholmod_solve
-    dest = Matrix<Scalar, Dest::RowsAtCompileTime, Dest::ColsAtCompileTime>::Map(reinterpret_cast<Scalar*>(x_cd->x),
-                                                                                 b.rows(), b.cols());
+    // CHOLMOD returns column-major storage.
+    dest = Matrix<Scalar, Dynamic, Dynamic, ColMajor>::Map(reinterpret_cast<Scalar*>(x_cd->x), b.rows(), b.cols());
     internal::cm_free_dense<StorageIndex>(x_cd, m_cholmod);
   }
 

@@ -144,6 +144,14 @@ build:linux:cross:x86-64:gcc-10:novec:
     EIGEN_CI_ADDITIONAL_ARGS: "-DEIGEN_TEST_NO_EXPLICIT_VECTORIZATION=on"
   rules: !reference [.rules:libeigen:novec, rules]
 
+# Row-major default storage order: the tests, BLAS and LAPACK compile with EIGEN_DEFAULT_TO_ROW_MAJOR, so every
+# Matrix and Array declared without a storage order is row-major, which no other job here compiles.
+build:linux:cross:x86-64:gcc-13:row-major:
+  extends: build:linux:cross:x86-64:gcc-13:default
+  variables:
+    EIGEN_CI_ADDITIONAL_ARGS: "-DEIGEN_DEFAULT_TO_ROW_MAJOR=on"
+  rules: !reference [.rules:libeigen:row-major, rules]
+
 # EIGEN_TEST_OPENMP compiles the tests with -fopenmp, and with it the EIGEN_HAS_OPENMP branches of Parallelizer.h,
 # GeneralMatrixMatrix.h, SparseDenseProduct.h, ThreadedSparseProduct.h and the tridiagonal eigensolver, which no other
 # job compiles. The targets are the tests that run those branches. A full-suite OpenMP run that counted the parallel
