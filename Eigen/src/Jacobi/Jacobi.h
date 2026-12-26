@@ -119,7 +119,7 @@ EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, c
       const RealScalar signed_sine = -sign_t * sine;
       m_s = numext::real(y) < RealScalar(0) ? -signed_sine : signed_sine;
     }
-    m_c = denominator * n;
+    m_c = Scalar(denominator * n);
     return true;
   }
 }
@@ -200,7 +200,7 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
 
       const Scalar pn = p / p1;
       const Scalar phase = pn / numext::abs(pn);
-      m_c = numext::abs(ps) / u;
+      m_c = Scalar(numext::abs(ps) / u);
       m_s = -numext::conj(phase) * (qs / u);
       if (r) *r = phase * RealScalar(q1 * u);
     }
@@ -210,13 +210,13 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
     const RealScalar qMax = numext::maxi(numext::abs(numext::real(q)), numext::abs(numext::imag(q)));
     const Scalar qn = q / qMax;
     const RealScalar qnAbs = numext::sqrt(numext::abs2(qn));
-    m_c = 0;
+    m_c = Scalar(0);
     m_s = -qn / qnAbs;
-    if (r) *r = qMax * qnAbs;
+    if (r) *r = Scalar(qMax * qnAbs);
   } else if (q1 == RealScalar(0) && p1 >= negligible) {
     const bool negative = numext::real(p) < RealScalar(0);
     m_c = negative ? Scalar(-1) : Scalar(1);
-    m_s = 0;
+    m_s = Scalar(0);
     if (r) *r = negative ? Scalar(-p) : p;
   } else {
     makeGivensComplexScaled(p, q, r);
@@ -278,7 +278,7 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void JacobiRotation<Scalar>::makeGivensCompl
       Scaling::scale_to(pv, pv, pMax);
       phase = pv(0) / numext::abs(pv(0));
     }
-    m_c = numext::abs(pn) / u;
+    m_c = Scalar(numext::abs(pn) / u);
     m_s = -numext::conj(phase) * (qn / u);
     rs(0) = phase * RealScalar(q1 * u);
   }

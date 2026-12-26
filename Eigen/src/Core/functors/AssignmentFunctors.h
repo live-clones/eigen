@@ -42,6 +42,16 @@ struct assign_op {
 template <typename DstScalar>
 struct assign_op<DstScalar, void> {};
 
+#ifdef EIGEN_GPU_COMPILE_PHASE
+// std::complex<T>::operator=(T) is a host function, whose calls nvcc drops from device code.
+template <typename RealScalar>
+struct assign_op<std::complex<RealScalar>, RealScalar> {
+  EIGEN_DEVICE_FUNC constexpr void assignCoeff(std::complex<RealScalar>& a, const RealScalar& b) const {
+    a = std::complex<RealScalar>(b);
+  }
+};
+#endif
+
 template <typename DstScalar, typename SrcScalar>
 struct functor_traits<assign_op<DstScalar, SrcScalar>> {
   enum {

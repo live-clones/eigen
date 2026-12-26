@@ -1645,6 +1645,13 @@ struct etor_product_packet_impl<ColMajor, Dynamic, Lhs, Rhs, Packet, LoadMode> {
 template <int Mode, bool LhsIsTriangular, typename Lhs, bool LhsIsVector, typename Rhs, bool RhsIsVector>
 struct triangular_product_impl;
 
+// The vector kernel is host-only. In device code the matrix product, which is coefficient-based there, takes its place.
+#ifdef EIGEN_GPU_COMPILE_PHASE
+static constexpr bool kHasTriangularVectorKernel = false;
+#else
+static constexpr bool kHasTriangularVectorKernel = true;
+#endif
+
 template <int ProductOrder>
 struct diagonal_product_segment_impl;
 
@@ -1743,9 +1750,10 @@ struct generic_product_impl<Lhs, Rhs, TriangularShape, DenseShape, ProductTag>
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
 
   template <typename Dest>
-  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
-    triangular_product_impl<Lhs::Mode, true, typename Lhs::MatrixType, false, Rhs, Rhs::ColsAtCompileTime == 1>::run(
-        dst, lhs.nestedExpression(), rhs, alpha);
+  static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    triangular_product_impl<Lhs::Mode, true, typename Lhs::MatrixType, false, Rhs,
+                            kHasTriangularVectorKernel && Rhs::ColsAtCompileTime == 1>::run(dst, lhs.nestedExpression(),
+                                                                                            rhs, alpha);
   }
 };
 
@@ -1755,9 +1763,9 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, TriangularShape, ProductTag>
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
 
   template <typename Dest>
-  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
-    triangular_product_impl<Rhs::Mode, false, Lhs, Lhs::RowsAtCompileTime == 1, typename Rhs::MatrixType, false>::run(
-        dst, lhs, rhs.nestedExpression(), alpha);
+  static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    triangular_product_impl<Rhs::Mode, false, Lhs, kHasTriangularVectorKernel && Lhs::RowsAtCompileTime == 1,
+                            typename Rhs::MatrixType, false>::run(dst, lhs, rhs.nestedExpression(), alpha);
   }
 };
 
@@ -1975,7 +1983,7 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, SelfAdjointShape, ProductTag>
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
 
   template <typename Dest>
-  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+  static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     selfadjoint_product_impl<Lhs, 0, Lhs::RowsAtCompileTime == 1, typename Rhs::MatrixType, Rhs::Mode, false>::run(
         dst, lhs, rhs.nestedExpression(), alpha);
   }
@@ -2082,7 +2090,7 @@ template <typename View, typename Shape = typename evaluator_traits<View>::Shape
 struct densified_view_operand {
   using Scalar = typename View::Scalar;
   template <typename Dense>
-  static Scalar run(Dense& dense, const View& view) {
+  static EIGEN_DEVICE_FUNC Scalar run(Dense& dense, const View& view) {
     dense = view;
     return Scalar(1);
   }
@@ -2094,7 +2102,7 @@ struct densified_view_operand<View, SelfAdjointShape> {
   using BlasTraits = blas_traits<typename View::MatrixType>;
   static constexpr unsigned int UpLo = unsigned(int(View::Mode) & int(Upper | Lower));
   template <typename Dense>
-  static Scalar run(Dense& dense, const View& view) {
+  static EIGEN_DEVICE_FUNC Scalar run(Dense& dense, const View& view) {
     dense = BlasTraits::extract(view.nestedExpression())
                 .template conjugateIf<bool(BlasTraits::NeedToConjugate)>()
                 .template selfadjointView<UpLo>();
@@ -2120,7 +2128,7 @@ struct structured_view_product_impl<Lhs, Rhs, LhsShape, RhsShape, ProductTag, tr
   using RhsDenseType = typename Rhs::DenseMatrixType;
 
   template <typename Dest>
-  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+  static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     RhsDenseType rhsDense(rhs.rows(), rhs.cols());
     const Scalar factor = densified_view_operand<Rhs>::run(rhsDense, rhs);
     generic_product_impl<Lhs, RhsDenseType, LhsShape, DenseShape, ProductTag>::scaleAndAddTo(dst, lhs, rhsDense,
@@ -2136,7 +2144,7 @@ struct structured_view_product_impl<Lhs, Rhs, LhsShape, RhsShape, ProductTag, fa
   using LhsDenseType = typename Lhs::DenseMatrixType;
 
   template <typename Dest>
-  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+  static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     LhsDenseType lhsDense(lhs.rows(), lhs.cols());
     const Scalar factor = densified_view_operand<Lhs>::run(lhsDense, lhs);
     generic_product_impl<LhsDenseType, Rhs, DenseShape, RhsShape, ProductTag>::scaleAndAddTo(dst, lhsDense, rhs,

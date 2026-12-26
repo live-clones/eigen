@@ -139,6 +139,35 @@ struct selfadjoint_rank1_update<Scalar, Index, RowMajor, UpLo, ConjLhs, ConjRhs>
 template <typename MatrixType, typename OtherType, int UpLo, bool OtherIsVector = OtherType::IsVectorAtCompileTime>
 struct selfadjoint_product_selector;
 
+#ifdef EIGEN_GPU_COMPILE_PHASE
+// Device code cannot run the kernels of the host. It adds alpha * other * other^* to the triangle one coefficient at a
+// time.
+template <typename MatrixType, typename OtherType, int UpLo, bool OtherIsVector>
+struct selfadjoint_product_selector {
+  static EIGEN_DEVICE_FUNC void run(MatrixType& mat, const OtherType& other, const typename MatrixType::Scalar& alpha) {
+    using Scalar = typename MatrixType::Scalar;
+    if (internal::is_identically_zero(alpha) || internal::blas_traits<OtherType>::hasZeroScalarFactor(other)) return;
+    // A row vector u updates a 1x1 matrix by u u^*, and a larger matrix as the column u^T.
+    const bool transposed = OtherType::RowsAtCompileTime == 1 && mat.rows() != 1;
+    const Index size = mat.cols();
+    const Index depth = transposed ? 1 : other.cols();
+    eigen_assert((transposed ? other.cols() : other.rows()) == size);
+    if (depth == 0) return;  // alpha * 0 is NaN for an infinite alpha.
+    const internal::evaluator<OtherType> u(other);
+    for (Index j = 0; j < size; ++j) {
+      const Index end = (UpLo & Lower) ? size : j + 1;
+      for (Index i = (UpLo & Lower) ? j : 0; i < end; ++i) {
+        Scalar sum(0);
+        // No compound assignment: in device code, MSVC rejects it for std::complex. See arch/GPU/Complex.h.
+        for (Index k = 0; k < depth; ++k)
+          sum = sum + (transposed ? u.coeff(k, i) * numext::conj(u.coeff(k, j))
+                                  : u.coeff(i, k) * numext::conj(u.coeff(j, k)));
+        mat.coeffRef(i, j) = mat.coeff(i, j) + alpha * sum;
+      }
+    }
+  }
+};
+#else
 template <typename MatrixType, typename OtherType, int UpLo>
 struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, true> {
   static void run(MatrixType& mat, const OtherType& other, const typename MatrixType::Scalar& alpha) {
@@ -241,6 +270,8 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, false> {
                                                    mat.innerStride(), mat.outerStride(), actualAlpha, blocking);
   }
 };
+
+#endif  // EIGEN_GPU_COMPILE_PHASE
 
 // high level API
 

@@ -212,7 +212,7 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
       scaledCandidate && (numext::isfinite)(numext::real(c0)) && (numext::isfinite)(numext::imag(c0));
   if (scaledCandidate && !headIsFinite && numext::is_exactly_zero(numext::imag(c0)) &&
       (size() == 1 || numext::is_exactly_zero(tail.unwind().realView().cwiseAbs().maxCoeff()))) {
-    tau = RealScalar(0);
+    tau = Scalar(RealScalar(0));
     beta = numext::real(c0);
     essential.setZero();
     return;
@@ -225,7 +225,7 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
     const Accumulator tailMax =
         tailView.size() == 0 ? Accumulator(0) : Accumulator(tailComponents.cwiseAbs().maxCoeff());
     if (numext::is_exactly_zero(tailMax) && numext::is_exactly_zero(numext::imag(c0))) {
-      tau = RealScalar(0);
+      tau = Scalar(RealScalar(0));
       beta = numext::real(c0);
       essential.setZero();
       return;
@@ -237,7 +237,7 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
     const RealScalar realScale = RealScalar(scale);
     // A target that flushes this scale cannot form meaningful ratios from the entirely subnormal vector.
     if (scale < Accumulator(tol) && numext::is_exactly_zero(realScale + realScale)) {
-      tau = RealScalar(0);
+      tau = Scalar(RealScalar(0));
       beta = numext::real(c0);
       essential.setZero();
       return;

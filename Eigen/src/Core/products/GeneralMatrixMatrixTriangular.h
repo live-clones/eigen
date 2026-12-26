@@ -363,6 +363,25 @@ struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, fal
   }
 };
 
+#ifdef EIGEN_GPU_COMPILE_PHASE
+namespace internal {
+
+// The kernels are host-only, so device code computes one coefficient at a time.
+template <typename Lhs, typename Rhs>
+EIGEN_DEVICE_FUNC auto product_for_triangle(const Product<Lhs, Rhs>& prod, DenseShape, DenseShape) {
+  return prod.lhs().lazyProduct(prod.rhs());
+}
+
+// A structured factor has no lazyProduct().
+template <typename Lhs, typename Rhs, typename LhsShape, typename RhsShape>
+EIGEN_DEVICE_FUNC typename gemm_product_workspace<Product<Lhs, Rhs>>::type product_for_triangle(
+    const Product<Lhs, Rhs>& prod, LhsShape, RhsShape) {
+  return typename gemm_product_workspace<Product<Lhs, Rhs>>::type(prod);
+}
+
+}  // namespace internal
+#endif
+
 template <typename MatrixType_, unsigned int Mode_>
 template <typename ProductType>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename TriangularViewImpl<MatrixType_, Mode_, Dense>::TriangularViewType&
@@ -376,6 +395,20 @@ TriangularViewImpl<MatrixType_, Mode_, Dense>::_assignProduct(
     return derived();
   }
 
+#ifdef EIGEN_GPU_COMPILE_PHASE
+  using Lhs = internal::remove_all_t<typename ProductType::LhsNested>;
+  using Rhs = internal::remove_all_t<typename ProductType::RhsNested>;
+  using LhsShape = typename internal::evaluator_traits<Lhs>::Shape;
+  using RhsShape = typename internal::evaluator_traits<Rhs>::Shape;
+  if (internal::blas_traits<Lhs>::hasZeroScalarFactor(prod.lhs()) ||
+      internal::blas_traits<Rhs>::hasZeroScalarFactor(prod.rhs())) {
+    if (!beta) derived().setZero();
+  } else if (beta) {
+    derived() += alpha * internal::product_for_triangle(prod, LhsShape(), RhsShape());
+  } else {
+    derived() = alpha * internal::product_for_triangle(prod, LhsShape(), RhsShape());
+  }
+#else
   // The rank-k and rank-1 kernels below update a square triangle.
   if (derived().rows() != derived().cols()) {
     const typename internal::gemm_product_workspace<ProductType>::type tmp(alpha * prod);
@@ -391,6 +424,7 @@ TriangularViewImpl<MatrixType_, Mode_, Dense>::_assignProduct(
                                                                                                  .nestedExpression()
                                                                                                  .const_cast_derived(),
                                                                                              prod, alpha, beta);
+#endif
 
   return derived();
 }

@@ -382,7 +382,7 @@ EIGEN_DEVICE_FUNC void tridiagonalization_inplace_unblocked(MatrixType& matA, Co
         .template selfadjointView<Lower>()
         .rankUpdate(matA.col(i).tail(remainingSize), hCoeffs.tail(remainingSize), Scalar(-1));
 
-    matA.col(i).coeffRef(i + 1) = beta;
+    matA.col(i).coeffRef(i + 1) = Scalar(beta);
     hCoeffs.coeffRef(i) = h;
   }
 }

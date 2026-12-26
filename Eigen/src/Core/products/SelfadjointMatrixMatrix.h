@@ -378,6 +378,30 @@ product_selfadjoint_matrix<Scalar, Index, LhsStorageOrder, false, ConjugateLhs, 
 
 namespace internal {
 
+// The coefficients of one factor of a self-adjoint product. Mode is 0 for the dense factor, and otherwise tells which
+// triangle of xpr is stored. The scalar factor of xpr is left out: it scales the mirrored triangle unconjugated.
+template <typename Xpr, int Mode>
+class selfadjoint_product_factor {
+  using BlasTraits = blas_traits<Xpr>;
+  using ActualType = typename BlasTraits::ExtractType;
+  using Scalar = typename Xpr::Scalar;
+
+ public:
+  EIGEN_DEVICE_FUNC explicit selfadjoint_product_factor(const Xpr& xpr)
+      : m_actual(BlasTraits::extract(xpr)), m_evaluator(m_actual) {}
+
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar coeff(Index row, Index col) const {
+    const bool mirrored = Mode != 0 && ((Mode & Upper) == Upper ? row > col : row < col);
+    const Scalar value = mirrored ? m_evaluator.coeff(col, row) : m_evaluator.coeff(row, col);
+    if (Mode != 0 && row == col) return Scalar(numext::real(value));
+    return mirrored != bool(BlasTraits::NeedToConjugate) ? numext::conj(value) : value;
+  }
+
+ private:
+  add_const_on_value_type_t<ActualType> m_actual;
+  evaluator<remove_all_t<ActualType>> m_evaluator;
+};
+
 template <typename Lhs, int LhsMode, typename Rhs, int RhsMode>
 struct selfadjoint_product_impl<Lhs, LhsMode, false, Rhs, RhsMode, false> {
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
@@ -395,7 +419,7 @@ struct selfadjoint_product_impl<Lhs, LhsMode, false, Rhs, RhsMode, false> {
   };
 
   template <typename Dest>
-  static void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha) {
+  static EIGEN_DEVICE_FUNC void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha) {
     EIGEN_INTERNAL_ASSERT_SAME_ROWS(dst, a_lhs);
     EIGEN_INTERNAL_ASSERT_SAME_COLS(dst, a_rhs);
 
@@ -405,10 +429,30 @@ struct selfadjoint_product_impl<Lhs, LhsMode, false, Rhs, RhsMode, false> {
     // Empty product, return early.  Otherwise, we get `nullptr` use errors below when we try to access
     // coeffRef(0,0).
     if (a_lhs.size() == 0 || a_rhs.size() == 0) return;
+#ifdef EIGEN_GPU_COMPILE_PHASE
+    run_coeff_based(dst, a_lhs, a_rhs, alpha);
+#else
     run_packed(dst, a_lhs, a_rhs, alpha);
+#endif
   }
 
  private:
+  // The product in device code, which cannot run the packed kernel.
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC void run_coeff_based(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha) {
+    const Scalar actualAlpha = combine_scalar_factors(alpha, a_lhs, a_rhs);
+    const selfadjoint_product_factor<Lhs, LhsMode> lhs(a_lhs);
+    const selfadjoint_product_factor<Rhs, RhsMode> rhs(a_rhs);
+    for (Index j = 0; j < a_rhs.cols(); ++j) {
+      for (Index i = 0; i < a_lhs.rows(); ++i) {
+        Scalar sum(0);
+        // No compound assignment: in device code, MSVC rejects it for std::complex. See arch/GPU/Complex.h.
+        for (Index k = 0; k < a_lhs.cols(); ++k) sum = sum + lhs.coeff(i, k) * rhs.coeff(k, j);
+        dst.coeffRef(i, j) = dst.coeff(i, j) + actualAlpha * sum;
+      }
+    }
+  }
+
   template <typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
   static void run_packed(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha) {
     run_on_plain_copy(dst, [&](auto& plain) { run_packed(plain, a_lhs, a_rhs, alpha); });

@@ -366,12 +366,15 @@ namespace internal {
 template <int Mode, bool LhsIsTriangular, typename Lhs, typename Rhs>
 struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
   template <typename Dest>
-  static void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
+  static EIGEN_DEVICE_FUNC void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
     using Scalar = typename Dest::Scalar;
 
     if (a_lhs.rows() == 0 || a_lhs.cols() == 0 || a_rhs.cols() == 0) return;
     if (is_identically_zero(alpha)) return;
     if (triangular_product_zero_scale<Mode, LhsIsTriangular>(dst, a_lhs, a_rhs, alpha)) return;
+#ifdef EIGEN_GPU_COMPILE_PHASE
+    run_coeff_based(dst, a_lhs, a_rhs, alpha);
+#else
     // Reuse GEMM's generic crossover: below it, packing costs more than a coefficient-based product.
     if (a_lhs.rows() + a_lhs.cols() + a_rhs.cols() < EIGEN_GEMM_TO_COEFFBASED_THRESHOLD) {
       constexpr bool lower = (Mode & Lower) != 0;
@@ -396,9 +399,36 @@ struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
       return;
     }
     run_packed(dst, a_lhs, a_rhs, alpha);
+#endif
   }
 
  private:
+  // The product in device code, which cannot run the packed kernel. It uses no compound assignment, because MSVC
+  // rejects that for std::complex in device code; see arch/GPU/Complex.h.
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC void run_coeff_based(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs,
+                                                const typename Dest::Scalar& alpha) {
+    using Scalar = typename Dest::Scalar;
+    constexpr bool prefix = ((Mode & Lower) != 0) == LhsIsTriangular;
+    constexpr bool implicitDiag = (Mode & (UnitDiag | ZeroDiag)) != 0;
+    const evaluator<Lhs> lhs(a_lhs);
+    const evaluator<Rhs> rhs(a_rhs);
+    const Index depth = a_lhs.cols();
+    for (Index j = 0; j < a_rhs.cols(); ++j) {
+      for (Index i = 0; i < a_lhs.rows(); ++i) {
+        const Index diagonal = LhsIsTriangular ? i : j;
+        const Index begin = prefix ? 0 : diagonal + Index(implicitDiag);
+        const Index end = prefix ? (numext::mini)(depth, diagonal + Index(!implicitDiag)) : depth;
+        Scalar sum(0);
+        for (Index k = begin; k < end; ++k) sum = sum + lhs.coeff(i, k) * rhs.coeff(k, j);
+        EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) != 0) {
+          if (diagonal < depth) sum = sum + (LhsIsTriangular ? rhs.coeff(i, j) : lhs.coeff(i, j));
+        }
+        dst.coeffRef(i, j) = dst.coeff(i, j) + alpha * sum;
+      }
+    }
+  }
+
   template <typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
   static void run_packed(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
     run_on_plain_copy(dst, [&](auto& plain) { run_packed(plain, a_lhs, a_rhs, alpha); });

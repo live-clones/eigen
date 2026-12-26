@@ -186,6 +186,148 @@ struct scaled_selfadjoint_diagonal_product {
   }
 };
 
+// The device multiplies coefficient by coefficient at every size, where the host packs for Size = 9.
+template <typename Scalar, int Order, int Size = 9>
+struct triangular_products {
+  EIGEN_DEVICE_FUNC void operator()(int i, const Scalar* in, Scalar* out) const {
+    using namespace Eigen;
+    using Mat = Matrix<Scalar, Size, Size, Order>;
+    using Vec = Matrix<Scalar, Size, 1>;
+    using DynamicMat = Matrix<Scalar, Dynamic, Dynamic, Order>;
+    using DynamicVec = Matrix<Scalar, Dynamic, 1>;
+    const Map<const Mat> a(in + i), b(in + i + 1);
+    const Map<const Vec> x(in + i + 2);
+    const Scalar s = in[i];
+    Map<Mat> r0(out + 512 * i), r1(r0.data() + a.size()), r2(r1.data() + a.size());
+    Map<Vec> v0(r2.data() + a.size()), v1(v0.data() + Size), v2(v1.data() + Size), v3(v2.data() + Size);
+
+    r0.noalias() = a.template triangularView<Lower>() * b;
+    r0 -= (a.adjoint().template triangularView<StrictlyLower>() * b.conjugate()) * s;
+    r1.noalias() = b * (s * a).template triangularView<UnitUpper>();
+    r1.noalias() += Map<const DynamicMat>(b.data(), Size, Size) *
+                    Map<const DynamicMat>(a.data(), Size, Size).template triangularView<Upper>();
+    r2 = a.template triangularView<Lower>() * b.template triangularView<Upper>();
+    r2 += a.template triangularView<UnitLower>() * b.template selfadjointView<Upper>();
+    r2 += b.template selfadjointView<Lower>() * a.template triangularView<Upper>();
+
+    v0.noalias() = a.template triangularView<Upper>() * x;
+    v1.noalias() = (s * a).template triangularView<UnitLower>() * b.row(1).adjoint();
+    v2.transpose().noalias() = x.adjoint() * a.template triangularView<Lower>();
+    Map<DynamicVec>(v3.data(), Size).noalias() =
+        Map<const DynamicMat>(a.data(), Size, Size).template triangularView<Lower>() *
+        Map<const DynamicVec>(x.data(), Size);
+  }
+};
+
+template <typename Scalar, int Order, int Size = 9>
+struct selfadjoint_products {
+  EIGEN_DEVICE_FUNC void operator()(int i, const Scalar* in, Scalar* out) const {
+    using namespace Eigen;
+    using Mat = Matrix<Scalar, Size, Size, Order>;
+    using Vec = Matrix<Scalar, Size, 1>;
+    using DynamicMat = Matrix<Scalar, Dynamic, Dynamic, Order>;
+    using DynamicVec = Matrix<Scalar, Dynamic, 1>;
+    const Map<const Mat> a(in + i), b(in + i + 1);
+    const Map<const Vec> x(in + i + 2);
+    const Scalar s = in[i];
+    Map<Mat> r0(out + 512 * i), r1(r0.data() + a.size()), r2(r1.data() + a.size());
+    Map<Vec> v0(r2.data() + a.size()), v1(v0.data() + Size), v2(v1.data() + Size), v3(v2.data() + Size);
+
+    r0.noalias() = a.template selfadjointView<Lower>() * b;
+    r0 -= (a.adjoint().template selfadjointView<Lower>() * b.conjugate()) * s;
+    r1.noalias() = b * (s * a).template selfadjointView<Upper>();
+    r1.noalias() += Map<const DynamicMat>(b.data(), Size, Size) *
+                    Map<const DynamicMat>(a.data(), Size, Size).template selfadjointView<Lower>();
+    r2 = a.template selfadjointView<Lower>() * b.template selfadjointView<Upper>();
+
+    v0.noalias() = a.template selfadjointView<Upper>() * x;
+    v1.noalias() = (s * a).template selfadjointView<Lower>() * b.row(1).adjoint();
+    v2.transpose().noalias() = x.adjoint() * a.template selfadjointView<Lower>();
+    Map<Matrix<Scalar, 1, Dynamic>>(v3.data(), Size).noalias() =
+        Map<const DynamicVec>(x.data(), Size).transpose() *
+        Map<const DynamicMat>(a.data(), Size, Size).template selfadjointView<Upper>();
+  }
+};
+
+// The device solves one coefficient at a time, where the host runs its kernels for Size = 9.
+template <typename Scalar, int Order, int Size = 9>
+struct triangular_solves {
+  EIGEN_DEVICE_FUNC void operator()(int i, const Scalar* in, Scalar* out) const {
+    using namespace Eigen;
+    using Mat = Matrix<Scalar, Size, Size, Order>;
+    using Vec = Matrix<Scalar, Size, 1>;
+    using DynamicMat = Matrix<Scalar, Dynamic, Dynamic, Order>;
+    using DynamicVec = Matrix<Scalar, Dynamic, 1>;
+    Mat a = Map<const Mat>(in + i);
+    a.diagonal().array() += Scalar(Size);
+    const Map<const Mat> b(in + i + 1);
+    const Map<const Vec> x(in + i + 2);
+    const Scalar s = in[i];
+    Map<Mat> r0(out + 512 * i), r1(r0.data() + a.size()), r2(r1.data() + a.size()), r3(r2.data() + a.size());
+    Map<Vec> v0(r3.data() + a.size()), v1(v0.data() + Size), v2(v1.data() + Size);
+
+    r0 = a.template triangularView<Lower>().solve(b);
+    r1 = a.adjoint().template triangularView<Lower>().template solve<OnTheRight>(b);
+    r2 = (s * a).template triangularView<UnitUpper>().solve(b);
+    r3 = b;
+    Map<const DynamicMat>(a.data(), Size, Size)
+        .template triangularView<Upper>()
+        .template solveInPlace<OnTheRight>(Map<DynamicMat>(r3.data(), Size, Size));
+
+    v0 = a.template triangularView<Upper>().solve(x);
+    v1.transpose() = x.transpose();
+    a.template triangularView<UnitLower>().template solveInPlace<OnTheRight>(v1.transpose());
+    v2 = x;
+    Map<const DynamicMat>(a.data(), Size, Size)
+        .template triangularView<Lower>()
+        .solveInPlace(Map<DynamicVec>(v2.data(), Size));
+
+    // A fixed-size vector of up to 8 coefficients is solved by the unrolled solver.
+    Map<Matrix<Scalar, 1, 4>> v3(v2.data() + Size);
+    v3 = x.template head<4>().transpose();
+    a.template topLeftCorner<4, 4>().template triangularView<Upper>().template solveInPlace<OnTheRight>(v3);
+    // These views have no linear access.
+    a.template topLeftCorner<4, 4>().template triangularView<Lower>().template solveInPlace<OnTheRight>(
+        v3.colwise().reverse());
+    Map<Matrix<Scalar, 4, 1>> v4(v3.data() + 4);
+    v4 = x.template tail<4>();
+    a.template topLeftCorner<4, 4>().template triangularView<Upper>().solveInPlace(v4.rowwise().reverse());
+  }
+};
+
+template <typename Scalar, int Order, int Size = 9>
+struct triangular_updates {
+  EIGEN_DEVICE_FUNC void operator()(int i, const Scalar* in, Scalar* out) const {
+    using namespace Eigen;
+    using Mat = Matrix<Scalar, Size, Size, Order>;
+    using Vec = Matrix<Scalar, Size, 1>;
+    using DynamicMat = Matrix<Scalar, Dynamic, Dynamic, Order>;
+    const Map<const Mat> a(in + i), b(in + i + 1);
+    const Map<const Vec> x(in + i + 2);
+    const Scalar s = in[i];
+    Map<Mat> r0(out + 512 * i), r1(r0.data() + a.size()), r2(r1.data() + a.size()), r3(r2.data() + a.size());
+
+    r0.setZero();
+    r0.template selfadjointView<Lower>().rankUpdate(x, s);
+    r0.template selfadjointView<Upper>().rankUpdate(s * b.row(1));
+    r1.setZero();
+    r1.template selfadjointView<Upper>().rankUpdate(a.adjoint(), s);
+    Map<DynamicMat>(r1.data(), Size, Size)
+        .template selfadjointView<Lower>()
+        .rankUpdate(Map<const DynamicMat>(b.data(), Size, Size));
+    r2.setZero();
+    r2.template triangularView<Lower>() = a * b;
+    r2.template triangularView<StrictlyUpper>() += s * a * b.adjoint();
+    r3.setZero();
+    r3.template triangularView<Upper>() = x * b.row(0);
+    r3.template triangularView<Lower>() -= x * (s * x).adjoint();
+    r3.template triangularView<Upper>() += a.template triangularView<Lower>() * b;
+    r3.template triangularView<StrictlyLower>() -= s * (a * b.template triangularView<UnitUpper>());
+    r3.template selfadjointView<Lower>().rankUpdate(b.template leftCols<Dynamic>(0),
+                                                    Scalar(NumTraits<Scalar>::infinity()));
+  }
+};
+
 struct make_householder_small_tail {
   EIGEN_DEVICE_FUNC void operator()(int i, const float* /*in*/, float* out) const {
     Eigen::Vector3f vector;
@@ -212,6 +354,43 @@ struct make_householder_complex_zero_tail {
     out[3 * i] = tau;
     out[3 * i + 1] = std::complex<float>(beta, 0.0f);
     out[3 * i + 2] = essential[0];
+  }
+};
+
+// Assigns real values to complex destinations, whose previous content must not survive.
+struct real_to_complex_assignment {
+  EIGEN_DEVICE_FUNC void operator()(int i, const std::complex<float>* in, std::complex<float>* out) const {
+    using namespace Eigen;
+    using Scalar = std::complex<float>;
+    const Map<const Vector4cf> x(in + i);
+    Map<Matrix<Scalar, 4, 7>> res(out + 28 * i);
+    res.setConstant(Scalar(5.f, 5.f));
+    res.col(0) = x.real();
+    res.col(1) = x.cwiseAbs2();
+    res.block<2, 1>(0, 2).noalias() = x.head<2>().real();
+
+    // A zero tail and a real head give tau = 0, also for an infinite head.
+    Vector3cf vector(Scalar(numext::real(in[i])), Scalar(0), Scalar(0));
+    Vector2cf essential;
+    float beta;
+    vector.makeHouseholder(essential, res(0, 3), beta);
+    res(1, 3) = Scalar(beta);
+    vector[0] = Scalar(NumTraits<float>::infinity());
+    vector.makeHouseholder(essential, res(2, 3), beta);
+
+    // Zero, dominated and subnormal arguments take different branches. All results are O(1), so that the comparison of
+    // the whole output sees an error in any of them.
+    const Scalar p[] = {Scalar(0), x[0], 1e-3f * x[0], 1e-39f * x[0]};
+    const Scalar q[] = {x[1], Scalar(0), x[1], x[1]};
+    JacobiRotation<Scalar> rot;
+    for (int k = 0; k < 4; ++k) {
+      rot.c() = rot.s() = Scalar(5.f, 5.f);
+      rot.makeGivens(p[k], q[k], &res(k, 5));
+      res(k, 4) = rot.c() + rot.s();
+      rot.c() = rot.s() = Scalar(5.f, 5.f);
+      rot.makeJacobi(numext::real(x[k]), x[0], numext::imag(x[k]));
+      res(k, 6) = rot.c() + rot.s();
+    }
   }
 };
 
@@ -1175,6 +1354,15 @@ EIGEN_DECLARE_TEST(gpu_basic) {
   CALL_SUBTEST(run_and_compare_to_gpu(scaled_selfadjoint_diagonal_product<RowMajor>(), nthreads, cfin, cfout));
   CALL_SUBTEST(run_and_compare_to_gpu(scaled_selfadjoint_diagonal_product<ColMajor>(), nthreads, cfin, cfout));
 
+  CALL_SUBTEST((run_and_compare_to_gpu(triangular_products<float, ColMajor>(), nthreads, in, out)));
+  CALL_SUBTEST((run_and_compare_to_gpu(triangular_products<std::complex<float>, RowMajor>(), nthreads, cfin, cfout)));
+  CALL_SUBTEST((run_and_compare_to_gpu(selfadjoint_products<float, ColMajor>(), nthreads, in, out)));
+  CALL_SUBTEST((run_and_compare_to_gpu(selfadjoint_products<std::complex<float>, RowMajor>(), nthreads, cfin, cfout)));
+  CALL_SUBTEST((run_and_compare_to_gpu(triangular_solves<float, ColMajor>(), nthreads, in, out)));
+  CALL_SUBTEST((run_and_compare_to_gpu(triangular_solves<std::complex<float>, RowMajor>(), nthreads, cfin, cfout)));
+  CALL_SUBTEST((run_and_compare_to_gpu(triangular_updates<float, ColMajor>(), nthreads, in, out)));
+  CALL_SUBTEST((run_and_compare_to_gpu(triangular_updates<std::complex<float>, RowMajor>(), nthreads, cfin, cfout)));
+
   CALL_SUBTEST(run_and_compare_to_gpu(diagonal<Matrix3f, Vector3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(diagonal<Matrix4f, Vector4f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(structured_copies(), nthreads, in, out));
@@ -1191,9 +1379,15 @@ EIGEN_DECLARE_TEST(gpu_basic) {
 
   CALL_SUBTEST(run_and_compare_to_gpu(eigenvalues_direct<Matrix3f>(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(eigenvalues_direct<Matrix2f>(), nthreads, in, out));
+#if EIGEN_COMP_NVCC && !EIGEN_COMP_MSVC
+  // The solver instantiates a call to a host function that it never reaches, which other device compilers reject. MSVC
+  // rejects the operator += between complex values in the rank-2 update.
+  CALL_SUBTEST(run_and_compare_to_gpu(eigenvalues<Matrix3cf>(), nthreads, cfin, cfout));
+#endif
 
   // Test std::complex.
   CALL_SUBTEST(run_and_compare_to_gpu(complex_operators<Vector3cf>(), nthreads, cfin, cfout));
+  CALL_SUBTEST(run_and_compare_to_gpu(real_to_complex_assignment(), nthreads, cfin, cfout));
   CALL_SUBTEST(run_and_compare_to_gpu(complex_internal_operators<std::complex<float>>(), nthreads, cfin, cfout));
   CALL_SUBTEST(test_with_infs_nans(complex_sqrt<Vector3cf>(), nthreads, cfin, cfout));
 
