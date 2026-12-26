@@ -572,6 +572,16 @@ void test_ksum_hermitian_gate(Index n1, Index n2) {
   check_ksum_solves(Hdiag, H2);
 }
 
+// The Hermitian factor c [1 1; 1 1] has the eigenvalue 2c, which overflows for c = 0.9 highest.
+template <typename = void>
+void test_ksum_overflowing_eigenvalue() {
+  const MatrixXd A = MatrixXd::Constant(2, 2, 0.9 * NumTraits<double>::highest()), B = MatrixXd::Identity(2, 2);
+  const BartelsStewart<KroneckerSum<MatrixXd, MatrixXd>> solver(makeKroneckerSum(A, B));
+  VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+  const VectorXd x = solver.solve(VectorXd::Ones(4));
+  VERIFY(x.array().isNaN().all());
+}
+
 // The eigenvalues are the pairwise sums, in Kronecker order.
 template <typename Scalar>
 void test_ksum_eigenvalues(Index n1, Index n2) {
@@ -765,6 +775,7 @@ EIGEN_DECLARE_TEST(structured_kronecker_sum) {
     CALL_SUBTEST_1((test_ksum_product<double>(3, 4)));
     CALL_SUBTEST_1((test_ksum_product<double>(1, 1)));
     CALL_SUBTEST_1(test_ksum_fixed<>());
+    CALL_SUBTEST_3(test_ksum_overflowing_eigenvalue<>());
     CALL_SUBTEST_1(test_ksum_dimension_overflow<>());
     CALL_SUBTEST_5((test_ksum_product<float>(4, 3)));
     CALL_SUBTEST_6((test_ksum_product<std::complex<double>>(3, 3)));

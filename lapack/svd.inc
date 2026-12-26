@@ -19,14 +19,16 @@
 
 namespace {
 // Writes the singular values of `svd` to s, U to u and V^H to vt, skipping a null destination, and returns INFO.
-// Eigen's SVDs fill no output for a non-finite A (InvalidInput) or after a numerical failure (NumericalIssue).
+// Eigen's SVDs fill no output for a non-finite A (InvalidInput) or after a breakdown (NumericalIssue).
 // Reference xGESDD and xGESVD scale an Inf in A into NaN singular values, with finite but meaningless vectors, and
 // return INFO = 0. Here NaN goes to every requested output instead, so that no vector reads as a result. INFO = 1
 // reports a failure other than a non-finite A, as INFO > 0 reports a failure to converge in the reference.
 template <typename SVD>
 EIGEN_BLAS_INT store_svd(const SVD &svd, EIGEN_BLAS_INT diag_size, RealScalar *s, Scalar *u, EIGEN_BLAS_INT ldu,
                          Scalar *vt, EIGEN_BLAS_INT ldvt) {
-  const Eigen::ComputationInfo status = svd.info();
+  // An overflowing singular value counts as success: it is returned as infinity, and U and V^H are filled.
+  const bool overflowed = svd.info() == Eigen::NumericalIssue && !svd.singularValues().allFinite();
+  const Eigen::ComputationInfo status = overflowed ? Eigen::Success : svd.info();
   const bool unfilled = status != Eigen::Success && status != Eigen::NoConvergence;
   const Scalar nan(Eigen::NumTraits<RealScalar>::quiet_NaN());
   if (unfilled)

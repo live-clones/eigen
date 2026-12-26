@@ -454,7 +454,7 @@ BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::compute_with_small_svd
   // JacobiSVD zeroes the values and the count for an invalid input, which must not leave stale ones here.
   m_singularValues = smallSvd.singularValues();
   m_nonzeroSingularValues = smallSvd.nonzeroSingularValues();
-  if (m_info == Success || m_info == NoConvergence) {
+  if (m_info != InvalidInput) {
     if (computeU() && !lendU) m_matrixU = smallSvd.matrixU();
     if (computeV() && !lendV) m_matrixV = smallSvd.matrixV();
   }
@@ -515,9 +515,14 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
   m_impl.splitNegligibleSuperdiagonal(diagSize());
   m_impl.divide(0, diagSize() - 1, 0, 0, 0);
   m_info = m_impl.info();
+  // In Eigen::half, the secular equation can produce infinities and NaNs.
+  if (m_info == Success && !m_impl.computed().diagonal().allFinite()) m_info = NumericalIssue;
   m_numIters = m_impl.numIters();
   if (m_info != Success && m_info != NoConvergence) {
+    // No singular value is known. Zeros keep this apart from the NumericalIssue of an overflow.
     m_isInitialized = true;
+    m_nonzeroSingularValues = 0;
+    m_singularValues.setZero();
     return *this;
   }
 
@@ -533,6 +538,7 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
   // Unscaling with maxCoeff keeps singular values that land in the subnormal range under FTZ. The count follows it, as
   // a value above the smallest normal number in the scaled frame can unscale to exactly 0.
   internal::safe_scaling<RealScalar>::unscale_in_place(m_singularValues, maxCoeff, factors);
+  if (m_info == Success && !m_singularValues.allFinite()) m_info = NumericalIssue;
   m_nonzeroSingularValues = internal::count_nonzero_singular_values(m_singularValues);
 
   //**** step 4 - Finalize unitaries U and V
@@ -645,6 +651,7 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
     m_info = smallSvd.info();
     if (m_info == Success || m_info == NoConvergence) {
       internal::safe_scaling<RealScalar>::unscale_to(m_singularValues, smallSvd.singularValues(), maxCoeff, factors);
+      if (m_info == Success && !m_singularValues.allFinite()) m_info = NumericalIssue;
       // The count follows the unscaling: a value that is nonzero in the scaled frame can unscale to exactly 0.
       m_nonzeroSingularValues = internal::count_nonzero_singular_values(m_singularValues);
       if (computeU()) m_matrixU = smallSvd.matrixU();
@@ -673,9 +680,13 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
   m_impl.splitNegligibleSuperdiagonal(n);
   m_impl.divide(0, n - 1, 0, 0, 0);
   m_info = m_impl.info();
+  // In Eigen::half, the secular equation can produce infinities and NaNs.
+  if (m_info == Success && !m_impl.computed().diagonal().allFinite()) m_info = NumericalIssue;
   m_numIters = m_impl.numIters();
   if (m_info != Success && m_info != NoConvergence) {
     m_isInitialized = true;
+    m_nonzeroSingularValues = 0;
+    m_singularValues.setZero();
     return *this;
   }
 
@@ -691,6 +702,7 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
   // Unscaling with maxCoeff keeps singular values that land in the subnormal range under FTZ. The count follows it, as
   // a value above the smallest normal number in the scaled frame can unscale to exactly 0.
   internal::safe_scaling<RealScalar>::unscale_in_place(m_singularValues, maxCoeff, factors);
+  if (m_info == Success && !m_singularValues.allFinite()) m_info = NumericalIssue;
   m_nonzeroSingularValues = internal::count_nonzero_singular_values(m_singularValues);
 
   //**** Copy U and V directly (no Householder to apply).

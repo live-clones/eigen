@@ -131,7 +131,8 @@ typename internal::umeyama_transform_matrix_type<Derived, OtherDerived>::type um
   TransformationMatrixType Rt = TransformationMatrixType::Identity(m + 1, m + 1);
 
   // A sigma that is not finite has no SVD: JacobiSVD reports InvalidInput and leaves U and V unwritten.
-  if (svd.info() != Success) {
+  // NumericalIssue, an overflowing singular value, leaves U and V accurate.
+  if (svd.info() != Success && svd.info() != NumericalIssue) {
     Rt.topRows(m).setConstant(NumTraits<Scalar>::quiet_NaN());
     return Rt;
   }

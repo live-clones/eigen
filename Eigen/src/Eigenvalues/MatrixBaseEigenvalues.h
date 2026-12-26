@@ -154,7 +154,8 @@ SelfAdjointView<MatrixType, UpLo>::operatorNorm() const {
   const RealScalar maxCoeff = internal::safe_scaling<RealScalar>::max_abs_component(thisAsMatrix);
   if (!(numext::isfinite)(maxCoeff)) return maxCoeff;
   SelfAdjointEigenSolver<PlainObject> solver(thisAsMatrix, EigenvaluesOnly);
-  if (solver.info() != Success) return NumTraits<RealScalar>::quiet_NaN();
+  // NumericalIssue is an overflowing eigenvalue, whose infinity is the norm.
+  if (solver.info() == NoConvergence) return NumTraits<RealScalar>::quiet_NaN();
   return solver.eigenvalues().cwiseAbs().maxCoeff();
 }
 

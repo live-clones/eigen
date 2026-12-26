@@ -88,6 +88,7 @@ Bug fixes:
 - In HIP device code, `expm1` of `-0` returned `+0`, and `log1p` of a `double` returned `+0` for `-0` and for the smallest subnormal of either sign, as the device math library of ROCm 7.2 does. Both now return these arguments unchanged, in `numext` and in the GPU packet operations [!3817]
 - `lpNorm<p>()` for `p >= 3` returned `inf` or 0 for finite input when the sum of the `p`-th powers overflowed or underflowed, as `Vector2f(1e4, 1e4).lpNorm<10>()` did; it now rescales such input [#3428, !3857]
 - With AVX but not AVX2, clang 19 and later under `-ffast-math` turned ordinary values into NaN in packet conversions from `float` to `bfloat16`, and so in the vectorized `bfloat16` operations that round their result back, such as `+`, `*`, `/` and the math functions [!3872]
+- `JacobiSVD`, `BDCSVD` and `SelfAdjointEigenSolver` reported `Success` when a singular value or eigenvalue of a finite matrix overflowed to infinity; they now report `NumericalIssue`, with the singular vectors, eigenvectors and finite values as before. `computeFromTridiagonal()` reports the same instead of `NoConvergence`, and `BartelsStewart` passes the status on and returns NaN [#3232, !3859]
 
 Breaking changes:
 - Assigning a sparse matrix, vector or expression to a writable `Ref<SparseMatrix>` or `Ref<SparseVector>` no longer compiles. It rebound the `Ref` to the source instead of writing through it, so the referenced matrix kept its values, and the `Ref` dangled once a temporary source was destroyed. Assigning a `Ref` of the same type still rebinds it [!3696]

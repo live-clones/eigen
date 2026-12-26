@@ -409,7 +409,16 @@ class SelfAdjointEigenSolver {
 
   /** \brief Reports whether previous computation was successful.
    *
-   * \returns \c Success if computation was successful, \c NoConvergence otherwise.
+   * \returns
+   * - \c Success if computation was successful;
+   * - \c NoConvergence if the iteration did not converge or the input has an infinite or NaN coefficient; the
+   *   eigenvalues are then NaN and the eigenvectors are not available;
+   * - \c NumericalIssue if an eigenvalue of the finite input overflows the real scalar type. eigenvalues() then holds
+   *   an infinity; the finite eigenvalues and the eigenvectors are as accurate as with \c Success. The eigenvectors of
+   *   equal infinities are in no particular order.
+   *   GeneralizedSelfAdjointEigenSolver also reports it, without a usable result, if B is not positive definite.
+   *
+   * computeDirect() does not validate non-finite input, see there.
    */
   EIGEN_DEVICE_FUNC ComputationInfo info() const {
     eigen_assert(m_isInitialized && "SelfAdjointEigenSolver is not initialized.");
@@ -546,10 +555,13 @@ EIGEN_DEVICE_FUNC SelfAdjointEigenSolver<MatrixType>& SelfAdjointEigenSolver<Mat
 
   // Scale back the eigenvalues.
   internal::safe_scaling<RealScalar>::unscale_in_place(m_eivalues, maxCoeff, factors);
-  if (m_info != Success) m_eivalues.setConstant(NumTraits<RealScalar>::quiet_NaN());
+  if (m_info != Success)
+    m_eivalues.setConstant(NumTraits<RealScalar>::quiet_NaN());
+  else if (!m_eivalues.allFinite())
+    m_info = NumericalIssue;  // The input is finite: an eigenvalue exceeds highest().
 
   m_isInitialized = true;
-  m_eigenvectorsOk = computeEigenvectors && m_info == Success;
+  m_eigenvectorsOk = computeEigenvectors && m_info != NoConvergence;
   return *this;
 }
 
@@ -581,10 +593,13 @@ SelfAdjointEigenSolver<MatrixType>& SelfAdjointEigenSolver<MatrixType>::computeF
   // precision when the tridiagonal entries span a wide range of magnitudes.
   m_info =
       internal::computeFromTridiagonal_impl<true>(m_eivalues, m_subdiag, m_maxIterations, computeEigenvectors, m_eivec);
-  if (m_info != Success) m_eivalues.setConstant(NumTraits<RealScalar>::quiet_NaN());
+  if (m_info != Success)
+    m_eivalues.setConstant(NumTraits<RealScalar>::quiet_NaN());
+  else if (!m_eivalues.allFinite())
+    m_info = NumericalIssue;  // The input is finite: an eigenvalue exceeds highest().
 
   m_isInitialized = true;
-  m_eigenvectorsOk = computeEigenvectors && m_info == Success;
+  m_eigenvectorsOk = computeEigenvectors && m_info != NoConvergence;
   return *this;
 }
 
@@ -646,19 +661,33 @@ EIGEN_DEVICE_FUNC ComputationInfo computeFromTridiagonal_impl(DiagType& diag, Su
     }
   };
 
-  // For per-block scaling, track the currently scaled block and its scale factor.
-  // When the outer loop identifies a block outside the scaled region, unscale the old
-  // block and scale the new one. This keeps the same outer loop structure (one QR step
-  // per iteration) while ensuring each block is processed in scaled coordinates.
-  Index scaled_start = -1, scaled_end = -1;
-  RealScalar block_norm = RealScalar(0);
-  safe_scaling_factors<RealScalar> blockFactors;
-  const auto restore_block = [&]() {
-    if (scaled_start < 0) return;
-    auto diagonal = diag.segment(scaled_start, scaled_end - scaled_start + 1);
-    auto offDiagonal = subdiag.segment(scaled_start, scaled_end - scaled_start);
-    safe_scaling<RealScalar>::unscale_in_place(diagonal, block_norm, blockFactors);
-    safe_scaling<RealScalar>::unscale_in_place(offDiagonal, block_norm, blockFactors);
+  // For per-block scaling, iterate on each unreduced block scaled to O(1). A block that splits off from another one,
+  // its parent, is restored to the coordinates of the parent, and the parent to those of T only after all of it
+  // converged: an unconverged block near highest() could overflow in the coordinates of T.
+  struct ScaledBlock {
+    Index start = -1;
+    Index end = -1;
+    RealScalar norm = RealScalar(0);
+    safe_scaling_factors<RealScalar> factors;
+  };
+  ScaledBlock parent, block;
+  const auto scale_block = [&](ScaledBlock& b) {
+    b.start = start;
+    b.end = end;
+    b.norm = RealScalar(0);
+    for (Index i = start; i <= end; ++i) b.norm = numext::maxi(b.norm, numext::abs(diag[i]));
+    for (Index i = start; i < end; ++i) b.norm = numext::maxi(b.norm, numext::abs(subdiag[i]));
+    auto diagonal = diag.segment(start, end - start + 1);
+    auto offDiagonal = subdiag.segment(start, end - start);
+    b.factors = safe_scaling<RealScalar>::scale_to(diagonal, diagonal, b.norm);
+    safe_scaling<RealScalar>::scale_to(offDiagonal, offDiagonal, b.norm, b.factors);
+  };
+  const auto restore_block = [&](const ScaledBlock& b) {
+    if (b.start < 0) return;
+    auto diagonal = diag.segment(b.start, b.end - b.start + 1);
+    auto offDiagonal = subdiag.segment(b.start, b.end - b.start);
+    safe_scaling<RealScalar>::unscale_in_place(diagonal, b.norm, b.factors);
+    safe_scaling<RealScalar>::unscale_in_place(offDiagonal, b.norm, b.factors);
   };
 
   while (end > 0) {
@@ -678,19 +707,14 @@ EIGEN_DEVICE_FUNC ComputationInfo computeFromTridiagonal_impl(DiagType& diag, Su
     while (start > 0 && !numext::is_exactly_zero(subdiag[start - 1])) start--;
 
     EIGEN_IF_CONSTEXPR (PerBlockScaling) {
-      // Check if we've moved to a different block than the one currently scaled.
-      if (start != scaled_start || end != scaled_end) {
-        restore_block();
-        // Compute the norm and scale the new block to O(1).
-        block_norm = RealScalar(0);
-        for (Index i = start; i <= end; ++i) block_norm = numext::maxi(block_norm, numext::abs(diag[i]));
-        for (Index i = start; i < end; ++i) block_norm = numext::maxi(block_norm, numext::abs(subdiag[i]));
-        auto diagonal = diag.segment(start, end - start + 1);
-        auto offDiagonal = subdiag.segment(start, end - start);
-        blockFactors = safe_scaling<RealScalar>::scale_to(diagonal, diagonal, block_norm);
-        safe_scaling<RealScalar>::scale_to(offDiagonal, offDiagonal, block_norm, blockFactors);
-        scaled_start = start;
-        scaled_end = end;
+      if (start != block.start || end != block.end) {
+        restore_block(block);
+        // Blocks are visited from the end of T, so a block that ends before the parent starts is not part of it.
+        if (parent.start < 0 || end < parent.start) {
+          restore_block(parent);
+          scale_block(parent);
+        }
+        scale_block(block);
       }
     }
 
@@ -698,8 +722,10 @@ EIGEN_DEVICE_FUNC ComputationInfo computeFromTridiagonal_impl(DiagType& diag, Su
                                   computeEigenvectors ? &eivec : static_cast<MatrixType*>(nullptr));
   }
 
-  // Unscale any remaining scaled block.
-  EIGEN_IF_CONSTEXPR (PerBlockScaling) restore_block();
+  EIGEN_IF_CONSTEXPR (PerBlockScaling) {
+    restore_block(block);
+    restore_block(parent);
+  }
   if (iter <= maxIterations * n)
     info = Success;
   else
@@ -1001,7 +1027,10 @@ struct direct_selfadjoint_eigenvalues<SolverType, Size, false, true> {
     } else {
       run_centered(solver, scaledMat, options);
     }
+    // Finite in scaled coordinates and infinite after: an eigenvalue of the finite input exceeds highest().
+    const bool scaledFinite = (numext::isfinite)(recoveredMax) && solver.m_eivalues.allFinite();
     safe_scaling<Scalar>::unscale_in_place(solver.m_eivalues, recoveredMax, inputFactors);
+    if (scaledFinite && !solver.m_eivalues.allFinite()) solver.m_info = NumericalIssue;
   }
 
   EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE static void run(SolverType& solver, const MatrixType& mat, int options) {

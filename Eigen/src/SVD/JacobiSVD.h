@@ -1063,6 +1063,8 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
   // Unscaling with maxCoeff keeps singular values that land in the subnormal range under FTZ; the count then reads
   // them from the representation.
   internal::safe_scaling<RealScalar>::unscale_in_place(m_singularValues, maxCoeff, factors);
+  // The input is finite: an infinity is a singular value above highest().
+  if (!m_singularValues.allFinite()) m_info = NumericalIssue;
   m_nonzeroSingularValues = diagSize();
   for (Index i = 0; i < diagSize(); i++) {
     if (numext::is_exactly_zero_no_flush(m_singularValues.coeff(i))) {

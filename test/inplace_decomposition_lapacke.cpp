@@ -56,6 +56,15 @@ extern "C" lapack_int LAPACKE_dsyev(int, char, char, lapack_int, double*, lapack
   return 1;
 }
 
+// The eigenvalues -|a(1, 0)| and |a(1, 0)| of a 2x2 matrix with a zero diagonal. Like LAPACK, report info = 0 and a NaN
+// if the modulus overflows; only one eigenvalue is NaN here, so that the caller has to discard the other one.
+extern "C" lapack_int LAPACKE_zheev(int, char, char, lapack_int, lapack_complex_double* a, lapack_int, double* w) {
+  const double modulus = std::abs(reinterpret_cast<const std::complex<double>*>(a)[1]);
+  w[0] = (numext::isfinite)(modulus) ? -modulus : std::numeric_limits<double>::quiet_NaN();
+  w[1] = modulus;
+  return 0;
+}
+
 // Record the matrix handed to the factorization and report success, leaving it unchanged.
 extern "C" lapack_int LAPACKE_dpotrf(int, char, lapack_int, double* a, lapack_int lda) {
   ++potrf_calls;
@@ -277,7 +286,37 @@ void qr_lapacke_empty() {
   check_qr_lapacke_empty<RowMatrix>(3, 0);
 }
 
+// xLANHE takes the modulus of a coefficient, which can overflow for finite components.
+void selfadjoint_lapacke_overflow() {
+  const double highest = NumTraits<double>::highest();
+  MatrixXcd A = MatrixXcd::Zero(2, 2);
+  for (const double scale : {0.9, 0.6, 0.1}) {
+    A(1, 0) = std::complex<double>(scale * highest, scale * highest);
+    const SelfAdjointEigenSolver<MatrixXcd> eig(A);
+    const double expected = scale * std::sqrt(2.0);  // The largest eigenvalue / highest.
+    const bool overflows = expected > 1;
+    VERIFY_IS_EQUAL(eig.info(), overflows ? NumericalIssue : Success);
+    VERIFY_IS_EQUAL((numext::isinf)(eig.eigenvalues()(1)), overflows);
+    if (!overflows) VERIFY_IS_APPROX(eig.eigenvalues()(1) / highest, expected);
+  }
+  // The strictly upper triangle is not input.
+  A(0, 1) = std::numeric_limits<double>::quiet_NaN();
+  VERIFY_IS_EQUAL(SelfAdjointEigenSolver<MatrixXcd>(A).info(), Success);
+  // A NaN eigenvalue is no result, whatever info says.
+  A(1, 0) = std::numeric_limits<double>::infinity();
+  const SelfAdjointEigenSolver<MatrixXcd> failed(A);
+  VERIFY_IS_EQUAL(failed.info(), NoConvergence);
+  VERIFY((numext::isnan)(failed.eigenvalues()(1)));
+  // A 1 x 1 matrix does not reach LAPACK.
+  for (const double x : {2.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+    const SelfAdjointEigenSolver<MatrixXcd> eig(MatrixXcd::Constant(1, 1, x));
+    VERIFY_IS_EQUAL(eig.info(), x == 2 ? Success : NoConvergence);
+    VERIFY_IS_EQUAL((numext::isnan)(eig.eigenvalues()(0)), x != 2);
+  }
+}
+
 EIGEN_DECLARE_TEST(inplace_decomposition_lapacke) {
+  selfadjoint_lapacke_overflow();
   inplace_plain_lapacke_dispatch<ColMajor>();
   inplace_plain_lapacke_dispatch<RowMajor>();
   empty_lapacke_input<ColMajor>();

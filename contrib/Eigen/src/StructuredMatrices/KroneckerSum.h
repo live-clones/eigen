@@ -562,9 +562,10 @@ auto makeKroneckerSum(const EigenBase<D1>& a, const EigenBase<D2>& b, const Eige
  * split across the factors, as in \f$ (A + cI) \oplus (B - cI) \f$, the first
  * grows with \f$ c \f$ and the second does not.
  *
- * \c info() reports \c InvalidInput for a non-finite factor and
- * \c NoConvergence when a Schur or eigenvalue iteration fails; the solve then
- * returns NaN.
+ * \c info() reports \c InvalidInput for a non-finite factor,
+ * \c NoConvergence when a Schur or eigenvalue iteration fails and
+ * \c NumericalIssue when an eigenvalue of a Hermitian factor overflows; the
+ * solve then returns NaN.
  *
  * \tparam KroneckerSumType the \ref KroneckerSum type to solve with.
  *
@@ -635,7 +636,7 @@ class BartelsStewart : public SolverBase<BartelsStewart<KroneckerSumType>> {
         SelfAdjointEigenSolver<DenseMatrix> es;
         for (std::size_t k = 0; k < d; ++k) {
           es.compute(leaves[k]);
-          if (es.info() != Success) m_info = NoConvergence;
+          if (es.info() != Success && m_info != NoConvergence) m_info = es.info();
           m_basis.push_back(es.eigenvectors());
           // Kronecker order: the new factor's index runs fastest.
           const RealVector& lambda = es.eigenvalues();
@@ -667,8 +668,9 @@ class BartelsStewart : public SolverBase<BartelsStewart<KroneckerSumType>> {
   Index rows() const noexcept { return m_size; }
   Index cols() const noexcept { return m_size; }
 
-  /** \returns \c Success, \c InvalidInput for a non-finite factor, or
-   * \c NoConvergence when a factor decomposition did not converge. */
+  /** \returns \c Success, \c InvalidInput for a non-finite factor,
+   * \c NoConvergence when a factor decomposition did not converge, or
+   * \c NumericalIssue when an eigenvalue of a Hermitian factor overflows. */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "BartelsStewart is not initialized.");
     return m_info;

@@ -156,6 +156,22 @@ void run_non_finite_test() {
   }
 }
 
+// The covariance of two opposite points a (1, 1, 1, 1) is a^2 ones(4, 4): finite for a^2 = 0.45 highest, with the
+// singular value 4 a^2 overflowing. U and V are still accurate, so the rotation must map src onto itself.
+template <typename Scalar>
+void run_overflowing_covariance_test() {
+  using Points = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar a = numext::sqrt(Scalar(0.45) * NumTraits<Scalar>::highest());
+  Points points(4, 2);
+  points.col(0).setConstant(a);
+  points.col(1) = -points.col(0);
+  const Points Rt = umeyama(points, points, false);
+  VERIFY(Rt.allFinite());
+  const Points R = Rt.topLeftCorner(4, 4);
+  VERIFY(R.isUnitary());
+  VERIFY_IS_APPROX((R * (points / a)).eval(), (points / a).eval());
+}
+
 EIGEN_DECLARE_TEST(umeyama) {
   for (int i = 0; i < g_repeat; ++i) {
     const int num_elements = internal::random<int>(40, 500);
@@ -177,6 +193,8 @@ EIGEN_DECLARE_TEST(umeyama) {
 
   CALL_SUBTEST_1(run_non_finite_test<MatrixXd>());
   CALL_SUBTEST_2(run_non_finite_test<MatrixXf>());
+  CALL_SUBTEST_1(run_overflowing_covariance_test<double>());
+  CALL_SUBTEST_2(run_overflowing_covariance_test<float>());
   CALL_SUBTEST_7((run_non_finite_test<Matrix<double, 3, Dynamic>>()));
 
   // Those two calls don't compile and result in meaningful error messages!

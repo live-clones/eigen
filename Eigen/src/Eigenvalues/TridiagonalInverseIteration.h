@@ -887,9 +887,10 @@ void tridiagonal_rayleigh_ritz_refine(const DiagType& diag, const SubdiagType& s
         // entries of B reach the cluster's eigenvalues, and B + B.transpose() overflows beyond highest / 2.
         Bsym = RealScalar(0.5) * B + RealScalar(0.5) * B.transpose();
         block_solver.compute(Bsym, ComputeEigenvectors);
-        // Rotate only when the helper succeeded (B itself overflows only for ||T|| within rounding of highest).
+        // Rotate only when the helper converged (B itself overflows only for ||T|| within rounding of highest). Its
+        // NumericalIssue, an overflowing eigenvalue, leaves accurate eigenvectors.
         // Otherwise the inverse-iteration vectors stay as they are, an orthonormal basis of the cluster's subspace.
-        if (block_solver.info() == Success) eivecs.middleCols(s, c).noalias() = Vc * block_solver.eigenvectors();
+        if (block_solver.info() != NoConvergence) eivecs.middleCols(s, c).noalias() = Vc * block_solver.eigenvectors();
       }
     }
     s = t + 1;

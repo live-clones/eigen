@@ -475,9 +475,30 @@ void svd_check_flushed_subnormal(const SvdType& svd, const SvdType& scaled, cons
   svd_check_scaled_residual(m, svd, k);
 }
 
+// svd decomposed the finite matrix m. The reference is the decomposition of m 2^-8, whose singular values are finite.
+template <typename SvdType, typename MatrixType>
+void svd_check_overflow_status(const SvdType& svd, const MatrixType& m, bool overflows) {
+  using RealScalar = typename MatrixType::RealScalar;
+  VERIFY_IS_EQUAL(svd.info(), overflows ? NumericalIssue : Success);
+  VERIFY_IS_EQUAL(svd.singularValues().allFinite(), !overflows);
+  const RealScalar down = numext::ldexp(RealScalar(1), -8);
+  const MatrixType scaledInput = m * down;
+  const SvdType scaled(scaledInput);
+  VERIFY_IS_EQUAL(scaled.info(), Success);
+  // O(n eps) rounding in the unitary transformations; stableNorm, since the squared coefficients overflow.
+  const RealScalar tolerance = RealScalar(64 * numext::maxi(m.rows(), m.cols())) * NumTraits<RealScalar>::epsilon();
+  const auto& sigma = scaled.singularValues();
+  verify_values_match_scaled(svd.singularValues(), sigma, down, tolerance);
+  if (!svd.computeU()) return;
+  const Index k = sigma.size();
+  VERIFY((svd.matrixU().leftCols(k) * sigma.asDiagonal() * svd.matrixV().leftCols(k).adjoint() - scaledInput)
+             .stableNorm() <= tolerance * sigma(0));
+  VERIFY(svd.matrixU().isUnitary(tolerance));
+  VERIFY(svd.matrixV().isUnitary(tolerance));
+}
+
 // A finite complex coefficient whose modulus overflows made the input scale infinite, and the SVD reported
-// InvalidInput. sigma_0 >= |m(0, 1)| > highest overflows, so U and V are checked against the finite singular values of
-// m 2^-8, which runs the same iteration on work matrices a power of two apart.
+// InvalidInput. sigma_0 >= |m(0, 1)| > highest overflows.
 template <typename MatrixType>
 void svd_overflowing_modulus(Index size) {
   using Scalar = typename MatrixType::Scalar;
@@ -485,20 +506,35 @@ void svd_overflowing_modulus(Index size) {
   const RealScalar big = RealScalar(0.9) * NumTraits<RealScalar>::highest();
   MatrixType m = MatrixType::Random(size, size) * Scalar(numext::ldexp(big, -10));
   m(0, 1) = Scalar(big, big);
-  const RealScalar down = numext::ldexp(RealScalar(1), -8);
-  const MatrixType scaledInput = m * down;
-  SVD_STATIC_OPTIONS(MatrixType, ComputeThinU | ComputeThinV) svd(m), scaled(scaledInput);
-  VERIFY_IS_EQUAL(svd.info(), Success);
-  VERIFY_IS_EQUAL(scaled.info(), Success);
-  // O(n eps) rounding in the unitary transformations; stableNorm, since the squared coefficients overflow.
-  const RealScalar tolerance = RealScalar(64 * size) * NumTraits<RealScalar>::epsilon();
-  const auto& sigma = scaled.singularValues();
-  VERIFY(!(numext::isfinite)(svd.singularValues()(0)));
-  verify_values_match_scaled(svd.singularValues(), sigma, down, tolerance);
-  VERIFY((svd.matrixU() * sigma.asDiagonal() * svd.matrixV().adjoint() - scaledInput).stableNorm() <=
-         tolerance * sigma(0));
-  VERIFY(svd.matrixU().isUnitary(tolerance));
-  VERIFY(svd.matrixV().isUnitary(tolerance));
+  const SVD_STATIC_OPTIONS(MatrixType, ComputeThinU | ComputeThinV) svd(m);
+  svd_check_overflow_status(svd, m, true);
+}
+
+// The leading k x k block is 2 c h / (k + 1) times the upper triangular matrix of ones, h = highest(). Hence
+// c h <= sigma_0 < sqrt(2) c h (Rayleigh quotient of the vector of ones; Frobenius norm), and cond = O(k).
+template <typename MatrixType>
+void svd_overflow_status(Index rows, Index cols) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  const Index k = numext::mini(rows, cols);
+  // A unit phase that is exact in floating point.
+  const Scalar phase = NumTraits<Scalar>::IsComplex ? numext::sqrt(Scalar(-1)) : Scalar(1);
+  // The overflowing case comes first, so that no vectors of an earlier solver are left in its memory.
+  for (bool overflows : {true, false}) {
+    const RealScalar c = overflows ? RealScalar(1.2) : RealScalar(0.6);
+    MatrixType m = MatrixType::Zero(rows, cols);
+    m.topLeftCorner(k, k).template triangularView<Upper>().setConstant(
+        phase * (RealScalar(2) * c / RealScalar(k + 1) * NumTraits<RealScalar>::highest()));
+    SVD_STATIC_OPTIONS(MatrixType, ComputeThinU | ComputeThinV) svd(m);
+    const SVD_DEFAULT(MatrixType) valuesOnly(m);
+    svd_check_overflow_status(svd, m, overflows);
+    svd_check_overflow_status(valuesOnly, m, overflows);
+    // The status does not outlive the input that caused it.
+    VERIFY_IS_EQUAL(svd.compute(m * RealScalar(0.5)).info(), Success);
+    // Non-finite input stays InvalidInput next to coefficients near the limit.
+    m(rows - 1, cols - 1) = std::numeric_limits<RealScalar>::infinity();
+    VERIFY_IS_EQUAL(svd.compute(m).info(), InvalidInput);
+  }
 }
 
 // Regression test for bug 286: JacobiSVD loops indefinitely with some
