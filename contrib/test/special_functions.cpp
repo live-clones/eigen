@@ -1432,6 +1432,34 @@ void test_special_functions_edge_cases() {
   verify_component_wise(erf_nan_res, erf_nan_ref);
 }
 
+// Small fixed sizes can be evaluated with packets narrower than packet_traits<Scalar>::type.
+template <typename Scalar, int Size>
+void test_fixed_size() {
+  using ArrayType = Array<Scalar, Size, 1>;
+  const ArrayType x = ArrayType::LinSpaced(Scalar(0.5), Scalar(8));
+  const ArrayType n = ArrayType::LinSpaced(Scalar(1), Scalar(Size));
+  const ArrayType s = x + Scalar(1);
+  const ArrayType p = x / Scalar(10);
+
+  verify_component_wise(x.erf().eval(), x.unaryExpr([](const Scalar& a) { return numext::erf(a); }));
+  verify_component_wise(x.erfc().eval(), x.unaryExpr([](const Scalar& a) { return numext::erfc(a); }));
+  verify_component_wise(x.lgamma().eval(), x.unaryExpr([](const Scalar& a) { return numext::lgamma(a); }));
+  verify_component_wise(x.digamma().eval(), x.unaryExpr([](const Scalar& a) { return numext::digamma(a); }));
+  verify_component_wise(p.ndtri().eval(), p.unaryExpr([](const Scalar& a) { return numext::ndtri(a); }));
+  verify_component_wise(zeta(s, x).eval(),
+                        s.binaryExpr(x, [](const Scalar& a, const Scalar& b) { return numext::zeta(a, b); }));
+  verify_component_wise(polygamma(n, x).eval(),
+                        n.binaryExpr(x, [](const Scalar& a, const Scalar& b) { return numext::polygamma(a, b); }));
+}
+
+template <typename Scalar>
+void test_fixed_sizes() {
+  test_fixed_size<Scalar, 2>();
+  test_fixed_size<Scalar, 4>();
+  test_fixed_size<Scalar, 7>();
+  test_fixed_size<Scalar, 8>();
+}
+
 EIGEN_DECLARE_TEST(special_functions) {
   CALL_SUBTEST_1(ndtri_tail_accuracy<float>());
   CALL_SUBTEST_1(array_special_functions<ArrayXf>());
@@ -1450,6 +1478,7 @@ EIGEN_DECLARE_TEST(special_functions) {
   CALL_SUBTEST_1(test_igamma_temme_regime<float>());
   CALL_SUBTEST_1(test_igamma_series_side<float>());
   CALL_SUBTEST_1(test_igamma_stirling_regime<float>());
+  CALL_SUBTEST_1(test_fixed_sizes<float>());
   CALL_SUBTEST_2(ndtri_tail_accuracy<double>());
   CALL_SUBTEST_2(array_special_functions<ArrayXd>());
   CALL_SUBTEST_2(test_special_functions_edge_cases<double>());
@@ -1467,10 +1496,13 @@ EIGEN_DECLARE_TEST(special_functions) {
   CALL_SUBTEST_2(test_igamma_temme_regime<double>());
   CALL_SUBTEST_2(test_igamma_series_side<double>());
   CALL_SUBTEST_2(test_igamma_stirling_regime<double>());
+  CALL_SUBTEST_2(test_fixed_sizes<double>());
   CALL_SUBTEST_3(scalar_ndtri<long double>());
   CALL_SUBTEST_4(scalar_erf_erfc<long double>());
   CALL_SUBTEST_5(custom_scalar_erf_erfc());
   CALL_SUBTEST_5(custom_scalar_special_functions());
+  CALL_SUBTEST_5(test_fixed_sizes<half>());
+  CALL_SUBTEST_5(test_fixed_sizes<bfloat16>());
   // TODO(cantonios): half/bfloat16 don't have enough precision to reproduce results above.
   // CALL_SUBTEST_4(array_special_functions<ArrayX<Eigen::half>>());
   // CALL_SUBTEST_5(array_special_functions<ArrayX<Eigen::bfloat16>>());

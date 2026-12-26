@@ -150,8 +150,10 @@ struct functor_traits<scalar_betainc_op<Scalar> > {
 template <typename Scalar>
 struct scalar_lgamma_op {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& a) const { return numext::lgamma(a); }
-  using Packet = typename packet_traits<Scalar>::type;
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const { return internal::plgamma(a); }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const {
+    return internal::plgamma(a);
+  }
 };
 template <typename Scalar>
 struct functor_traits<scalar_lgamma_op<Scalar> > {
@@ -169,8 +171,10 @@ struct functor_traits<scalar_lgamma_op<Scalar> > {
 template <typename Scalar>
 struct scalar_digamma_op {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& a) const { return numext::digamma(a); }
-  using Packet = typename packet_traits<Scalar>::type;
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const { return internal::pdigamma(a); }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const {
+    return internal::pdigamma(a);
+  }
 };
 template <typename Scalar>
 struct functor_traits<scalar_digamma_op<Scalar> > {
@@ -190,7 +194,7 @@ struct scalar_zeta_op {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& x, const Scalar& q) const {
     return numext::zeta(x, q);
   }
-  using Packet = typename packet_traits<Scalar>::type;
+  template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& x, const Packet& q) const {
     return internal::pzeta(x, q);
   }
@@ -213,7 +217,7 @@ struct scalar_polygamma_op {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& n, const Scalar& x) const {
     return numext::polygamma(n, x);
   }
-  using Packet = typename packet_traits<Scalar>::type;
+  template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& n, const Packet& x) const {
     return internal::ppolygamma(n, x);
   }
@@ -267,8 +271,10 @@ struct functor_traits<scalar_erf_op<Scalar> > {
 template <typename Scalar>
 struct scalar_erfc_op {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& a) const { return numext::erfc(a); }
-  using Packet = typename packet_traits<Scalar>::type;
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const { return internal::perfc(a); }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const {
+    return internal::perfc(a);
+  }
 };
 template <typename Scalar>
 struct functor_traits<scalar_erfc_op<Scalar> > {
@@ -287,8 +293,10 @@ struct functor_traits<scalar_erfc_op<Scalar> > {
 template <typename Scalar>
 struct scalar_ndtri_op {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& a) const { return numext::ndtri(a); }
-  using Packet = typename packet_traits<Scalar>::type;
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const { return internal::pndtri(a); }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a) const {
+    return internal::pndtri(a);
+  }
 };
 template <typename Scalar>
 struct functor_traits<scalar_ndtri_op<Scalar> > {

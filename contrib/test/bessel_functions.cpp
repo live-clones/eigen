@@ -352,11 +352,42 @@ void test_bessel_special_values() {
   }
 }
 
+// Small fixed sizes can be evaluated with packets narrower than packet_traits<Scalar>::type.
+template <typename Scalar, int Size>
+void test_fixed_size() {
+  using ArrayType = Array<Scalar, Size, 1>;
+  const ArrayType x = ArrayType::LinSpaced(Scalar(0.5), Scalar(8));
+  verify_component_wise(bessel_i0(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_i0(a); }));
+  verify_component_wise(bessel_i0e(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_i0e(a); }));
+  verify_component_wise(bessel_i1(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_i1(a); }));
+  verify_component_wise(bessel_i1e(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_i1e(a); }));
+  verify_component_wise(bessel_j0(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_j0(a); }));
+  verify_component_wise(bessel_j1(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_j1(a); }));
+  verify_component_wise(bessel_y0(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_y0(a); }));
+  verify_component_wise(bessel_y1(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_y1(a); }));
+  verify_component_wise(bessel_k0(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_k0(a); }));
+  verify_component_wise(bessel_k0e(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_k0e(a); }));
+  verify_component_wise(bessel_k1(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_k1(a); }));
+  verify_component_wise(bessel_k1e(x).eval(), x.unaryExpr([](const Scalar& a) { return numext::bessel_k1e(a); }));
+}
+
+template <typename Scalar>
+void test_fixed_sizes() {
+  test_fixed_size<Scalar, 2>();
+  test_fixed_size<Scalar, 4>();
+  test_fixed_size<Scalar, 7>();
+  test_fixed_size<Scalar, 8>();
+}
+
 EIGEN_DECLARE_TEST(bessel_functions) {
   CALL_SUBTEST_1(array_bessel_functions<ArrayXf>());
   CALL_SUBTEST_1(test_bessel_i_large_finite_float());
   CALL_SUBTEST_1(test_bessel_special_values<ArrayXf>());
+  CALL_SUBTEST_1(test_fixed_sizes<float>());
   CALL_SUBTEST_2(array_bessel_functions<ArrayXd>());
   CALL_SUBTEST_2(test_bessel_i_large_finite_double());
   CALL_SUBTEST_2(test_bessel_special_values<ArrayXd>());
+  CALL_SUBTEST_2(test_fixed_sizes<double>());
+  CALL_SUBTEST_2(test_fixed_sizes<half>());
+  CALL_SUBTEST_2(test_fixed_sizes<bfloat16>());
 }
