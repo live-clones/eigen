@@ -209,6 +209,10 @@ struct triangular_products {
     r2 = a.template triangularView<Lower>() * b.template triangularView<Upper>();
     r2 += a.template triangularView<UnitLower>() * b.template selfadjointView<Upper>();
     r2 += b.template selfadjointView<Lower>() * a.template triangularView<Upper>();
+    // Two views of the same part have their own kernel on the host.
+    r2 += a.template triangularView<Lower>() * b.template triangularView<UnitLower>();
+    r2.noalias() -= (s * a).template triangularView<Upper>() * b.template triangularView<Upper>() *
+                    a.adjoint().template triangularView<StrictlyUpper>();
 
     v0.noalias() = a.template triangularView<Upper>() * x;
     v1.noalias() = (s * a).template triangularView<UnitLower>() * b.row(1).adjoint();
@@ -273,6 +277,9 @@ struct triangular_solves {
     Map<const DynamicMat>(a.data(), Size, Size)
         .template triangularView<Upper>()
         .template solveInPlace<OnTheRight>(Map<DynamicMat>(r3.data(), Size, Size));
+    const auto upper = a.template triangularView<Upper>();
+    r0 += (upper * upper).solve(b);
+    r1 += (upper * upper).template solve<OnTheRight>(b);
 
     v0 = a.template triangularView<Upper>().solve(x);
     v1.transpose() = x.transpose();
@@ -323,6 +330,7 @@ struct triangular_updates {
     r3.template triangularView<Lower>() -= x * (s * x).adjoint();
     r3.template triangularView<Upper>() += a.template triangularView<Lower>() * b;
     r3.template triangularView<StrictlyLower>() -= s * (a * b.template triangularView<UnitUpper>());
+    r3.template triangularView<Upper>() += a.template triangularView<Upper>() * b.template triangularView<Upper>();
     r3.template selfadjointView<Lower>().rankUpdate(b.template leftCols<Dynamic>(0),
                                                     Scalar(NumTraits<Scalar>::infinity()));
   }

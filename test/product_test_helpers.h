@@ -200,6 +200,16 @@ bool bitwise_equal(const DenseBase<A>& a, const DenseBase<B>& b) {
   return true;
 }
 
+// Sets the coefficients that the triangular view of the given Mode does not own, including implicit diagonals, to NaN.
+template <int Mode, typename MatrixType>
+void poison_outside_triangle(MatrixType& a) {
+  using Scalar = typename MatrixType::Scalar;
+  for (Index j = 0; j < a.cols(); ++j)
+    for (Index i = 0; i < a.rows(); ++i)
+      if (((Mode & Lower) ? i < j : i > j) || ((Mode & (UnitDiag | ZeroDiag)) && i == j))
+        a(i, j) = Scalar(NumTraits<typename NumTraits<Scalar>::Real>::quiet_NaN());
+}
+
 // Returns true if every coefficient of `backing` outside the block that a strided Map placed on it addresses
 // compares equal to `original`. The block's coefficient (inner i, outer o) sits at
 // offset + i * inner_stride + o * outer_stride (a vector is a block with outer_size 1). Pass a constant

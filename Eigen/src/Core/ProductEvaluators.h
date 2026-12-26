@@ -2114,8 +2114,8 @@ struct densified_view_operand<View, SelfAdjointShape> {
  * Products of two views: one factor is evaluated into a plain dense matrix and the product is re-dispatched to
  * the kernel that keeps the other one structured. The triangular factor is the one kept whenever there is one
  * (TRMM is n^3/2 where SYMM is n^3), so a self-adjoint view is densified when it meets a triangular one, and
- * the right factor is densified otherwise. The structure of the result (Upper * Upper is upper triangular) is
- * not tracked.
+ * the right factor is densified otherwise. Two triangular views of the same side have their own kernel, see
+ * triangular_triangular_product.
  */
 template <typename Lhs, typename Rhs, typename LhsShape, typename RhsShape, int ProductTag, bool DensifyRhs>
 struct structured_view_product_impl;
@@ -2151,10 +2151,6 @@ struct structured_view_product_impl<Lhs, Rhs, LhsShape, RhsShape, ProductTag, fa
                                                                                              alpha * factor);
   }
 };
-
-template <typename Lhs, typename Rhs, int ProductTag>
-struct generic_product_impl<Lhs, Rhs, TriangularShape, TriangularShape, ProductTag>
-    : structured_view_product_impl<Lhs, Rhs, TriangularShape, TriangularShape, ProductTag, true> {};
 
 template <typename Lhs, typename Rhs, int ProductTag>
 struct generic_product_impl<Lhs, Rhs, TriangularShape, SelfAdjointShape, ProductTag>

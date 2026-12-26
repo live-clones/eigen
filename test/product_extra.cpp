@@ -685,6 +685,11 @@ void array_destination_products() {
   VERIFY_IS_APPROX(trmmRight.matrix(), b * lower);
   const ArrayXd trmv = (2.0 * a).triangularView<UnitUpper>() * v;
   VERIFY_IS_APPROX(trmv.matrix(), upper * v);
+  const MatrixXd ua = a.triangularView<Upper>(), la = a.triangularView<Lower>();
+  const ArrayXXd upperUpper = a.triangularView<Upper>() * (2.0 * a).triangularView<UnitUpper>();
+  VERIFY_IS_APPROX(upperUpper.matrix(), ua * upper);
+  const ArrayXXd lowerLower = (2.0 * a).triangularView<UnitLower>() * a.triangularView<Lower>();
+  VERIFY_IS_APPROX(lowerLower.matrix(), lower * la);
 }
 
 template <int>

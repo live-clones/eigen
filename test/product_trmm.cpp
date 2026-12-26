@@ -23,16 +23,6 @@
 
 #include "guard_page_buffer.h"
 
-// Sets the coefficients that the triangular view of the given Mode does not own, including implicit diagonals, to NaN.
-template <int Mode, typename MatrixType>
-void poison_outside_triangle(MatrixType& a) {
-  using Scalar = typename MatrixType::Scalar;
-  for (Index j = 0; j < a.cols(); ++j)
-    for (Index i = 0; i < a.rows(); ++i)
-      if (((Mode & Lower) ? i < j : i > j) || ((Mode & (UnitDiag | ZeroDiag)) && i == j))
-        a(i, j) = Scalar(NumTraits<typename NumTraits<Scalar>::Real>::quiet_NaN());
-}
-
 template <typename T>
 int get_random_size() {
   const int factor = NumTraits<T>::ReadCost;
@@ -124,8 +114,8 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
 
   // TODO check with sub-matrix expressions ?
 
-  // Triangular times triangular or self-adjoint view: the right factor is densified and the product
-  // runs the TRMM kernel of the left one.
+  // Triangular times triangular or self-adjoint view. Two factors stored in the same part run
+  // triangular_triangular_product; otherwise the right factor is densified for the TRMM kernel of the left one.
   {
     using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
     using ResXX = Matrix<Scalar, Dynamic, Dynamic, ResOrder>;

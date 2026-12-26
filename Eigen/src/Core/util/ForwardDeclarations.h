@@ -208,6 +208,8 @@ class BandMatrix;
 namespace internal {
 template <typename Lhs, typename Rhs>
 struct product_type;
+template <int Side, typename TriangularType, typename Rhs>
+struct triangular_solve_retval;
 template <typename Derived, typename Func, typename Identity>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE typename Derived::Scalar redux_with_identity(const DenseBase<Derived>& xpr,
                                                                                    const Func& func,

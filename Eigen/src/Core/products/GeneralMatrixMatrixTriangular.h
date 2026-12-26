@@ -223,6 +223,10 @@ struct tribb_kernel {
 template <typename MatrixType, typename ProductType, unsigned int UpLo, bool IsOuterProduct>
 struct general_product_to_triangular_selector;
 
+// Product of two triangular views of the part it is assigned to; defined in TriangularMatrixTriangular.h.
+template <typename MatrixType, typename ProductType>
+struct triangular_product_to_triangular_selector;
+
 template <typename MatrixType, typename ProductType, unsigned int UpLo>
 struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, true> {
   static void run(MatrixType& mat, const ProductType& prod, const typename MatrixType::Scalar& alpha, bool beta) {
@@ -409,8 +413,15 @@ TriangularViewImpl<MatrixType_, Mode_, Dense>::_assignProduct(
     derived() = alpha * internal::product_for_triangle(prod, LhsShape(), RhsShape());
   }
 #else
-  // The rank-k and rank-1 kernels below update a square triangle.
-  if (derived().rows() != derived().cols()) {
+  constexpr bool IsTriangularProduct =
+      internal::triangular_product_side<typename ProductType::Lhs, typename ProductType::Rhs>::value == Mode_;
+  using Selector =
+      std::conditional_t<IsTriangularProduct, triangular_product_to_triangular_selector<MatrixType_, ProductType>,
+                         general_product_to_triangular_selector<MatrixType_, ProductType, Mode_,
+                                                                internal::traits<ProductType>::InnerSize == 1>>;
+
+  // The rank-k and rank-1 kernels update a square triangle.
+  if (!IsTriangularProduct && derived().rows() != derived().cols()) {
     const typename internal::gemm_product_workspace<ProductType>::type tmp(alpha * prod);
     if (beta)
       derived() += tmp;
@@ -419,11 +430,7 @@ TriangularViewImpl<MatrixType_, Mode_, Dense>::_assignProduct(
     return derived();
   }
 
-  general_product_to_triangular_selector<MatrixType_, ProductType, Mode_,
-                                         internal::traits<ProductType>::InnerSize == 1>::run(derived()
-                                                                                                 .nestedExpression()
-                                                                                                 .const_cast_derived(),
-                                                                                             prod, alpha, beta);
+  Selector::run(derived().nestedExpression().const_cast_derived(), prod, alpha, beta);
 #endif
 
   return derived();
