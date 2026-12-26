@@ -10,12 +10,25 @@
 #undef EIGEN_DEFAULT_DENSE_INDEX_TYPE
 #define EIGEN_DEFAULT_DENSE_INDEX_TYPE int
 
+#ifdef __clang__
+#pragma clang diagnostic push
+#if __has_warning("-Wtautological-type-limit-compare")
+#pragma clang diagnostic error "-Wtautological-type-limit-compare"
+#endif
+#endif
 #include "main.h"
 #include "exception_test_helpers.h"
 
 #include <complex>
 
 static_assert(std::is_same<Index, int>::value, "this test needs a 32-bit Index");
+
+static constexpr bool verify_check_strided_extent_constexpr() {
+  internal::check_strided_extent(2, 3, 1, 2);
+  internal::check_strided_extent(2, 3, 1, 2, 1);
+  return true;
+}
+static_assert(verify_check_strided_extent_constexpr(), "check_strided_extent must remain constexpr");
 
 // The storage order is spelled out, since EIGEN_DEFAULT_TO_ROW_MAJOR changes what MatrixXf means.
 using ColMajorMatrixXf = Matrix<float, Dynamic, Dynamic, ColMajor>;
@@ -283,3 +296,7 @@ EIGEN_DECLARE_TEST(stride_extent_overflow) {
   CALL_SUBTEST_3(test_complex_views());
   CALL_SUBTEST_4(test_ref());
 }
+
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif

@@ -167,6 +167,32 @@ constexpr bool index_narrower_than_ptrdiff = false;
 constexpr bool index_narrower_than_ptrdiff = sizeof(Index) < sizeof(std::ptrdiff_t);
 #endif
 
+template <typename IndexType, bool Narrow>
+struct check_strided_extent_impl {
+  EIGEN_DEVICE_FUNC static constexpr void run(std::ptrdiff_t, std::ptrdiff_t, std::ptrdiff_t, std::ptrdiff_t,
+                                              std::ptrdiff_t) {}
+};
+
+// Parameterized on IndexType so the narrowing comparisons stay dependent and are not instantiated or diagnosed as
+// tautological when index_narrower_than_ptrdiff is false (including in C++14, where EIGEN_IF_CONSTEXPR is a plain if).
+template <typename IndexType>
+struct check_strided_extent_impl<IndexType, true> {
+  EIGEN_DEVICE_FUNC static constexpr void run(std::ptrdiff_t innerCount, std::ptrdiff_t outerCount,
+                                              std::ptrdiff_t innerStride, std::ptrdiff_t outerStride,
+                                              std::ptrdiff_t slack) {
+    constexpr std::ptrdiff_t kMax = (std::numeric_limits<IndexType>::max)();
+    if (innerStride > kMax || innerStride < -kMax || outerStride > kMax || outerStride < -kMax) throw_std_bad_alloc();
+    if (innerCount <= 0 || outerCount <= 0) return;
+    if (innerCount > kMax || outerCount > kMax) throw_std_bad_alloc();
+    const std::ptrdiff_t innerSpan = (innerCount - 1) * innerStride;
+    const std::ptrdiff_t outerSpan = (outerCount - 1) * outerStride;
+    const std::ptrdiff_t highest = (innerSpan > 0 ? innerSpan : 0) + (outerSpan > 0 ? outerSpan : 0);
+    const std::ptrdiff_t lowest = (innerSpan < 0 ? innerSpan : 0) + (outerSpan < 0 ? outerSpan : 0);
+    if (highest > kMax - slack || lowest < -kMax) throw_std_bad_alloc();
+    if (innerCount * outerCount > kMax) throw_std_bad_alloc();
+  }
+};
+
 /** \internal Throws std::bad_alloc unless a strided view with \a innerCount by \a outerCount coefficients can be
  * addressed with Index arithmetic, which is when
  *   - both strides satisfy |stride| <= kMax, the largest Index (a derived outer stride is one of them),
@@ -178,20 +204,13 @@ constexpr bool index_narrower_than_ptrdiff = sizeof(Index) < sizeof(std::ptrdiff
  * in that order, so that each product is at most kMax^2 < 2^62 and the arithmetic in std::ptrdiff_t, which is exact
  * for the 32-bit-or-narrower Index this is called with, never overflows.
  * An empty view has no offsets or size to bound, but its strides are, as outerStride() is evaluated for it.
- * \a slack is the extra offset of a component inside a coefficient, e.g. the imaginary part of a complex number. */
+ * \a slack is the extra offset of a component inside a coefficient, e.g. the imaginary part of a complex number.
+ * No-op when index_narrower_than_ptrdiff is false. */
 EIGEN_DEVICE_FUNC constexpr void check_strided_extent(std::ptrdiff_t innerCount, std::ptrdiff_t outerCount,
                                                       std::ptrdiff_t innerStride, std::ptrdiff_t outerStride,
                                                       std::ptrdiff_t slack = 0) {
-  constexpr std::ptrdiff_t kMax = (std::numeric_limits<Index>::max)();
-  if (innerStride > kMax || innerStride < -kMax || outerStride > kMax || outerStride < -kMax) throw_std_bad_alloc();
-  if (innerCount <= 0 || outerCount <= 0) return;
-  if (innerCount > kMax || outerCount > kMax) throw_std_bad_alloc();
-  const std::ptrdiff_t innerSpan = (innerCount - 1) * innerStride;
-  const std::ptrdiff_t outerSpan = (outerCount - 1) * outerStride;
-  const std::ptrdiff_t highest = (innerSpan > 0 ? innerSpan : 0) + (outerSpan > 0 ? outerSpan : 0);
-  const std::ptrdiff_t lowest = (innerSpan < 0 ? innerSpan : 0) + (outerSpan < 0 ? outerSpan : 0);
-  if (highest > kMax - slack || lowest < -kMax) throw_std_bad_alloc();
-  if (innerCount * outerCount > kMax) throw_std_bad_alloc();
+  check_strided_extent_impl<Index, index_narrower_than_ptrdiff>::run(innerCount, outerCount, innerStride, outerStride,
+                                                                     slack);
 }
 
 /*****************************************************************************

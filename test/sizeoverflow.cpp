@@ -8,7 +8,24 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+#ifdef __clang__
+#pragma clang diagnostic push
+#if __has_warning("-Wtautological-type-limit-compare")
+#pragma clang diagnostic error "-Wtautological-type-limit-compare"
+#endif
+#endif
 #include "main.h"
+
+static constexpr bool verify_check_strided_extent_constexpr() {
+  internal::check_strided_extent(2, 3, 1, 2);
+  internal::check_strided_extent(2, 3, 1, 2, 1);
+  EIGEN_IF_CONSTEXPR (!internal::index_narrower_than_ptrdiff) {
+    internal::check_strided_extent(0, 0, (std::numeric_limits<std::ptrdiff_t>::min)(),
+                                   (std::numeric_limits<std::ptrdiff_t>::max)());
+  }
+  return true;
+}
+static_assert(verify_check_strided_extent_constexpr(), "check_strided_extent must remain constexpr");
 
 #ifdef EIGEN_EXCEPTIONS
 #define VERIFY_THROWS_BADALLOC(a)                         \
@@ -106,4 +123,16 @@ EIGEN_DECLARE_TEST(sizeoverflow) {
     VERIFY_IS_EQUAL(v, UnalignedVector::Ones(3));
   }
 #endif
+
+  EIGEN_IF_CONSTEXPR (!internal::index_narrower_than_ptrdiff) {
+    std::ptrdiff_t max_stride = (std::numeric_limits<std::ptrdiff_t>::max)();
+    std::ptrdiff_t min_stride = (std::numeric_limits<std::ptrdiff_t>::min)();
+    EIGEN_OPTIMIZATION_BARRIER(max_stride);
+    EIGEN_OPTIMIZATION_BARRIER(min_stride);
+    internal::check_strided_extent(max_stride, max_stride, min_stride, max_stride);
+  }
 }
+
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
