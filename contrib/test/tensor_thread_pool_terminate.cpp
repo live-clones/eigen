@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // parallelFor() and parallelForAsync() evaluate a block on the calling thread after scheduling the others, and the
-// scheduled blocks use the caller's barrier or completion context. A throw from that block cannot unwind safely, so
+// scheduled blocks use the caller's function or completion context. A throw from that block cannot unwind safely, so
 // it must terminate, as a throw on a worker does. A range that is a single block schedules nothing, so a throw from it
 // must reach the caller. Each scenario runs in a forked child, since termination ends the process, and passes only if
 // the child ends the expected way.

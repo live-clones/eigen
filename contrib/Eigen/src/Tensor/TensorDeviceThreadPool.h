@@ -69,17 +69,10 @@ struct ThreadPoolDevice {
       const char* src_ptr = static_cast<const char*>(src);
       char* dst_ptr = static_cast<char*>(dst);
       const size_t blocksize = (n + (num_threads - 1)) / num_threads;
-      Barrier barrier(static_cast<unsigned int>(num_threads - 1));
-      // Schedule blocks 1..num_threads-1 on worker threads.
-      for (size_t i = 1; i < num_threads; ++i) {
-        pool_->Schedule([n, i, src_ptr, dst_ptr, blocksize, &barrier] {
-          ::memcpy(dst_ptr + i * blocksize, src_ptr + i * blocksize, numext::mini(blocksize, n - (i * blocksize)));
-          barrier.Notify();
-        });
-      }
-      // Run the first block on the calling thread.
-      ::memcpy(dst_ptr, src_ptr, blocksize);
-      barrier.Wait();
+      internal::parallel_blocks(pool_, static_cast<Index>(num_threads), numThreads(), [=](Index i) {
+        size_t offset = static_cast<size_t>(i) * blocksize;
+        ::memcpy(dst_ptr + offset, src_ptr + offset, numext::mini(blocksize, n - offset));
+      });
     }
 #endif
   }
@@ -153,7 +146,9 @@ struct ThreadPoolDevice {
   // waits for completion. F accepts a half-open interval [first, last). Block
   // size is chosen based on the iteration cost and resulting parallel
   // efficiency. If block_align is not nullptr, it is called to round up the
-  // block size.
+  // block size. The calling thread evaluates blocks too and waits only for
+  // blocks that are already running, so f may itself call parallelFor, and
+  // threads of the pool may. f must not wait for another block.
   void parallelFor(Index n, const TensorOpCost& cost, std::function<Index(Index)> block_align,
                    std::function<void(Index, Index)> f) const {
     if (EIGEN_PREDICT_FALSE(n <= 0)) {
@@ -173,21 +168,10 @@ struct ThreadPoolDevice {
       return;
     }
 
-    // Recursively divide size into halves until we reach block_size.
-    // Division code rounds mid to block_size, so we are guaranteed to get
-    // block_count leaves that do actual computations.
-    Barrier barrier(static_cast<unsigned int>(block.count));
-    if (block.count <= numThreads()) {
-      // Avoid a thread hop by running the root of the tree and one block on the
-      // main thread.
-      handleRange(0, n, block.size, &barrier, pool_, f);
-    } else {
-      // Execute the root in the thread pool to avoid running work on more than
-      // numThreads() threads.
-      pool_->Schedule([this, n, &block, &barrier, &f]() { handleRange(0, n, block.size, &barrier, pool_, f); });
-    }
-
-    barrier.Wait();
+    internal::parallel_blocks(pool_, block.count, numThreads(), [&](Index i) {
+      Index first = i * block.size;
+      f(first, first + numext::mini(n - first, block.size));
+    });
   }
 
   // Convenience wrapper for parallelFor that does not align blocks.
@@ -249,22 +233,6 @@ struct ThreadPoolDevice {
  private:
   using CostModel = TensorCostModel<ThreadPoolDevice>;
 
-  // The calling thread evaluates a block after other blocks are scheduled, and those blocks use `barrier` and `f`. A
-  // throw there cannot unwind safely, so it terminates, as a throw on a worker does. The same holds for
-  // handleRangeAsync(), which would also never call `done`.
-  static void handleRange(Index firstIdx, Index lastIdx, Index granularity, Barrier* barrier, ThreadPoolInterface* pool,
-                          const std::function<void(Index, Index)>& f) noexcept {
-    while (lastIdx - firstIdx > granularity) {
-      // Split into halves and schedule the second half on a different thread.
-      const Index midIdx = firstIdx + numext::div_ceil((lastIdx - firstIdx) / 2, granularity) * granularity;
-      pool->Schedule([=, &f]() { handleRange(midIdx, lastIdx, granularity, barrier, pool, f); });
-      lastIdx = midIdx;
-    }
-    // Single block or less, execute directly.
-    f(firstIdx, lastIdx);
-    barrier->Notify();
-  }
-
   // For parallelForAsync we must keep passed in closures on the heap, and
   // delete them only after `done` callback finished.
   struct ParallelForAsyncContext {
@@ -280,8 +248,10 @@ struct ThreadPoolDevice {
     std::function<void()> done;
   };
 
-  // Async counterpart of handleRange: no Barrier, deletes the heap-allocated
-  // context once the final block has run.
+  // Recursively divides the range into halves until it is a single block, and
+  // deletes the context once the final block has run. The calling thread
+  // evaluates a block after others are scheduled, and those use the context, so
+  // a throw there terminates, as a throw on a worker does.
   static void handleRangeAsync(ParallelForAsyncContext* ctx, Index firstIdx, Index lastIdx) noexcept {
     while (lastIdx - firstIdx > ctx->granularity) {
       const Index midIdx = firstIdx + numext::div_ceil((lastIdx - firstIdx) / 2, ctx->granularity) * ctx->granularity;

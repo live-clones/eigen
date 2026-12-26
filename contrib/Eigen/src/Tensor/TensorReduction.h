@@ -415,38 +415,17 @@ struct FullReducer<Self, Op, ThreadPoolDevice, Vectorizable> {
     const Index numblocks = blocksize > 0 ? num_coeffs / blocksize : 0;
     eigen_assert(num_coeffs >= numblocks * blocksize);
 
-    // Everything that can throw before the first shard is enqueued comes before the barrier: its destructor requires
-    // that all notifications have arrived.
     MaxSizeVector<typename Self::CoeffReturnType> shards(static_cast<std::size_t>(numblocks), reducer.initialize());
-    typename Self::CoeffReturnType finalShard;
-    Barrier barrier(internal::convert_index<unsigned int>(numblocks));
-    // The enqueued shards reference this frame, the reducer and the caller's evaluator, so an exception from
-    // enqueue() or from the calling thread's part must wait for them before it propagates.
-    Index enqueued = 0;
-    EIGEN_TRY {
-      for (Index i = 0; i < numblocks; ++i) {
-        auto run_shard = [i, blocksize, &self, &barrier, &shards, &reducer]() {
-          shards[static_cast<std::size_t>(i)] =
-              InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, i * blocksize, blocksize, reducer);
-          barrier.Notify();
-        };
-        device.enqueue(std::move(run_shard));
-        ++enqueued;
-      }
-      if (numblocks * blocksize < num_coeffs) {
-        finalShard = InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, numblocks * blocksize,
-                                                                         num_coeffs - numblocks * blocksize, reducer);
-      } else {
-        finalShard = reducer.initialize();
-      }
+    // Reduce the coefficients that no shard takes first: a throw can unwind only until the shards are running.
+    typename Self::CoeffReturnType finalShard = reducer.initialize();
+    if (numblocks * blocksize < num_coeffs) {
+      finalShard = InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, numblocks * blocksize,
+                                                                       num_coeffs - numblocks * blocksize, reducer);
     }
-    EIGEN_CATCH(...) {
-      // A shard that was not enqueued never notifies.
-      for (Index i = enqueued; i < numblocks; ++i) barrier.Notify();
-      barrier.Wait();
-      EIGEN_THROW;
-    }
-    barrier.Wait();
+    internal::parallel_blocks(device.getPool(), numblocks, device.numThreads(), [&](Index i) {
+      shards[static_cast<std::size_t>(i)] =
+          InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, i * blocksize, blocksize, reducer);
+    });
 
     for (Index i = 0; i < numblocks; ++i) {
       reducer.reduce(shards[static_cast<std::size_t>(i)], &finalShard);
