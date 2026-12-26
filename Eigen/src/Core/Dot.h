@@ -234,11 +234,12 @@ struct squared_norm_runtime_unit_stride {
       !bool(internal::is_same<Scalar, bool>::value) && (int(inner_stride_at_compile_time<Xpr>::value) != 1);
 };
 
+// The squared norm in the accumulator of the real scalar type, not yet rounded.
 template <typename Derived, typename Scalar = typename traits<Derived>::Scalar, typename Enable = void>
 struct squared_norm_impl {
-  using Real = typename NumTraits<Scalar>::Real;
-  static EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Real run(const Derived& a) {
-    return a.realView().cwiseAbs2().sum();
+  using Accumulator = typename scalar_accumulator<typename NumTraits<Scalar>::Real>::type;
+  static EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Accumulator run(const Derived& a) {
+    return a.realView().template cast<Accumulator>().cwiseAbs2().sum();
   }
 };
 
@@ -252,14 +253,43 @@ struct squared_norm_impl<Derived, bool, void> {
 // vector, recovering vectorization of the abs2 reduction.
 template <typename Derived, typename Scalar>
 struct squared_norm_impl<Derived, Scalar, std::enable_if_t<squared_norm_runtime_unit_stride<Derived>::value>> {
-  using Real = typename NumTraits<Scalar>::Real;
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Real run(const Derived& a) {
+  using Accumulator = typename scalar_accumulator<typename NumTraits<Scalar>::Real>::type;
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Accumulator run(const Derived& a) {
     if (a.innerStride() == 1 && (a.outerSize() == 1 || a.outerStride() == a.innerSize())) {
       using PlainVector = Matrix<Scalar, Dynamic, 1>;
       Map<const PlainVector, evaluator<Derived>::Alignment> contiguous(a.data(), a.size());
-      return contiguous.realView().cwiseAbs2().sum();
+      return contiguous.realView().template cast<Accumulator>().cwiseAbs2().sum();
     }
-    return a.realView().cwiseAbs2().sum();
+    return a.realView().template cast<Accumulator>().cwiseAbs2().sum();
+  }
+};
+
+// Divides a vector by the square root of its squared norm z > 0.
+template <typename VectorType, typename Accumulator,
+          bool = std::is_same<typename NumTraits<typename traits<VectorType>::Scalar>::Real, Accumulator>::value>
+struct normalization_impl {
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE typename VectorType::PlainObject normalized(const VectorType& vec,
+                                                                                           const Accumulator& z) {
+    return vec / numext::sqrt(z);
+  }
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void normalize(VectorType& vec, const Accumulator& z) {
+    vec /= numext::sqrt(z);
+  }
+};
+
+// The norm can be out of the range of the scalars: scale in the accumulator and round the quotients only.
+template <typename VectorType, typename Accumulator>
+struct normalization_impl<VectorType, Accumulator, false> {
+  using Dispatch = stable_normalization_dispatch<VectorType, Accumulator>;
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE typename VectorType::PlainObject normalized(const VectorType& vec,
+                                                                                           const Accumulator& z) {
+    typename VectorType::PlainObject result;
+    result.resize(vec.rows(), vec.cols());
+    Dispatch::assign_scaled(result, vec, Accumulator(1) / numext::sqrt(z));
+    return result;
+  }
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void normalize(VectorType& vec, const Accumulator& z) {
+    Dispatch::scale_in_place(vec, Accumulator(1) / numext::sqrt(z));
   }
 };
 
@@ -282,7 +312,7 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE
     typename ScalarBinaryOpTraits<typename internal::traits<Derived>::Scalar,
                                   typename internal::traits<OtherDerived>::Scalar>::ReturnType
     MatrixBase<Derived>::dot(const MatrixBase<OtherDerived>& other) const {
-  return internal::inner_product_dispatch<Derived, OtherDerived, true>::run(derived(), other.derived());
+  return internal::accumulated_inner_product<Derived, OtherDerived, true>::run(derived(), other.derived());
 }
 
 //---------- implementation of L2 norm and related functions ----------
@@ -296,7 +326,7 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE
 template <typename Derived>
 EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE typename NumTraits<typename internal::traits<Derived>::Scalar>::Real
 MatrixBase<Derived>::squaredNorm() const {
-  return internal::squared_norm_impl<Derived>::run(derived());
+  return RealScalar(internal::squared_norm_impl<Derived>::run(derived()));
 }
 
 /** \returns, for vectors, the \em l2 norm of \c *this, and for matrices the Frobenius norm.
@@ -308,7 +338,7 @@ MatrixBase<Derived>::squaredNorm() const {
 template <typename Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename NumTraits<typename internal::traits<Derived>::Scalar>::Real
 MatrixBase<Derived>::norm() const {
-  return numext::sqrt(squaredNorm());
+  return RealScalar(numext::sqrt(internal::squared_norm_impl<Derived>::run(derived())));
 }
 
 /** \returns an expression of the quotient of \c *this by its own norm.
@@ -324,11 +354,13 @@ template <typename Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const typename MatrixBase<Derived>::PlainObject MatrixBase<Derived>::normalized()
     const {
   using Nested_ = typename internal::nested_eval<Derived, 2>::type;
+  using NestedClean = internal::remove_all_t<Nested_>;
+  using Accumulator = typename internal::scalar_accumulator<RealScalar>::type;
   Nested_ n(derived());
-  RealScalar z = n.squaredNorm();
+  const Accumulator z = internal::squared_norm_impl<NestedClean>::run(n);
   // NOTE: after extensive benchmarking, this conditional does not impact performance, at least on recent x86 CPU
-  if (z > RealScalar(0))
-    return n / numext::sqrt(z);
+  if (z > Accumulator(0))
+    return internal::normalization_impl<NestedClean, Accumulator>::normalized(n, z);
   else
     return n;
 }
@@ -343,9 +375,10 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const typename MatrixBase<Derived>::PlainO
  */
 template <typename Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void MatrixBase<Derived>::normalize() {
-  RealScalar z = squaredNorm();
+  using Accumulator = typename internal::scalar_accumulator<RealScalar>::type;
+  const Accumulator z = internal::squared_norm_impl<Derived>::run(derived());
   // NOTE: after extensive benchmarking, this conditional does not impact performance, at least on recent x86 CPU
-  if (z > RealScalar(0)) derived() /= numext::sqrt(z);
+  if (z > Accumulator(0)) internal::normalization_impl<Derived, Accumulator>::normalize(derived(), z);
 }
 
 /** \returns an expression of the quotient of \c *this by its own norm while avoiding underflow and overflow.
@@ -538,14 +571,20 @@ struct functor_traits<lp_norm_divide_op<Scalar>> : functor_traits<scalar_quotien
 
 // x with components of type Accumulator. std::complex<half> does not convert to std::complex<float>.
 template <typename Accumulator, typename Derived>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE decltype(auto) lp_norm_widen(const Derived& x, std::false_type) {
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE decltype(auto) lp_norm_widen_impl(const Derived& x, std::false_type) {
   using Scalar = typename Derived::Scalar;
   return x.template cast<std::conditional_t<NumTraits<Scalar>::IsComplex, Scalar, Accumulator>>();
 }
 template <typename Accumulator, typename Derived>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto lp_norm_widen(const Derived& x, std::true_type /* IsNarrowComplex */) {
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto lp_norm_widen_impl(const Derived& x, std::true_type /* IsNarrowComplex */) {
   return x.unaryExpr(
       [](const typename Derived::Scalar& z) { return std::complex<Accumulator>(numext::real(z), numext::imag(z)); });
+}
+template <typename Accumulator, typename Derived>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE decltype(auto) lp_norm_widen(const Derived& x) {
+  using IsNarrowComplex = bool_constant<NumTraits<typename Derived::Scalar>::IsComplex &&
+                                        !std::is_same<Accumulator, typename Derived::RealScalar>::value>;
+  return lp_norm_widen_impl<Accumulator>(x, IsNarrowComplex());
 }
 
 // value * scale, for float and double through integer significands: FTZ would flush a subnormal norm.
@@ -564,11 +603,9 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar lp_norm_unscale(Scalar value, const
 // component of x near 1. sum_i (y_i / s)^p is in [1, n] for every p > 0; a alone does not ensure that for large p.
 template <int p, typename Derived, typename RealScalar = typename Derived::RealScalar>
 EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE RealScalar lp_norm_rescaled(const Derived& x) {
-  using Scalar = typename Derived::Scalar;
   using Accumulator = typename scalar_accumulator<RealScalar>::type;
-  using IsNarrowComplex = bool_constant<NumTraits<Scalar>::IsComplex && !std::is_same<Accumulator, RealScalar>::value>;
   typename nested_eval<Derived, 3>::type nested(x);
-  const auto& wide = lp_norm_widen<Accumulator>(nested, IsNarrowComplex());
+  const auto& wide = lp_norm_widen<Accumulator>(nested);
   const Accumulator maxCoeff = safe_scaling<Accumulator>::max_abs_component(wide);
   Accumulator norm(0);
   const auto factors = safe_scaling<Accumulator>::with_scaled(wide, maxCoeff, [&](const auto& scaled) {
@@ -592,8 +629,9 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE RealScalar lp_norm_impl(const Derived& x, 
 
 template <int p, typename Derived, typename RealScalar = typename Derived::RealScalar>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE RealScalar lp_norm_impl(const Derived& x, std::true_type /* Rescale */) {
-  const RealScalar sum = x.cwiseAbs().array().pow(p).sum();
-  if (EIGEN_PREDICT_TRUE(lp_norm_sum_in_range(sum))) return lp_norm_root(sum, p, std::false_type());
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
+  const Accumulator sum = lp_norm_widen<Accumulator>(x).cwiseAbs().array().pow(p).sum();
+  if (EIGEN_PREDICT_TRUE(lp_norm_sum_in_range(sum))) return RealScalar(lp_norm_root(sum, p, std::false_type()));
   return lp_norm_rescaled<p>(x);
 }
 

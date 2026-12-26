@@ -44,13 +44,18 @@ template <typename LhsType, typename RhsType>
 std::enable_if_t<RhsType::SizeAtCompileTime != Dynamic, void> check_mismatched_product(LhsType& /*unused*/,
                                                                                        const RhsType& /*unused*/) {}
 
+// Accumulates half and bfloat16 in float, as inner products do: a sum rounded to Scalar after every term can be off by
+// more than test_precision<Scalar>() when terms cancel.
 template <typename Scalar, typename V1, typename V2>
 Scalar ref_dot_product(const V1& v1, const V2& v2) {
-  Scalar out = Scalar(0);
+  using Accumulator =
+      std::conditional_t<std::is_same<Scalar, Eigen::half>::value || std::is_same<Scalar, Eigen::bfloat16>::value,
+                         float, Scalar>;
+  Accumulator out(0);
   for (Index i = 0; i < v1.size(); ++i) {
-    out = Eigen::numext::madd(v1[i], v2[i], out);
+    out = Eigen::numext::madd(static_cast<Accumulator>(v1[i]), static_cast<Accumulator>(v2[i]), out);
   }
-  return out;
+  return static_cast<Scalar>(out);
 }
 
 template <typename MatrixType>

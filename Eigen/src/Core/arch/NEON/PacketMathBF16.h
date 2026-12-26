@@ -116,9 +116,7 @@ EIGEN_STRONG_INLINE Packet4bf F32ToBf16(const Packet4f& p) {
 // canonicalization. pmin/pmax qualify: they return one of their operands bit for bit.
 EIGEN_STRONG_INLINE Packet4bf F32ToBf16Truncate(const Packet4f& p) { return vshrn_n_u32(vreinterpretq_u32_f32(p), 16); }
 
-EIGEN_STRONG_INLINE Packet4f Bf16ToF32(const Packet4bf& p) {
-  return Packet4f(vreinterpretq_f32_u32(vshlq_n_u32(vmovl_u16(p), 16)));
-}
+EIGEN_STRONG_INLINE Packet4f Bf16ToF32(const Packet4bf& p) { return vreinterpretq_f32_u32(vshll_n_u16(p, 16)); }
 
 EIGEN_STRONG_INLINE Packet4bf F32MaskToBf16Mask(const Packet4f& p) { return vmovn_u32(vreinterpretq_u32_f32(p)); }
 

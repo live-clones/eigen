@@ -13,26 +13,6 @@
 
 // Paths that still round partial results to T. They are evaluated but not checked.
 static const std::vector<std::string> kRoundsPartialResults = {
-    "sum",
-    "sum, inner stride",
-    "sum, block",
-    "sum, fixed size",
-    "prod",
-    "mean",
-    "trace",
-    "dot",
-    "dot, inner stride",
-    "dot, fixed size",
-    "inner product",
-    "squaredNorm",
-    "norm",
-    "lpNorm",
-    "partial sum",
-    "partial prod",
-    "partial mean",
-    "partial squaredNorm",
-    "partial norm",
-    "overflow of a partial result",
     "coefficient-based product",
     "fixed-size product",
     "column-major GEMV",
@@ -66,8 +46,8 @@ void check_exact(const std::string& path, const DenseBase<Actual>& actual, const
   g_test_stack.pop_back();
 }
 
-// |actual - exact| <= (1/2 + 1/16) eps |exact|: one rounding to T, and at least 2^10 float roundings for the division
-// or the roots that follow an exact sum.
+// |actual - exact| <= (1/2 + 1/16) eps max(|exact|, smallest normal T): one rounding to T, and at least 2^10 float
+// roundings for the division or the roots that follow an exact sum.
 template <typename Actual, typename Exact>
 void check_rounded(const std::string& path, const DenseBase<Actual>& actual, const DenseBase<Exact>& exact) {
   using T = typename Actual::Scalar;
@@ -75,8 +55,9 @@ void check_rounded(const std::string& path, const DenseBase<Actual>& actual, con
   if (!is_checked(path)) return;
   const MatrixXd expected = exact;
   const double tolerance = 0.5625 * double(NumTraits<T>::epsilon());
+  const double smallest = double((std::numeric_limits<T>::min)());
   g_test_stack.push_back(path);
-  VERIFY(((evaluated - expected).array().abs() <= tolerance * expected.array().abs()).all());
+  VERIFY(((evaluated - expected).array().abs() <= tolerance * expected.cwiseAbs().cwiseMax(smallest).array()).all());
   g_test_stack.pop_back();
 }
 
@@ -95,6 +76,17 @@ MatrixType random_operand(Index rows, Index cols, int bits) {
   const int lowest = internal::random<bool>() ? 1 : -highest;
   return MatrixType::NullaryExpr(rows, cols,
                                  [=]() { return T(std::ldexp(float(internal::random<int>(lowest, highest)), -bits)); });
+}
+
+template <typename VectorType>
+void check_normalized(const VectorType& x) {
+  const VectorXd exact = x.template cast<double>().normalized();
+  check_rounded("normalize", x.normalized(), exact);
+  VectorType y = x;
+  y.normalize();
+  check_rounded("normalize", y, exact);
+  check_rounded("partial normalize", x.colwise().normalized(), exact);
+  check_rounded("partial normalize", x.transpose().rowwise().normalized(), exact.transpose());
 }
 
 template <typename T>
@@ -116,6 +108,7 @@ void reductions(Index n) {
   check_exact("squaredNorm", as_matrix(x.squaredNorm()), as_matrix(xd.squaredNorm()));
   check_rounded("norm", as_matrix(x.norm()), as_matrix(xd.norm()));
   check_rounded("stableNorm", as_matrix(x.stableNorm()), as_matrix(xd.norm()));
+  check_normalized(x);
 
   // An inner stride known only at run time, both contiguous and not.
   for (Index stride : {1, 2}) {
@@ -128,6 +121,11 @@ void reductions(Index n) {
     check_exact("dot, inner stride", as_matrix(x_map.dot(y_map)), as_matrix(x_strided.dot(y_strided)));
     check_exact("dot, inner stride", x_map.transpose() * y_map, as_matrix(x_strided.dot(y_strided)));
     check_exact("squaredNorm", as_matrix(x_map.squaredNorm()), as_matrix(x_strided.squaredNorm()));
+    check_rounded("normalize, inner stride", x_map.normalized(), x_strided.normalized());
+    Vec z = x;
+    Map<Vec, 0, InnerStride<>> z_map(z.data(), m, InnerStride<>(stride));
+    z_map.normalize();
+    check_rounded("normalize, inner stride", z_map, x_strided.normalized());
   }
 }
 
@@ -179,12 +177,52 @@ void matrix_reductions(Index rows, Index cols) {
   check_exact("partial squaredNorm", B.rowwise().squaredNorm(), Bd.rowwise().squaredNorm());
   check_rounded("partial norm", B.colwise().norm(), Bd.colwise().norm());
   check_rounded("partial norm", B.rowwise().norm(), Bd.rowwise().norm());
+  check_rounded("partial normalize", B.colwise().normalized(), Bd.colwise().normalized());
+  check_rounded("partial normalize", B.rowwise().normalized(), Bd.rowwise().normalized());
+  Mat N = B;
+  N.colwise().normalize();
+  check_rounded("partial normalize", N, Bd.colwise().normalized());
+  N = B;
+  N.rowwise().normalize();
+  check_rounded("partial normalize", N, Bd.rowwise().normalized());
 
   const Mat P = random_factors<Mat>(rows, cols, /*by_row=*/false), Q = random_factors<Mat>(rows, cols, /*by_row=*/true);
   check_exact("partial prod", P.colwise().prod(), P.template cast<double>().colwise().prod());
   check_exact("partial prod", Q.rowwise().prod(), Q.template cast<double>().rowwise().prod());
+
+  // Strides known only at run time, with contiguous and with strided columns and rows.
+  using StridedMap = Map<const Mat, 0, Stride<Dynamic, Dynamic>>;
+  for (Index inner : {1, 2}) {
+    const Index inner_size = 1 + (A.innerSize() - 1) / inner;
+    const Index map_rows = Mat::IsRowMajor ? rows : inner_size, map_cols = Mat::IsRowMajor ? inner_size : cols;
+    const Stride<Dynamic, Dynamic> stride(A.outerStride(), inner);
+    const StridedMap A_map(A.data(), map_rows, map_cols, stride);
+    const StridedMap P_map(P.data(), map_rows, map_cols, stride);
+    const StridedMap Q_map(Q.data(), map_rows, map_cols, stride);
+    const MatD A_strided = A_map.template cast<double>();
+    check_exact("partial sum, inner stride", A_map.colwise().sum(), A_strided.colwise().sum());
+    check_exact("partial sum, inner stride", A_map.rowwise().sum(), A_strided.rowwise().sum());
+    check_rounded("partial mean, inner stride", A_map.colwise().mean(), A_strided.colwise().mean());
+    check_rounded("partial mean, inner stride", A_map.rowwise().mean(), A_strided.rowwise().mean());
+    check_exact("partial prod, inner stride", P_map.colwise().prod(), P_map.template cast<double>().colwise().prod());
+    check_exact("partial prod, inner stride", Q_map.rowwise().prod(), Q_map.template cast<double>().rowwise().prod());
+  }
+
   check_exact("prod", as_matrix(P.col(0).prod()), as_matrix(P.col(0).template cast<double>().prod()));
   check_exact("prod", as_matrix(Q.row(0).prod()), as_matrix(Q.row(0).template cast<double>().prod()));
+}
+
+// The reduction of a column whose inner stride is known only at run time checks whether the column is contiguous.
+template <typename T>
+void partial_reductions_check_contiguity() {
+  using StridedMap = Map<const Matrix<T, Dynamic, Dynamic>, 0, Stride<Dynamic, Dynamic>>;
+  using Cast = internal::cast_expression_t<StridedMap, T, float>;
+  using Column = decltype(internal::partial_redux_sub_vector<Cast, Vertical>::run(std::declval<const Cast&>(), 0));
+  using Path =
+      internal::redux_has_runtime_unit_stride_path<internal::scalar_sum_op<float>, internal::redux_evaluator<Column>>;
+  constexpr bool Vectorizable =
+      bool(internal::packet_traits<T>::Vectorizable) && bool(internal::packet_traits<float>::Vectorizable);
+  STATIC_CHECK(Path::value == Vectorizable);
 }
 
 template <typename T, int Size>
@@ -199,7 +237,7 @@ void fixed_size_reductions() {
   check_exact("dot, fixed size", x.transpose() * y, as_matrix(exact));
 }
 
-// Results within the range of T whose sum, sum of squares or partial products are not.
+// Results in the range of half whose sum, sum of squares, norm or partial products are not.
 template <typename T>
 void overflowing_partial_results() {
   using Vec = Matrix<T, Dynamic, 1>;
@@ -212,18 +250,36 @@ void overflowing_partial_results() {
 
   Vec v(2);
   v << T(300.f), T(400.f);
-  const Vector2d direction(0.6, 0.8);
   check_exact(path, as_matrix(v.norm()), as_matrix(500.0));
   check_exact(path, v.colwise().norm(), as_matrix(500.0));
-  check_rounded(path, v.normalized(), direction);
-  Vec w = v;
-  w.normalize();
-  check_rounded(path, w, direction);
+  check_normalized(v);
+  check_normalized(Vec(Vec::Constant(2, T(47000.f))));
+  check_normalized(Vec(Vec::Constant(3, T(std::ldexp(1.f, -24)))));
 
   Vec factors(5);
   factors << T(256.f), T(256.f), T(256.f), T(1.f / 256), T(1.f / 256);
   check_exact(path, as_matrix(factors.prod()), as_matrix(256.0));
   check_exact(path, factors.colwise().prod(), as_matrix(256.0));
+}
+
+// One special value in any position, among coefficients that do not hide it.
+template <typename T>
+void special_values() {
+  using Vec = Matrix<T, Dynamic, 1>;
+  const float inf = std::numeric_limits<float>::infinity();
+  for (Index n : {1, 2, 5, 8, 19, 33, 67}) {
+    const Index k = internal::random<Index>(0, n - 1);
+    const Vec ones = Vec::Ones(n);
+    Vec x = ones;
+    x(k) = std::numeric_limits<T>::quiet_NaN();
+    VERIFY((numext::isnan)(x.sum()) && (numext::isnan)(x.prod()) && (numext::isnan)(x.dot(ones)));
+    VERIFY((numext::isnan)(x.mean()) && (numext::isnan)(x.norm()) && (numext::isnan)(x.colwise().sum()(0)));
+    x(k) = T(-inf);
+    VERIFY(x.sum() == T(-inf) && x.prod() == T(-inf) && x.dot(ones) == T(-inf) && x.mean() == T(-inf));
+    VERIFY(x.norm() == T(inf) && x.colwise().sum()(0) == T(-inf));
+    x(k) = T(-0.f);
+    VERIFY(x.prod() == T(0) && std::signbit(float(x.prod())));
+  }
 }
 
 template <typename T>
@@ -350,14 +406,26 @@ EIGEN_DECLARE_TEST(float_accumulation) {
   STATIC_CHECK((std::is_same<scalar_accumulator<int>::type, int>::value));
   STATIC_CHECK((std::is_same<scalar_accumulator<std::complex<float>>::type, std::complex<float>>::value));
 
+  // The return types of partial reductions change only for half and bfloat16.
+  using internal::member_sum;
+  using FloatSum = decltype(MatrixXf().colwise().sum());
+  STATIC_CHECK((std::is_same<std::remove_const_t<FloatSum>,
+                             PartialReduxExpr<MatrixXf, member_sum<float, float>, Vertical>>::value));
+  using HalfSum = decltype(Matrix<half, Dynamic, Dynamic>().colwise().sum());
+  STATIC_CHECK((std::is_same<typename std::remove_const_t<HalfSum>::NestedExpression::Scalar, float>::value));
+
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(all_reductions<half>());
     CALL_SUBTEST_2(all_reductions<bfloat16>());
     CALL_SUBTEST_3(all_products<half>());
     CALL_SUBTEST_4(all_products<bfloat16>());
   }
+  CALL_SUBTEST_1(partial_reductions_check_contiguity<half>());
+  CALL_SUBTEST_2(partial_reductions_check_contiguity<bfloat16>());
   CALL_SUBTEST_1(overflowing_partial_results<half>());
   CALL_SUBTEST_2(overflowing_partial_results<bfloat16>());
+  CALL_SUBTEST_1(special_values<half>());
+  CALL_SUBTEST_2(special_values<bfloat16>());
   CALL_SUBTEST_1(empty_reductions<half>());
   CALL_SUBTEST_2(empty_reductions<bfloat16>());
 }

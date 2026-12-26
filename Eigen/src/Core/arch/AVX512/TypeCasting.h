@@ -265,6 +265,16 @@ EIGEN_STRONG_INLINE Packet16f pcast<Packet16h, Packet16f>(const Packet16h& a) {
   return half2float(a);
 }
 
+// The cast evaluator reads four coefficients through a Packet16h.
+template <>
+EIGEN_STRONG_INLINE Packet4f pcast<Packet16h, Packet4f>(const Packet16h& a) {
+#ifdef EIGEN_HAS_FP16_C
+  return _mm_cvtph_ps(_mm256_castsi256_si128(a));
+#else
+  return _mm_castsi128_ps(half2floatsse(_mm256_castsi256_si128(a)));
+#endif
+}
+
 template <>
 EIGEN_STRONG_INLINE Packet16h pcast<Packet16f, Packet16h>(const Packet16f& a) {
   return float2half(a);
@@ -286,6 +296,11 @@ EIGEN_STRONG_INLINE Packet8bf preinterpret<Packet8bf, Packet16bf>(const Packet16
 template <>
 EIGEN_STRONG_INLINE Packet16f pcast<Packet16bf, Packet16f>(const Packet16bf& a) {
   return Bf16ToF32(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4f pcast<Packet16bf, Packet4f>(const Packet16bf& a) {
+  return _mm_castsi128_ps(_mm_slli_epi32(_mm_cvtepu16_epi32(_mm256_castsi256_si128(a)), 16));
 }
 
 template <>

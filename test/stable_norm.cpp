@@ -1004,8 +1004,8 @@ void integer_norms() {
 
 // Compares with c ||x / c||_p, c the largest component of x, in long double. The relative error is (n - 1) u / p from
 // the sum S that is rooted, |ln S| / p times the u of the accumulator from rounding 1 / p, and a few u from the powers,
-// the root, the scaling and a complex modulus. Unscaled, u is that of the scalar type and |ln S| / p = |ln ||x||_p|;
-// rescaled, u is that of the accumulator and S is in [1, n]. A subnormal result has an absolute error.
+// the root, the scaling and a complex modulus, with u that of the accumulator. Unscaled, |ln S| / p = |ln ||x||_p|;
+// rescaled, S is in [1, n]. Rounding to the scalar type adds eps / 2, and a subnormal result has an absolute error.
 template <typename Derived>
 void check_lp_norm_value(const MatrixBase<Derived>& x, int p, typename Derived::RealScalar actual) {
   using Scalar = typename Derived::Scalar;
@@ -1015,7 +1015,8 @@ void check_lp_norm_value(const MatrixBase<Derived>& x, int p, typename Derived::
   const Wide eps = static_cast<Wide>(NumTraits<RealScalar>::epsilon());
   const Wide accumulator_eps = static_cast<Wide>(NumTraits<Accumulator>::epsilon());
   const Wide highest = static_cast<Wide>(NumTraits<RealScalar>::highest());
-  const Wide smallest = static_cast<Wide>((std::numeric_limits<RealScalar>::min)());
+  const Wide accumulator_highest = static_cast<Wide>(NumTraits<Accumulator>::highest());
+  const Wide accumulator_smallest = static_cast<Wide>((std::numeric_limits<Accumulator>::min)());
   const Wide c = x.realView().template cast<Wide>().cwiseAbs().maxCoeff();
   // Divide before taking the modulus: where long double is double, a subnormal modulus would lose digits here too.
   const Matrix<Wide, Dynamic, Dynamic> magnitudes = x.unaryExpr([c](const Scalar& z) {
@@ -1030,10 +1031,11 @@ void check_lp_norm_value(const MatrixBase<Derived>& x, int p, typename Derived::
 
   const Wide log_norm = std::log(expected);
   // One unit of ln S on either side covers the rounding of S at the bounds.
-  const bool may_be_unscaled = p * log_norm > std::log(smallest / eps) - 1 && p * log_norm < std::log(highest) + 1;
+  const bool may_be_unscaled = p * log_norm > std::log(accumulator_smallest / accumulator_eps) - 1 &&
+                               p * log_norm < std::log(accumulator_highest) + 1;
   const Wide factor = 4 + (NumTraits<Scalar>::IsComplex ? 2 : 0) + n / p;
-  const Wide relative_error = may_be_unscaled ? factor * eps + std::abs(log_norm) * accumulator_eps
-                                              : (factor + std::log(n) / p) * accumulator_eps + eps / 2;
+  const Wide log_sum_error = (std::max)(may_be_unscaled ? std::abs(log_norm) : Wide(0), Wide(std::log(n) / p));
+  const Wide relative_error = (factor + log_sum_error) * accumulator_eps + eps / 2;
   const Wide tolerance = relative_error * expected + Wide(std::numeric_limits<RealScalar>::denorm_min());
   // Within the tolerance of the largest finite value the result may round either way.
   if (isPlusInf(actual)) {
@@ -1075,6 +1077,7 @@ VectorType lp_norm_input(typename VectorType::RealScalar scale, Index n) {
 template <typename Scalar>
 void lp_norm_scales() {
   using RealScalar = typename NumTraits<Scalar>::Real;
+  using Accumulator = typename internal::scalar_accumulator<RealScalar>::type;
   using VectorX = Matrix<Scalar, Dynamic, 1>;
   const RealScalar denorm = std::numeric_limits<RealScalar>::denorm_min();
   const RealScalar smallest = (std::numeric_limits<RealScalar>::min)();
@@ -1118,12 +1121,11 @@ void lp_norm_scales() {
   check_lp_norms(mixed);
   check_lp_norms(mixed.reverse());
 
-  // An ordinary input takes the unscaled sum, bit for bit. So does a unit vector, which in half is the closest to the
-  // underflow bound.
+  // An ordinary input takes the unscaled sum, bit for bit. So does a unit vector.
   const VectorX unit = VectorX::Constant(16, Scalar(RealScalar(0.25f)));
   for (const VectorX& x : {lp_norm_input<VectorX>(RealScalar(1.5f), 7), unit}) {
-    const RealScalar sum = x.cwiseAbs().array().pow(3).sum();
-    VERIFY_IS_EQUAL(x.template lpNorm<3>(), internal::lp_norm_root(sum, 3, std::false_type()));
+    const auto sum = internal::lp_norm_widen<Accumulator>(x).cwiseAbs().array().pow(3).sum();
+    VERIFY_IS_EQUAL(x.template lpNorm<3>(), RealScalar(internal::lp_norm_root(sum, 3, std::false_type())));
   }
 }
 

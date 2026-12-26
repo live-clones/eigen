@@ -3248,6 +3248,29 @@ inline void pstoreuSegment<uint64_t, Packet4ul>(uint64_t* to, const Packet4ul& f
 
 #endif  // EIGEN_VECTORIZE_AVX512VL
 
+/*---------------- half and bfloat16 ----------------*/
+
+#if !(defined(EIGEN_VECTORIZE_AVX512VL) && defined(__AVX512BW__))
+EIGEN_STRONG_INLINE __m128i ploaduSegment_epi16(const uint16_t* from, Index begin, Index count) {
+  eigen_assert(begin >= 0 && count >= 0 && begin + count <= 8);
+  // A cast to Packet4f reads four coefficients.
+  if (begin == 0 && count == 4) return _mm_loadl_epi64(reinterpret_cast<const __m128i*>(from));
+  EIGEN_ALIGN16 uint16_t aux[8] = {};
+  for (Index k = begin; k < begin + count; ++k) aux[k] = from[k];
+  return _mm_load_si128(reinterpret_cast<const __m128i*>(aux));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet8h ploaduSegment<Packet8h>(const Eigen::half* from, Index begin, Index count) {
+  return ploaduSegment_epi16(reinterpret_cast<const uint16_t*>(from), begin, count);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet8bf ploaduSegment<Packet8bf>(const bfloat16* from, Index begin, Index count) {
+  return ploaduSegment_epi16(reinterpret_cast<const uint16_t*>(from), begin, count);
+}
+#endif
+
 /*---------------- end load/store segment support ----------------*/
 
 /*---------------- division by an invariant integer ----------------*/

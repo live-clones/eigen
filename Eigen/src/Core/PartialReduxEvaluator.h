@@ -152,6 +152,24 @@ struct packetwise_segment_redux_impl {
   }
 };
 
+// The column or row that is reduced to one coefficient.
+template <typename ArgType, int Direction, bool ReadsStorage = redux_reads_storage<ArgType>::value>
+struct partial_redux_sub_vector {
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto run(const ArgType& arg, Index index) {
+    return arg.template subVector<DirectionType(Direction)>(index);
+  }
+};
+
+// For a cast to the accumulator, casts the sub-vector instead of taking a sub-vector of the cast: redux_dispatch finds
+// contiguous storage below such a cast, but not below a Block of one.
+template <typename SrcScalar, typename DstScalar, typename NestedXpr, int Direction>
+struct partial_redux_sub_vector<CwiseUnaryOp<core_cast_op<SrcScalar, DstScalar>, NestedXpr>, Direction, true> {
+  using ArgType = CwiseUnaryOp<core_cast_op<SrcScalar, DstScalar>, NestedXpr>;
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto run(const ArgType& arg, Index index) {
+    return arg.nestedExpression().template subVector<DirectionType(Direction)>(index).template cast<DstScalar>();
+  }
+};
+
 template <typename ArgType, typename MemberOp, int Direction>
 struct evaluator<PartialReduxExpr<ArgType, MemberOp, Direction> >
     : evaluator_base<PartialReduxExpr<ArgType, MemberOp, Direction> > {
@@ -196,7 +214,7 @@ struct evaluator<PartialReduxExpr<ArgType, MemberOp, Direction> >
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar coeff(Index index) const {
-    return m_functor(m_arg.template subVector<DirectionType(Direction)>(index));
+    return m_functor(partial_redux_sub_vector<ArgTypeNestedCleaned, Direction>::run(m_arg, index));
   }
 
   template <int LoadMode, typename PacketType>

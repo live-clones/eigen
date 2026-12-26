@@ -700,20 +700,32 @@ class redux_evaluator : public internal::evaluator<const XprType_> {
   }
 };
 
+// Whether XprType has direct access or is the cast of such an expression to its accumulator: sum() and prod() of half
+// and bfloat16 reduce x.cast<float>().
+template <typename XprType>
+struct redux_reads_storage : has_direct_access<XprType> {};
+template <typename SrcScalar, typename DstScalar, typename NestedXpr>
+struct redux_reads_storage<CwiseUnaryOp<core_cast_op<SrcScalar, DstScalar>, NestedXpr>>
+    : bool_constant<!std::is_same<SrcScalar, DstScalar>::value &&
+                    std::is_same<typename scalar_accumulator<SrcScalar>::type, DstScalar>::value &&
+                    redux_reads_storage<remove_all_t<NestedXpr>>::value> {};
+
 // A reduction over an expression whose inner stride is not statically 1 (e.g. a dynamic-inner-stride
 // Map/Ref, or a row of a dynamic matrix) falls back to a scalar traversal, because the evaluator
 // drops PacketAccessBit when the inner stride is unknown at compile time. Yet such expressions are
 // very often contiguous at runtime. This trait flags the cases where it is worth checking at runtime
 // whether the data is contiguous and, if so, reducing it as a contiguous vector to recover full
-// vectorization. We only bother when the expression has direct access, the functor and scalar are
+// vectorization. We only bother when the expression reads its storage directly, the functor and scalars are
 // vectorizable, and the inner stride is not already statically 1 (otherwise it is handled directly).
 template <typename Func, typename Evaluator>
 struct redux_has_runtime_unit_stride_path {
   using XprType = typename Evaluator::XprType;
+  using Storage = typename unwrap_unary<XprType>::type;
   using Scalar = typename Evaluator::Scalar;
-  static constexpr bool value = bool(traits<XprType>::Flags & DirectAccessBit) &&
-                                bool(functor_traits<Func>::PacketAccess) && bool(packet_traits<Scalar>::Vectorizable) &&
-                                (int(inner_stride_at_compile_time<XprType>::value) != 1);
+  static constexpr bool value = redux_reads_storage<XprType>::value && bool(functor_traits<Func>::PacketAccess) &&
+                                bool(packet_traits<Scalar>::Vectorizable) &&
+                                bool(packet_traits<typename Storage::Scalar>::Vectorizable) &&
+                                (int(inner_stride_at_compile_time<Storage>::value) != 1);
 };
 
 template <typename Func, typename Evaluator, typename XprType,
@@ -733,14 +745,18 @@ struct redux_dispatch {
 template <typename Func, typename Evaluator, typename XprType>
 struct redux_dispatch<Func, Evaluator, XprType, true> {
   using Scalar = typename Evaluator::Scalar;
+  using Storage = typename unwrap_unary<XprType>::type;
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar run(const Evaluator& thisEval, const Func& func,
                                                           const XprType& xpr) {
-    if (xpr.innerStride() == 1 && (xpr.outerSize() == 1 || xpr.outerStride() == xpr.innerSize())) {
-      using PlainVector = Matrix<Scalar, Dynamic, 1>;
+    const Storage& storage = unwrap_unary<XprType>::get(xpr);
+    if (storage.innerStride() == 1 && (storage.outerSize() == 1 || storage.outerStride() == storage.innerSize())) {
+      using PlainVector = Matrix<typename Storage::Scalar, Dynamic, 1>;
       using MapType = Map<const PlainVector, Evaluator::Alignment>;
-      MapType contiguous(xpr.data(), xpr.size());
-      redux_evaluator<MapType> mapEval(contiguous);
-      return redux_impl<Func, redux_evaluator<MapType>>::run(mapEval, func, contiguous);
+      using Rewrap = rewrap_unary<XprType, MapType>;
+      using ContiguousEvaluator = redux_evaluator<typename Rewrap::type>;
+      const MapType map(storage.data(), storage.size());
+      const typename Rewrap::type& contiguous = Rewrap::apply(xpr, map);
+      return redux_impl<Func, ContiguousEvaluator>::run(ContiguousEvaluator(contiguous), func, contiguous);
     }
     return redux_impl<Func, Evaluator>::run(thisEval, func, xpr);
   }
@@ -876,8 +892,10 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar
  */
 template <typename Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar DenseBase<Derived>::sum() const {
-  return internal::redux_with_identity(*this, internal::scalar_sum_op<Scalar, Scalar>(),
-                                       std::integral_constant<int, 0>());
+  using Accumulator = typename internal::scalar_accumulator<Scalar>::type;
+  return Scalar(internal::redux_with_identity(derived().template cast<Accumulator>(),
+                                              internal::scalar_sum_op<Accumulator, Accumulator>(),
+                                              std::integral_constant<int, 0>()));
 }
 
 /** \returns the mean of all coefficients of *this
@@ -890,8 +908,9 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar
 #pragma warning push
 #pragma warning(disable : 2259)
 #endif
-  return Scalar(derived().redux(Eigen::internal::scalar_sum_op<Scalar, Scalar>())) /
-         internal::scalar_from_index<Scalar>(this->size());
+  using Accumulator = typename internal::scalar_accumulator<Scalar>::type;
+  return Scalar(derived().template cast<Accumulator>().redux(internal::scalar_sum_op<Accumulator, Accumulator>()) /
+                internal::scalar_from_index<Accumulator>(this->size()));
 #ifdef __INTEL_COMPILER
 #pragma warning pop
 #endif
@@ -906,7 +925,10 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar
  */
 template <typename Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar DenseBase<Derived>::prod() const {
-  return internal::redux_with_identity(*this, internal::scalar_product_op<Scalar>(), std::integral_constant<int, 1>());
+  using Accumulator = typename internal::scalar_accumulator<Scalar>::type;
+  return Scalar(internal::redux_with_identity(derived().template cast<Accumulator>(),
+                                              internal::scalar_product_op<Accumulator>(),
+                                              std::integral_constant<int, 1>()));
 }
 
 /** \returns the trace of \c *this, i.e. the sum of the coefficients on the main diagonal.
