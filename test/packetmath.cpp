@@ -2521,24 +2521,25 @@ struct packetmath_minmax_propagation_test<Scalar, Packet, std::enable_if_t<!NumT
   using PacketTraits = internal::packet_traits<Scalar>;
 
   // NaN payloads are not pinned down across backends, so a NaN result only has to stay a NaN. AArch32 Advanced SIMD
-  // always flushes subnormals to zero, so vminnm/vmaxnm return a subnormal number as a zero of the same sign; only
-  // packet results with float lanes (bfloat16 goes through Packet4f) may do so.
+  // always flushes subnormals to zero, so its float min and max return a subnormal number as a zero of the same sign;
+  // only packet results with float lanes (NaN-propagating bfloat16 goes through Packet4f) may do so.
   static void verify_semantics(const Scalar& a, const Scalar& b, const Scalar& plain, const Scalar& fast,
                                const Scalar& nan, const Scalar& numbers, bool may_flush = false) {
     const bool a_is_nan = (numext::isnan)(a), b_is_nan = (numext::isnan)(b);
+    auto flushed = [may_flush](const Scalar& number, const Scalar& result) {
+      return may_flush && number != Scalar(0) && numext::abs(number) < (std::numeric_limits<Scalar>::min)() &&
+             test::biteq(result, number < Scalar(0) ? Scalar(-0.0) : Scalar(0));
+    };
     if (a_is_nan || b_is_nan) {
       VERIFY((numext::isnan)(nan));
       if (a_is_nan && b_is_nan) {
         VERIFY((numext::isnan)(numbers));
       } else {
         const Scalar& number = a_is_nan ? b : a;
-        const bool flushed = may_flush && number != Scalar(0) &&
-                             numext::abs(number) < (std::numeric_limits<Scalar>::min)() &&
-                             test::biteq(numbers, number < Scalar(0) ? Scalar(-0.0) : Scalar(0));
-        VERIFY(flushed || test::biteq(numbers, number));
+        VERIFY(flushed(number, numbers) || test::biteq(numbers, number));
       }
     } else {
-      VERIFY(test::biteq(nan, plain));
+      VERIFY(flushed(plain, nan) || test::biteq(nan, plain));
       VERIFY(test::biteq(fast, plain));
     }
   }
@@ -4325,6 +4326,91 @@ void packetmath_float16_compare_bits() {
 }
 #endif
 
+#if defined(EIGEN_VECTORIZE_AVX) || defined(EIGEN_VECTORIZE_NEON)
+// pmin and pmax for every encoding of a 16-bit float against representative right-hand sides, with the reference of
+// packetmath_float16_compare_bits. Either operand may win a tie, which only zeros of opposite sign can tell apart.
+// NEON's own float min and max do not qualify for CheckPropagation: the denormal mode applies to them, and vminnm
+// returns NaN for a signaling NaN. The scalar functions agree with every packet function but the NaN-propagating ones
+// of bfloat16 on NEON, which differ in the same two respects.
+template <typename Packet, bool CheckPropagation = true>
+void packetmath_float16_minmax_bits() {
+  using Scalar = typename internal::unpacket_traits<Packet>::type;
+  using numext::uint16_t;
+  constexpr int packet_size = internal::unpacket_traits<Packet>::size;
+  int infinity = numext::bit_cast<uint16_t>(NumTraits<Scalar>::infinity());
+  int one = numext::bit_cast<uint16_t>(Scalar(1));
+  int min_normal = numext::bit_cast<uint16_t>((std::numeric_limits<Scalar>::min)());
+  const int magnitudes[] = {0, 1, 2, min_normal - 1, min_normal, one, infinity - 1, infinity, infinity + 1, 0x7fff};
+  auto is_nan = [infinity](int bits) { return (bits & 0x7fff) > infinity; };
+  int quiet = numext::bit_cast<uint16_t>(NumTraits<Scalar>::quiet_NaN()) & 0x7fff & ~infinity;
+  auto is_signaling = [is_nan, quiet](int bits) { return is_nan(bits) && (bits & quiet) == 0; };
+  auto order = [](int bits) { return bits & 0x8000 ? -(bits & 0x7fff) : bits; };
+  EIGEN_ALIGN_MAX Scalar input[packet_size], output[packet_size];
+  for (int magnitude : magnitudes) {
+    for (int b : {magnitude, magnitude | 0x8000}) {
+      Scalar other = numext::bit_cast<Scalar>(static_cast<uint16_t>(b));
+      Packet rhs = internal::pset1<Packet>(other);
+      for (int first = 0; first < 65536; first += packet_size) {
+        for (int i = 0; i < packet_size; ++i) input[i] = numext::bit_cast<Scalar>(static_cast<uint16_t>(first + i));
+        Packet lhs = internal::pload<Packet>(input);
+        auto check = [&](const Packet& result, bool is_max, int propagation) {
+          internal::pstore(output, result);
+          for (int i = 0; i < packet_size; ++i) {
+            int a = first + i;
+            int lane = numext::bit_cast<uint16_t>(output[i]);
+            if (is_nan(a) || is_nan(b)) {
+              if (propagation == PropagateFast) continue;
+              if (propagation == PropagateNaN || (is_nan(a) && is_nan(b)))
+                VERIFY(is_nan(lane));
+              else
+                VERIFY_IS_EQUAL(lane, is_nan(a) ? b : a);
+            } else if (order(a) == order(b)) {
+              VERIFY(lane == a || lane == b);
+            } else {
+              VERIFY_IS_EQUAL(lane, (order(a) < order(b)) != is_max ? a : b);
+            }
+          }
+        };
+        // The packet lanes and the scalar tail of an expression agree, up to the payload of a NaN.
+        // With PropagateNumbers, a packet operation that CheckPropagation excludes may return NaN for a signaling NaN,
+        // but the scalar one returns the number.
+        auto check_scalar = [&](const Packet& result, auto scalar_op, bool propagate_numbers = false) {
+          internal::pstore(output, result);
+          for (int i = 0; i < packet_size; ++i) {
+            int lane = numext::bit_cast<uint16_t>(output[i]);
+            int scalar = numext::bit_cast<uint16_t>(scalar_op(input[i], other));
+            int a = first + i;
+            if (propagate_numbers) VERIFY_IS_EQUAL(is_nan(scalar), is_nan(a) && is_nan(b));
+            bool lane_may_be_nan = propagate_numbers && !CheckPropagation && (is_signaling(a) || is_signaling(b));
+            VERIFY(lane == scalar || (is_nan(lane) && (is_nan(scalar) || lane_may_be_nan)));
+          }
+        };
+        check_scalar(internal::pmin(lhs, rhs), [](const Scalar& x, const Scalar& y) { return internal::pmin(x, y); });
+        check_scalar(internal::pmax(lhs, rhs), [](const Scalar& x, const Scalar& y) { return internal::pmax(x, y); });
+        EIGEN_IF_CONSTEXPR (CheckPropagation || std::is_same<Scalar, half>::value) {
+          auto scalar_min_nan = [](const Scalar& x, const Scalar& y) { return internal::pmin<PropagateNaN>(x, y); };
+          auto scalar_max_nan = [](const Scalar& x, const Scalar& y) { return internal::pmax<PropagateNaN>(x, y); };
+          auto scalar_min_num = [](const Scalar& x, const Scalar& y) { return internal::pmin<PropagateNumbers>(x, y); };
+          auto scalar_max_num = [](const Scalar& x, const Scalar& y) { return internal::pmax<PropagateNumbers>(x, y); };
+          check_scalar(internal::pmin<PropagateNaN>(lhs, rhs), scalar_min_nan);
+          check_scalar(internal::pmax<PropagateNaN>(lhs, rhs), scalar_max_nan);
+          check_scalar(internal::pmin<PropagateNumbers>(lhs, rhs), scalar_min_num, true);
+          check_scalar(internal::pmax<PropagateNumbers>(lhs, rhs), scalar_max_num, true);
+        }
+        check(internal::pmin(lhs, rhs), false, PropagateFast);
+        check(internal::pmax(lhs, rhs), true, PropagateFast);
+        EIGEN_IF_CONSTEXPR (CheckPropagation) {
+          check(internal::pmin<PropagateNaN>(lhs, rhs), false, PropagateNaN);
+          check(internal::pmax<PropagateNaN>(lhs, rhs), true, PropagateNaN);
+          check(internal::pmin<PropagateNumbers>(lhs, rhs), false, PropagateNumbers);
+          check(internal::pmax<PropagateNumbers>(lhs, rhs), true, PropagateNumbers);
+        }
+      }
+    }
+  }
+}
+#endif
+
 #if defined(EIGEN_VECTORIZE_SSE2)
 // A lane counts when any bit is set, except that the sign bit alone is -0 in a floating-point lane.
 template <typename Packet>
@@ -4613,14 +4699,39 @@ EIGEN_DECLARE_TEST(packetmath) {
 #if defined(EIGEN_VECTORIZE_AVX)
   CALL_SUBTEST_13(packetmath_float16_compare_bits<internal::Packet8h>());
   CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet8h>));
+  CALL_SUBTEST_13(packetmath_float16_minmax_bits<internal::Packet8h>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet8h>));
   CALL_SUBTEST_15(packetmath_float16_compare_bits<internal::Packet8bf>());
   CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet8bf>));
+  CALL_SUBTEST_15(packetmath_float16_minmax_bits<internal::Packet8bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet8bf>));
 #endif
 #if defined(EIGEN_VECTORIZE_AVX512)
   CALL_SUBTEST_13(packetmath_float16_compare_bits<internal::Packet16h>());
   CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet16h>));
+  CALL_SUBTEST_13(packetmath_float16_minmax_bits<internal::Packet16h>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet16h>));
   CALL_SUBTEST_15(packetmath_float16_compare_bits<internal::Packet16bf>());
   CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet16bf>));
+  CALL_SUBTEST_15(packetmath_float16_minmax_bits<internal::Packet16bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet16bf>));
+#endif
+#if defined(EIGEN_VECTORIZE_NEON)
+  CALL_SUBTEST_15((packetmath_float16_minmax_bits<internal::Packet4bf, false>()));
+  CALL_SUBTEST_15((packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet4bf, false>)));
+  CALL_SUBTEST_15((packetmath_float16_minmax_bits<internal::Packet8bf, false>()));
+  CALL_SUBTEST_15((packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet8bf, false>)));
+#if EIGEN_ARCH_ARM64 && EIGEN_HAS_ARM64_FP16
+#if EIGEN_HAS_ARM64_FP16_VECTOR_ARITHMETIC
+  CALL_SUBTEST_13((packetmath_float16_minmax_bits<internal::Packet4hf, false>()));
+  CALL_SUBTEST_13((packetmath_float16_minmax_bits<internal::Packet8hf, false>()));
+#else
+  CALL_SUBTEST_13(packetmath_float16_minmax_bits<internal::Packet4hf>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet4hf>));
+  CALL_SUBTEST_13(packetmath_float16_minmax_bits<internal::Packet8hf>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_minmax_bits<internal::Packet8hf>));
+#endif
+#endif
 #endif
 #if defined(EIGEN_VECTORIZE_SSE2)
   CALL_SUBTEST_7(packetmath_predux_count_single_bits<internal::Packet4i>());

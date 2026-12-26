@@ -841,6 +841,24 @@ struct random_impl<bfloat16> {
   }
 };
 
+// Plain min and max of the backends whose packets order 16-bit floats as integers, so that the packet lanes and the
+// scalar tail of an expression agree: -NaN < -inf < ... < -0 < +0 < ... < +inf < +NaN.
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE numext::int32_t float16_total_order(numext::int32_t bits) {
+  return bits ^ static_cast<numext::int32_t>(static_cast<numext::uint32_t>(bits) >> 17);
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmin_float16_scalar(const Scalar& a, const Scalar& b) {
+  numext::int16_t x = numext::bit_cast<numext::int16_t>(a);
+  numext::int16_t y = numext::bit_cast<numext::int16_t>(b);
+  return numext::bit_cast<Scalar>(float16_total_order(y) < float16_total_order(x) ? y : x);
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmax_float16_scalar(const Scalar& a, const Scalar& b) {
+  numext::int16_t x = numext::bit_cast<numext::int16_t>(a);
+  numext::int16_t y = numext::bit_cast<numext::int16_t>(b);
+  return numext::bit_cast<Scalar>(float16_total_order(x) < float16_total_order(y) ? y : x);
+}
+
 }  // namespace internal
 
 template <>

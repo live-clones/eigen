@@ -5187,6 +5187,29 @@ EIGEN_STRONG_INLINE Packet2d pisnan<Packet2d>(const Packet2d& a) {
 
 #endif  // EIGEN_ARCH_ARM64
 
+// min and max of 16-bit floats as integers. The encodings order like signed integers, except that two negative numbers
+// order backwards; hi < 0 exactly when both are negative. -0 orders below +0.
+EIGEN_STRONG_INLINE int16x4_t pmin_float16(int16x4_t a, int16x4_t b) {
+  int16x4_t lo = vmin_s16(a, b);
+  int16x4_t hi = vmax_s16(a, b);
+  return vbsl_s16(vcge_s16(hi, vdup_n_s16(0)), lo, hi);
+}
+EIGEN_STRONG_INLINE int16x4_t pmax_float16(int16x4_t a, int16x4_t b) {
+  int16x4_t lo = vmin_s16(a, b);
+  int16x4_t hi = vmax_s16(a, b);
+  return vbsl_s16(vcge_s16(hi, vdup_n_s16(0)), hi, lo);
+}
+EIGEN_STRONG_INLINE int16x8_t pmin_float16(int16x8_t a, int16x8_t b) {
+  int16x8_t lo = vminq_s16(a, b);
+  int16x8_t hi = vmaxq_s16(a, b);
+  return vbslq_s16(vcgeq_s16(hi, vdupq_n_s16(0)), lo, hi);
+}
+EIGEN_STRONG_INLINE int16x8_t pmax_float16(int16x8_t a, int16x8_t b) {
+  int16x8_t lo = vminq_s16(a, b);
+  int16x8_t hi = vmaxq_s16(a, b);
+  return vbslq_s16(vcgeq_s16(hi, vdupq_n_s16(0)), hi, lo);
+}
+
 // Do we have fp16 and support Neon intrinsics?
 // FIXME: This disables vectorization on ARMv7 even though FP16 vector operations should
 // be available with `__ARM_FEATURE_FP16_VECTOR_ARITHMETIC`.  However, since the internal
@@ -5270,9 +5293,11 @@ struct unpacket_traits<Packet8hf> : neon_unpacket_default<Packet8hf, half> {
 };
 
 template <>
-struct pminmax_propagates_nan<Packet4hf> : bool_constant<true> {};
+struct pminmax_propagates_nan<Packet4hf> : bool_constant<EIGEN_HAS_ARM64_FP16_VECTOR_ARITHMETIC> {};
 template <>
-struct pminmax_propagates_nan<Packet8hf> : bool_constant<true> {};
+struct pminmax_propagates_nan<Packet8hf> : bool_constant<EIGEN_HAS_ARM64_FP16_VECTOR_ARITHMETIC> {};
+template <>
+struct pminmax_propagates_nan<half> : bool_constant<EIGEN_HAS_ARM64_FP16_VECTOR_ARITHMETIC> {};
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pset1(const half& from) {
@@ -5859,6 +5884,17 @@ EIGEN_STRONG_INLINE Eigen::half predux_max<Packet4hf>(const Packet4hf& a) {
   return half_impl::half_from_rep(vmaxv_f16(a));
 }
 
+// The scalar forms go through the packets, so that they agree on NaN and signed zeros. vminh_f16 and vmaxh_f16 do not:
+// GCC before 17 compiles them to fminnm and fmaxnm (https://gcc.gnu.org/bugzilla/show_bug.cgi?id=125279).
+template <>
+EIGEN_ALWAYS_INLINE half pmin<half>(const half& a, const half& b) {
+  return pfirst(pmin(pset1<Packet4hf>(a), pset1<Packet4hf>(b)));
+}
+template <>
+EIGEN_ALWAYS_INLINE half pmax<half>(const half& a, const half& b) {
+  return pfirst(pmax(pset1<Packet4hf>(a), pset1<Packet4hf>(b)));
+}
+
 #else
 
 // Even if we do not have native vector arithmetic on fp16 types, we can still
@@ -5956,31 +5992,138 @@ EIGEN_MAKE_HALF_FMA(pnmadd, fms);
 
 #undef EIGEN_MAKE_HALF_FMA
 
-EIGEN_MAKE_HALF_BINOP(pmin, min);
-EIGEN_MAKE_HALF_BINOP(pmax, max);
+// All ones where a or b is NaN.
+EIGEN_STRONG_INLINE int16x4_t pisunordered_half(int16x4_t a, int16x4_t b) {
+  int16x4_t abs_mask = vdup_n_s16(0x7fff);
+  int16x4_t max_abs = vmax_s16(vand_s16(a, abs_mask), vand_s16(b, abs_mask));
+  return vreinterpret_s16_u16(vcgt_s16(max_abs, vdup_n_s16(0x7c00)));
+}
+EIGEN_STRONG_INLINE int16x8_t pisunordered_half(int16x8_t a, int16x8_t b) {
+  int16x8_t abs_mask = vdupq_n_s16(0x7fff);
+  int16x8_t max_abs = vmaxq_s16(vandq_s16(a, abs_mask), vandq_s16(b, abs_mask));
+  return vreinterpretq_s16_u16(vcgtq_s16(max_abs, vdupq_n_s16(0x7c00)));
+}
 
-#ifdef __ARM_FEATURE_NUMERIC_MAXMIN
+// Sign-magnitude to two's complement with -0 -> -1, which makes the map its own inverse.
+EIGEN_STRONG_INLINE int16x4_t pflip_negative(int16x4_t a) {
+  return veor_s16(a, vand_s16(vshr_n_s16(a, 15), vdup_n_s16(0x7fff)));
+}
+EIGEN_STRONG_INLINE int16x8_t pflip_negative(int16x8_t a) {
+  return veorq_s16(a, vandq_s16(vshrq_n_s16(a, 15), vdupq_n_s16(0x7fff)));
+}
 
-#define EIGEN_MAKE_HALF_NUMERIC_MAXMIN(name)                                                                 \
-  template <>                                                                                                \
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf p##name<PropagateNumbers, Packet4hf>(const Packet4hf& a,   \
-                                                                                       const Packet4hf& b) { \
-    return vcvt_f16_f32(v##name##nmq_f32(vcvt_f32_f16(a), vcvt_f32_f16(b)));                                 \
-  }                                                                                                          \
-  template <>                                                                                                \
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf p##name<PropagateNumbers, Packet8hf>(const Packet8hf& a,   \
-                                                                                       const Packet8hf& b) { \
-    return vcombine_f16(p##name<PropagateNumbers, Packet4hf>(vget_low_f16(a), vget_low_f16(b)),              \
-                        p##name<PropagateNumbers, Packet4hf>(vget_high_f16(a), vget_high_f16(b)));           \
-  }                                                                                                          \
-  static_assert(true, "Trailing semicolon required")
+// The variants that ignore NaN. Two's complement puts NaNs below -inf and above +inf. Rotating the order by
+// 0x7fff - inf brings both groups to the end that loses.
+EIGEN_STRONG_INLINE int16x4_t pmin_half_numbers(int16x4_t a, int16x4_t b) {
+  int16x4_t shift = vdup_n_s16(0x7fff - 0x7c00);
+  int16x4_t x = vsub_s16(pflip_negative(a), shift);
+  int16x4_t y = vsub_s16(pflip_negative(b), shift);
+  return pflip_negative(vadd_s16(vmin_s16(x, y), shift));
+}
+EIGEN_STRONG_INLINE int16x4_t pmax_half_numbers(int16x4_t a, int16x4_t b) {
+  int16x4_t shift = vdup_n_s16(0x7fff - 0x7c00);
+  int16x4_t x = vadd_s16(pflip_negative(a), shift);
+  int16x4_t y = vadd_s16(pflip_negative(b), shift);
+  return pflip_negative(vsub_s16(vmax_s16(x, y), shift));
+}
+EIGEN_STRONG_INLINE int16x8_t pmin_half_numbers(int16x8_t a, int16x8_t b) {
+  int16x8_t shift = vdupq_n_s16(0x7fff - 0x7c00);
+  int16x8_t x = vsubq_s16(pflip_negative(a), shift);
+  int16x8_t y = vsubq_s16(pflip_negative(b), shift);
+  return pflip_negative(vaddq_s16(vminq_s16(x, y), shift));
+}
+EIGEN_STRONG_INLINE int16x8_t pmax_half_numbers(int16x8_t a, int16x8_t b) {
+  int16x8_t shift = vdupq_n_s16(0x7fff - 0x7c00);
+  int16x8_t x = vaddq_s16(pflip_negative(a), shift);
+  int16x8_t y = vaddq_s16(pflip_negative(b), shift);
+  return pflip_negative(vsubq_s16(vmaxq_s16(x, y), shift));
+}
 
-EIGEN_MAKE_HALF_NUMERIC_MAXMIN(min);
-EIGEN_MAKE_HALF_NUMERIC_MAXMIN(max);
+template <>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE half pmin<half>(const half& a, const half& b) {
+  return pmin_float16_scalar(a, b);
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE half pmax<half>(const half& a, const half& b) {
+  return pmax_float16_scalar(a, b);
+}
 
-#undef EIGEN_MAKE_HALF_NUMERIC_MAXMIN
-
-#endif
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pmin<Packet4hf>(const Packet4hf& a, const Packet4hf& b) {
+  int16x4_t sa = vreinterpret_s16_f16(a);
+  int16x4_t sb = vreinterpret_s16_f16(b);
+  return vreinterpret_f16_s16(pmin_float16(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pmin<PropagateNaN, Packet4hf>(const Packet4hf& a, const Packet4hf& b) {
+  int16x4_t sa = vreinterpret_s16_f16(a);
+  int16x4_t sb = vreinterpret_s16_f16(b);
+  return vreinterpret_f16_s16(vorr_s16(pmin_float16(sa, sb), pisunordered_half(sa, sb)));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pmin<PropagateNumbers, Packet4hf>(const Packet4hf& a,
+                                                                                  const Packet4hf& b) {
+  int16x4_t sa = vreinterpret_s16_f16(a);
+  int16x4_t sb = vreinterpret_s16_f16(b);
+  return vreinterpret_f16_s16(pmin_half_numbers(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pmax<Packet4hf>(const Packet4hf& a, const Packet4hf& b) {
+  int16x4_t sa = vreinterpret_s16_f16(a);
+  int16x4_t sb = vreinterpret_s16_f16(b);
+  return vreinterpret_f16_s16(pmax_float16(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pmax<PropagateNaN, Packet4hf>(const Packet4hf& a, const Packet4hf& b) {
+  int16x4_t sa = vreinterpret_s16_f16(a);
+  int16x4_t sb = vreinterpret_s16_f16(b);
+  return vreinterpret_f16_s16(vorr_s16(pmax_float16(sa, sb), pisunordered_half(sa, sb)));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pmax<PropagateNumbers, Packet4hf>(const Packet4hf& a,
+                                                                                  const Packet4hf& b) {
+  int16x4_t sa = vreinterpret_s16_f16(a);
+  int16x4_t sb = vreinterpret_s16_f16(b);
+  return vreinterpret_f16_s16(pmax_half_numbers(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pmin<Packet8hf>(const Packet8hf& a, const Packet8hf& b) {
+  int16x8_t sa = vreinterpretq_s16_f16(a);
+  int16x8_t sb = vreinterpretq_s16_f16(b);
+  return vreinterpretq_f16_s16(pmin_float16(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pmin<PropagateNaN, Packet8hf>(const Packet8hf& a, const Packet8hf& b) {
+  int16x8_t sa = vreinterpretq_s16_f16(a);
+  int16x8_t sb = vreinterpretq_s16_f16(b);
+  return vreinterpretq_f16_s16(vorrq_s16(pmin_float16(sa, sb), pisunordered_half(sa, sb)));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pmin<PropagateNumbers, Packet8hf>(const Packet8hf& a,
+                                                                                  const Packet8hf& b) {
+  int16x8_t sa = vreinterpretq_s16_f16(a);
+  int16x8_t sb = vreinterpretq_s16_f16(b);
+  return vreinterpretq_f16_s16(pmin_half_numbers(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pmax<Packet8hf>(const Packet8hf& a, const Packet8hf& b) {
+  int16x8_t sa = vreinterpretq_s16_f16(a);
+  int16x8_t sb = vreinterpretq_s16_f16(b);
+  return vreinterpretq_f16_s16(pmax_float16(sa, sb));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pmax<PropagateNaN, Packet8hf>(const Packet8hf& a, const Packet8hf& b) {
+  int16x8_t sa = vreinterpretq_s16_f16(a);
+  int16x8_t sb = vreinterpretq_s16_f16(b);
+  return vreinterpretq_f16_s16(vorrq_s16(pmax_float16(sa, sb), pisunordered_half(sa, sb)));
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pmax<PropagateNumbers, Packet8hf>(const Packet8hf& a,
+                                                                                  const Packet8hf& b) {
+  int16x8_t sa = vreinterpretq_s16_f16(a);
+  int16x8_t sb = vreinterpretq_s16_f16(b);
+  return vreinterpretq_f16_s16(pmax_half_numbers(sa, sb));
+}
 
 #define EIGEN_MAKE_HALF_CMP(name)                                                                       \
   template <>                                                                                           \

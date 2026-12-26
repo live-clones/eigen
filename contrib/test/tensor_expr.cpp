@@ -535,6 +535,24 @@ static void test_clip() {
   }
 }
 
+template <typename Scalar>
+static void test_clip_nan() {
+  // Long enough for whole packets and a scalar tail on every backend.
+  Tensor<Scalar, 1> vec(67);
+  for (const Scalar& nan : {NumTraits<Scalar>::quiet_NaN(), Scalar(-NumTraits<Scalar>::quiet_NaN())}) {
+    vec.setConstant(nan);
+    vec(1) = vec(65) = Scalar(5);
+    const Tensor<Scalar, 1> clipped = vec.clip(Scalar(-2), Scalar(2));
+    for (Index i = 0; i < vec.size(); ++i) {
+      if (i == 1 || i == 65) {
+        VERIFY_IS_EQUAL(clipped(i), Scalar(2));
+      } else {
+        VERIFY((numext::isnan)(clipped(i)));
+      }
+    }
+  }
+}
+
 static void test_minmax_nan_propagation() {
   test_minmax_nan_propagation_templ<float>();
   test_minmax_nan_propagation_templ<double>();
@@ -628,6 +646,9 @@ EIGEN_DECLARE_TEST(tensor_expr) {
   CALL_SUBTEST(test_type_casting());
   CALL_SUBTEST(test_select());
   CALL_SUBTEST(test_clip());
+  CALL_SUBTEST(test_clip_nan<float>());
+  CALL_SUBTEST(test_clip_nan<Eigen::half>());
+  CALL_SUBTEST(test_clip_nan<Eigen::bfloat16>());
   CALL_SUBTEST(test_minmax_nan_propagation());
   CALL_SUBTEST(test_mixed_scalar_arithmetic());
   CALL_SUBTEST(test_const_tensor_map_scalar_arithmetic<Eigen::half>());

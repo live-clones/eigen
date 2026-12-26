@@ -212,6 +212,45 @@ BENCHMARK(BM_Pcmp<bfloat16, pcmp_le_op>)->Name("PcmpLe_bfloat16");
 BENCHMARK(BM_Pcmp<bfloat16, pcmp_lt_op>)->Name("PcmpLt_bfloat16");
 BENCHMARK(BM_Pcmp<bfloat16, pcmp_lt_or_nan_op>)->Name("PcmpLtOrNan_bfloat16");
 
+// ---- pmin, pmax ----
+
+template <typename Scalar, int NaNPropagation>
+void BM_ArrayMin(benchmark::State& state) {
+  ArrayX<Scalar> x = ArrayX<Scalar>::Random(1024), y = ArrayX<Scalar>::Random(1024), z(1024);
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(x.data());
+    benchmark::DoNotOptimize(y.data());
+    z = x.template min<NaNPropagation>(y);
+    benchmark::DoNotOptimize(z.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations() * z.size());
+}
+
+template <typename Scalar, int NaNPropagation>
+void BM_ArrayMaxCoeff(benchmark::State& state) {
+  ArrayX<Scalar> x = ArrayX<Scalar>::Random(1024);
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(x.data());
+    benchmark::ClobberMemory();
+    Scalar r = x.template maxCoeff<NaNPropagation>();
+    benchmark::DoNotOptimize(r);
+  }
+  state.SetItemsProcessed(state.iterations() * x.size());
+}
+BENCHMARK(BM_ArrayMin<half, PropagateFast>)->Name("ArrayMin_half");
+BENCHMARK(BM_ArrayMin<half, PropagateNaN>)->Name("ArrayMinPropagateNaN_half");
+BENCHMARK(BM_ArrayMin<half, PropagateNumbers>)->Name("ArrayMinPropagateNumbers_half");
+BENCHMARK(BM_ArrayMin<bfloat16, PropagateFast>)->Name("ArrayMin_bfloat16");
+BENCHMARK(BM_ArrayMin<bfloat16, PropagateNaN>)->Name("ArrayMinPropagateNaN_bfloat16");
+BENCHMARK(BM_ArrayMin<bfloat16, PropagateNumbers>)->Name("ArrayMinPropagateNumbers_bfloat16");
+BENCHMARK(BM_ArrayMaxCoeff<half, PropagateFast>)->Name("ArrayMaxCoeff_half");
+BENCHMARK(BM_ArrayMaxCoeff<half, PropagateNaN>)->Name("ArrayMaxCoeffPropagateNaN_half");
+BENCHMARK(BM_ArrayMaxCoeff<half, PropagateNumbers>)->Name("ArrayMaxCoeffPropagateNumbers_half");
+BENCHMARK(BM_ArrayMaxCoeff<bfloat16, PropagateFast>)->Name("ArrayMaxCoeff_bfloat16");
+BENCHMARK(BM_ArrayMaxCoeff<bfloat16, PropagateNaN>)->Name("ArrayMaxCoeffPropagateNaN_bfloat16");
+BENCHMARK(BM_ArrayMaxCoeff<bfloat16, PropagateNumbers>)->Name("ArrayMaxCoeffPropagateNumbers_bfloat16");
+
 // ---- predux_mul ----
 // Inputs are chosen so the true product is exactly representable regardless
 // of the order the reduction folds lanes together, at every vector length:

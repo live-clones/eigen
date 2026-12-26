@@ -436,15 +436,36 @@ struct functor_traits<GaussianGenerator<T, Index, NumDims>> {
   };
 };
 
+// Returns y = clamp(x), or x if it is NaN. Plain pmin and pmax return a NaN first operand for most types, but can order
+// it like a number for half and bfloat16.
+template <typename Scalar>
+struct clamp_keep_nan {
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Packet run(const Packet& /*x*/, const Packet& y) {
+    return y;
+  }
+};
+struct clamp_select_nan {
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Packet run(const Packet& x, const Packet& y) {
+    return pselect(pcmp_eq(x, x), y, x);
+  }
+};
+template <>
+struct clamp_keep_nan<half> : clamp_select_nan {};
+template <>
+struct clamp_keep_nan<bfloat16> : clamp_select_nan {};
+
 template <typename Scalar>
 struct scalar_clamp_op {
   EIGEN_DEVICE_FUNC inline scalar_clamp_op(const Scalar& _min, const Scalar& _max) : m_min(_min), m_max(_max) {}
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Scalar operator()(const Scalar& x) const {
-    return numext::mini(numext::maxi(x, m_min), m_max);
+    return clamp_keep_nan<Scalar>::run(x, Scalar(internal::pmin(internal::pmax(x, m_min), m_max)));
   }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Packet packetOp(const Packet& x) const {
-    return internal::pmin(internal::pmax(x, pset1<Packet>(m_min)), pset1<Packet>(m_max));
+    return clamp_keep_nan<Scalar>::run(
+        x, Packet(internal::pmin(internal::pmax(x, pset1<Packet>(m_min)), pset1<Packet>(m_max))));
   }
   const Scalar m_min;
   const Scalar m_max;

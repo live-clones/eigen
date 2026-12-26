@@ -324,38 +324,38 @@ EIGEN_STRONG_INLINE Packet8h psignbit<Packet8h>(const Packet8h& a) {
   return _mm_castsi128_ph(_mm_srai_epi16(_mm_castph_si128(a), 15));
 }
 
-// pmin
+// pmin, with the arguments swapped to match the NaN propagation behavior of std::min
 
 template <>
 EIGEN_STRONG_INLINE Packet32h pmin<Packet32h>(const Packet32h& a, const Packet32h& b) {
-  return _mm512_min_ph(a, b);
+  return _mm512_min_ph(b, a);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pmin<Packet16h>(const Packet16h& a, const Packet16h& b) {
-  return _mm256_min_ph(a, b);
+  return _mm256_min_ph(b, a);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pmin<Packet8h>(const Packet8h& a, const Packet8h& b) {
-  return _mm_min_ph(a, b);
+  return _mm_min_ph(b, a);
 }
 
-// pmax
+// pmax, with the arguments swapped to match the NaN propagation behavior of std::max
 
 template <>
 EIGEN_STRONG_INLINE Packet32h pmax<Packet32h>(const Packet32h& a, const Packet32h& b) {
-  return _mm512_max_ph(a, b);
+  return _mm512_max_ph(b, a);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pmax<Packet16h>(const Packet16h& a, const Packet16h& b) {
-  return _mm256_max_ph(a, b);
+  return _mm256_max_ph(b, a);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pmax<Packet8h>(const Packet8h& a, const Packet8h& b) {
-  return _mm_max_ph(a, b);
+  return _mm_max_ph(b, a);
 }
 
 // plset

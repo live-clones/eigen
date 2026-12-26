@@ -2129,7 +2129,7 @@ EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet16i, 4>& kernel) {
   PACK_OUTPUT_I32_2(kernel.packet, tmp.packet, 3, 1);
 }
 
-// The 256-bit forms of the helpers in arch/AVX/PacketMath.h that compare half and bfloat16 as integers.
+// The 256-bit forms of the helpers in arch/AVX/PacketMath.h that order half and bfloat16 as integers.
 EIGEN_STRONG_INLINE __m256i pmaptosigned(const __m256i& a) {
   constexpr uint16_t kAbsMask = (1 << 15) - 1;
   return _mm256_sign_epi16(_mm256_and_si256(a, _mm256_set1_epi16(kAbsMask)), a);
@@ -2141,6 +2141,47 @@ EIGEN_STRONG_INLINE __m256i pisordered_helper(const __m256i& a, const __m256i& b
   __m256i abs_a = _mm256_and_si256(a, _mm256_set1_epi16(kAbsMask));
   __m256i abs_b = _mm256_and_si256(b, _mm256_set1_epi16(kAbsMask));
   return _mm256_cmpgt_epi16(_mm256_set1_epi16(kInf + 1), _mm256_max_epu16(abs_a, abs_b));
+}
+
+// All ones where a or b is NaN.
+template <uint16_t kInf>
+EIGEN_STRONG_INLINE __m256i pisunordered_helper(const __m256i& a, const __m256i& b) {
+  constexpr uint16_t kAbsMask = (1 << 15) - 1;
+  __m256i abs_a = _mm256_and_si256(a, _mm256_set1_epi16(kAbsMask));
+  __m256i abs_b = _mm256_and_si256(b, _mm256_set1_epi16(kAbsMask));
+  return _mm256_cmpgt_epi16(_mm256_max_epi16(abs_a, abs_b), _mm256_set1_epi16(kInf));
+}
+
+EIGEN_STRONG_INLINE __m256i pmin_float16(const __m256i& a, const __m256i& b) {
+  __m256i lo = _mm256_min_epi16(a, b);
+  __m256i hi = _mm256_max_epi16(a, b);
+  return _mm256_xor_si256(lo, _mm256_and_si256(_mm256_srai_epi16(hi, 15), _mm256_xor_si256(lo, hi)));
+}
+
+EIGEN_STRONG_INLINE __m256i pmax_float16(const __m256i& a, const __m256i& b) {
+  __m256i lo = _mm256_min_epi16(a, b);
+  __m256i hi = _mm256_max_epi16(a, b);
+  return _mm256_xor_si256(hi, _mm256_and_si256(_mm256_srai_epi16(hi, 15), _mm256_xor_si256(lo, hi)));
+}
+
+EIGEN_STRONG_INLINE __m256i pflip_negative(const __m256i& a) {
+  return _mm256_xor_si256(a, _mm256_srli_epi16(_mm256_srai_epi16(a, 15), 1));
+}
+
+template <uint16_t kInf>
+EIGEN_STRONG_INLINE __m256i pmin_float16_numbers(const __m256i& a, const __m256i& b) {
+  __m256i shift = _mm256_set1_epi16(0x7fff - kInf);
+  __m256i x = _mm256_sub_epi16(pflip_negative(a), shift);
+  __m256i y = _mm256_sub_epi16(pflip_negative(b), shift);
+  return pflip_negative(_mm256_add_epi16(_mm256_min_epi16(x, y), shift));
+}
+
+template <uint16_t kInf>
+EIGEN_STRONG_INLINE __m256i pmax_float16_numbers(const __m256i& a, const __m256i& b) {
+  __m256i shift = _mm256_set1_epi16(0x7fff - kInf);
+  __m256i x = _mm256_add_epi16(pflip_negative(a), shift);
+  __m256i y = _mm256_add_epi16(pflip_negative(b), shift);
+  return pflip_negative(_mm256_sub_epi16(_mm256_max_epi16(x, y), shift));
 }
 
 // Packet math for Eigen::half
@@ -2222,12 +2263,32 @@ EIGEN_STRONG_INLINE Packet16h pabs(const Packet16h& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pmin<Packet16h>(const Packet16h& a, const Packet16h& b) {
-  return float2half(pmin<Packet16f>(half2float(a), half2float(b)));
+  return pmin_float16(a, b);
+}
+template <>
+EIGEN_STRONG_INLINE Packet16h pmin<PropagateNaN, Packet16h>(const Packet16h& a, const Packet16h& b) {
+  constexpr uint16_t kInf = ((1 << 5) - 1) << 10;
+  return _mm256_or_si256(pmin_float16(a, b), pisunordered_helper<kInf>(a, b));
+}
+template <>
+EIGEN_STRONG_INLINE Packet16h pmin<PropagateNumbers, Packet16h>(const Packet16h& a, const Packet16h& b) {
+  constexpr uint16_t kInf = ((1 << 5) - 1) << 10;
+  return pmin_float16_numbers<kInf>(a, b);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16h pmax<Packet16h>(const Packet16h& a, const Packet16h& b) {
-  return float2half(pmax<Packet16f>(half2float(a), half2float(b)));
+  return pmax_float16(a, b);
+}
+template <>
+EIGEN_STRONG_INLINE Packet16h pmax<PropagateNaN, Packet16h>(const Packet16h& a, const Packet16h& b) {
+  constexpr uint16_t kInf = ((1 << 5) - 1) << 10;
+  return _mm256_or_si256(pmax_float16(a, b), pisunordered_helper<kInf>(a, b));
+}
+template <>
+EIGEN_STRONG_INLINE Packet16h pmax<PropagateNumbers, Packet16h>(const Packet16h& a, const Packet16h& b) {
+  constexpr uint16_t kInf = ((1 << 5) - 1) << 10;
+  return pmax_float16_numbers<kInf>(a, b);
 }
 
 template <>
@@ -2914,12 +2975,32 @@ EIGEN_STRONG_INLINE Packet16bf pdiv<Packet16bf>(const Packet16bf& a, const Packe
 
 template <>
 EIGEN_STRONG_INLINE Packet16bf pmin<Packet16bf>(const Packet16bf& a, const Packet16bf& b) {
-  return F32ToBf16Truncate(pmin<Packet16f>(Bf16ToF32(a), Bf16ToF32(b)));
+  return pmin_float16(a, b);
+}
+template <>
+EIGEN_STRONG_INLINE Packet16bf pmin<PropagateNaN, Packet16bf>(const Packet16bf& a, const Packet16bf& b) {
+  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
+  return _mm256_or_si256(pmin_float16(a, b), pisunordered_helper<kInf>(a, b));
+}
+template <>
+EIGEN_STRONG_INLINE Packet16bf pmin<PropagateNumbers, Packet16bf>(const Packet16bf& a, const Packet16bf& b) {
+  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
+  return pmin_float16_numbers<kInf>(a, b);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet16bf pmax<Packet16bf>(const Packet16bf& a, const Packet16bf& b) {
-  return F32ToBf16Truncate(pmax<Packet16f>(Bf16ToF32(a), Bf16ToF32(b)));
+  return pmax_float16(a, b);
+}
+template <>
+EIGEN_STRONG_INLINE Packet16bf pmax<PropagateNaN, Packet16bf>(const Packet16bf& a, const Packet16bf& b) {
+  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
+  return _mm256_or_si256(pmax_float16(a, b), pisunordered_helper<kInf>(a, b));
+}
+template <>
+EIGEN_STRONG_INLINE Packet16bf pmax<PropagateNumbers, Packet16bf>(const Packet16bf& a, const Packet16bf& b) {
+  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
+  return pmax_float16_numbers<kInf>(a, b);
 }
 
 template <>
