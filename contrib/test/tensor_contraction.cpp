@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
+#define EIGEN_RUNTIME_NO_MALLOC
 
 #include "main.h"
 #include "tensor_overflow_test_helpers.h"
@@ -804,9 +805,10 @@ static void test_load_packet_partial() {
   }
 }
 
-// Matrix-vector contractions reach the matrix-vector kernels with the matrix behind a mapper that returns coefficients
-// by value, so a kernel must not read the neighbor of a coefficient through its address. The real matrix times
-// complex vector case is the one where the matrix and the result scalar differ.
+// A matrix without direct memory reaches the matrix-vector kernels behind a mapper that returns coefficients by value,
+// so a kernel must not read the neighbor of a coefficient through its address. A direct matrix takes the same path if
+// the scalars differ, and a pointer-based mapper if they match. The real matrix times complex vector case is the one
+// where the matrix and the result scalar differ.
 template <typename LhsScalar, typename RhsScalar>
 static void test_column_major_matrix_vector() {
   using ResScalar = decltype(LhsScalar() * RhsScalar());
@@ -817,15 +819,32 @@ static void test_column_major_matrix_vector() {
       Tensor<RhsScalar, 1, ColMajor> vector(cols);
       matrix.setRandom();
       vector.setRandom();
-      Tensor<ResScalar, 1, ColMajor> result = matrix.contract(vector, dims);
-      VERIFY_IS_EQUAL(result.dimension(0), rows);
-      for (Index i = 0; i < rows; ++i) {
-        ResScalar expected(0);
-        for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
-        VERIFY_IS_APPROX(result(i), expected);
-      }
+      const auto verify_product = [&](const auto& lhs, bool direct) {
+        using LhsEvaluator = TensorEvaluator<const std::decay_t<decltype(lhs)>, DefaultDevice>;
+        VERIFY_IS_EQUAL(LhsEvaluator(lhs, DefaultDevice()).data() != nullptr, direct);
+        Tensor<ResScalar, 1, ColMajor> result = lhs.contract(vector, dims);
+        VERIFY_IS_EQUAL(result.dimension(0), rows);
+        for (Index i = 0; i < rows; ++i) {
+          ResScalar expected(0);
+          for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
+          VERIFY_IS_APPROX(result(i), expected);
+        }
+      };
+      verify_product(matrix, /*direct=*/true);
+      verify_product(matrix + matrix.constant(LhsScalar(0)), /*direct=*/false);
     }
   }
+}
+
+template <int DataLayout, typename Scalar>
+static void test_gemv_const_and_output_kernel_default() {
+  tensor_test::test_gemv_const_and_output_kernel<DataLayout, Scalar>(
+      [](auto& dst, const auto& expr, bool forbid_malloc) {
+        // Ensure const-input GEMV contractions do not fall back to heap-allocating evalGemm packing.
+        if (forbid_malloc) Eigen::internal::set_is_malloc_allowed(false);
+        dst = expr;
+        if (forbid_malloc) Eigen::internal::set_is_malloc_allowed(true);
+      });
 }
 
 // A contraction whose operands fit an int index but whose output does not.
@@ -946,6 +965,10 @@ EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_6((test_column_major_matrix_vector<std::complex<double>, std::complex<double>>()));
   CALL_SUBTEST_6((test_column_major_matrix_vector<float, std::complex<float>>()));
   CALL_SUBTEST_6((test_column_major_matrix_vector<double, std::complex<double>>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<ColMajor, float>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<RowMajor, float>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<ColMajor, double>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<RowMajor, double>()));
   CALL_SUBTEST_7(test_small_blocking_factors<ColMajor>());
   CALL_SUBTEST_7(test_small_blocking_factors<RowMajor>());
   CALL_SUBTEST_7(test_tensor_product<ColMajor>());

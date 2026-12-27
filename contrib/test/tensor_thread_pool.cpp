@@ -375,6 +375,37 @@ void test_multithread_gemv_transpose() {
   }
 }
 
+template <bool Async>
+struct ThreadPoolAssign {
+  Eigen::ThreadPoolDevice& device;
+  template <typename Dst, typename Expr>
+  void operator()(Dst& dst, const Expr& expr, bool /*forbid_malloc*/) const {
+    dst.device(device) = expr;
+  }
+};
+
+template <>
+struct ThreadPoolAssign<true> {
+  struct NotifyBarrier {
+    Eigen::Barrier* done;
+    void operator()() const { done->Notify(); }
+  };
+  Eigen::ThreadPoolDevice& device;
+  template <typename Dst, typename Expr>
+  void operator()(Dst& dst, const Expr& expr, bool /*forbid_malloc*/) const {
+    Eigen::Barrier done(1);
+    dst.device(device, NotifyBarrier{&done}) = expr;
+    done.Wait();
+  }
+};
+
+template <int DataLayout, typename Scalar, bool Async>
+void test_multithread_gemv_const_and_output_kernel() {
+  Eigen::ThreadPool tp(4);
+  Eigen::ThreadPoolDevice device(&tp, 4);
+  tensor_test::test_gemv_const_and_output_kernel<DataLayout, Scalar>(ThreadPoolAssign<Async>{device});
+}
+
 template <int DataLayout>
 void test_contraction_corner_cases() {
   Tensor<float, 2, DataLayout> t_left(32, 500);
@@ -2074,6 +2105,8 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_9(test_contraction_direct_eval_hook<RowMajor>());
   CALL_SUBTEST_9(test_contraction_direct_eval_shapes<ColMajor>());
   CALL_SUBTEST_9(test_contraction_direct_eval_shapes<RowMajor>());
+  CALL_SUBTEST_9((test_multithread_gemv_const_and_output_kernel<ColMajor, float, false>()));
+  CALL_SUBTEST_9((test_multithread_gemv_const_and_output_kernel<RowMajor, float, true>()));
 
   CALL_SUBTEST_10(test_full_contraction<ColMajor>());
   CALL_SUBTEST_10(test_full_contraction<RowMajor>());
