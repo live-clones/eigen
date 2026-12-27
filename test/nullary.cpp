@@ -263,9 +263,8 @@ void nullary_internal_logic() {
   VERIFY((!internal::has_binary_operator<internal::linspaced_op<float> >::value));
   VERIFY((internal::functor_has_linear_access<internal::linspaced_op<float> >::value));
 
-  // Regression unit test for an MSVC bug.
-  // Search "nullary_wrapper_workaround_msvc" in CoreEvaluators.h for the details.
-  // See also traits<Ref>::match.
+  // MSVC regression: Ref<const T> must bind to expressions containing Constant, Random or LinSpaced
+  // by evaluating them into its own storage.
   {
     MatrixXf A = MatrixXf::Random(3, 3);
     Ref<const MatrixXf> R = 2.0 * A;

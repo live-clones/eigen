@@ -321,31 +321,13 @@ __global__ EIGEN_HIP_LAUNCH_BOUNDS_1024 void FullReductionKernelHalfFloat(Reduce
 
 #pragma unroll
   for (int offset = warpSize / 2; offset > 0; offset /= 2) {
-#if defined(EIGEN_HIPCC)
     PacketType r1;
     half2* hr = reinterpret_cast<half2*>(&r1);
     half2* hacc = reinterpret_cast<half2*>(&accum);
     for (int i = 0; i < packet_width / 2; i++) {
-      // FIXME : remove this workaround once we have native half/half2 support for __shfl_down
-      union {
-        int i;
-        half2 h;
-      } wka_in, wka_out;
-      wka_in.h = hacc[i];
-      wka_out.i = __shfl_down(wka_in.i, offset, warpSize);
-      hr[i] = wka_out.h;
+      hr[i] = reduction_shuffle_down(hacc[i], offset);
     }
     reducer.reducePacket(r1, &accum);
-#else
-    PacketType r1;
-    half2* hr = reinterpret_cast<half2*>(&r1);
-    half2* hacc = reinterpret_cast<half2*>(&accum);
-    for (int i = 0; i < packet_width / 2; i++) {
-      hr[i] = __shfl_down_sync(0xFFFFFFFF, hacc[i], (unsigned)offset, warpSize);
-    }
-    reducer.reducePacket(r1, &accum);
-
-#endif
   }
 
   if ((threadIdx.x & (warpSize - 1)) == 0) {
@@ -644,34 +626,6 @@ __global__ EIGEN_HIP_LAUNCH_BOUNDS_1024 void InnerReductionKernelHalfFloat(Reduc
 
 #pragma unroll
       for (int offset = warpSize / 2; offset > 0; offset /= 2) {
-#if defined(EIGEN_HIPCC)
-        PacketType r1;
-        PacketType r2;
-        half2* hr1 = reinterpret_cast<half2*>(&r1);
-        half2* hr2 = reinterpret_cast<half2*>(&r2);
-        half2* rv1 = reinterpret_cast<half2*>(&reduced_val1);
-        half2* rv2 = reinterpret_cast<half2*>(&reduced_val2);
-        for (int i = 0; i < packet_width / 2; i++) {
-          // FIXME : remove this workaround once we have native half/half2 support for __shfl_down
-          union {
-            int i;
-            half2 h;
-          } wka_in1, wka_out1;
-          wka_in1.h = rv1[i];
-          wka_out1.i = __shfl_down(wka_in1.i, offset, warpSize);
-          hr1[i] = wka_out1.h;
-
-          union {
-            int i;
-            half2 h;
-          } wka_in2, wka_out2;
-          wka_in2.h = rv2[i];
-          wka_out2.i = __shfl_down(wka_in2.i, offset, warpSize);
-          hr2[i] = wka_out2.h;
-        }
-        reducer.reducePacket(r1, &reduced_val1);
-        reducer.reducePacket(r2, &reduced_val2);
-#else
         PacketType r1;
         PacketType r2;
         half2* hr1 = reinterpret_cast<half2*>(&r1);
@@ -679,13 +633,11 @@ __global__ EIGEN_HIP_LAUNCH_BOUNDS_1024 void InnerReductionKernelHalfFloat(Reduc
         half2* rr1 = reinterpret_cast<half2*>(&reduced_val1);
         half2* rr2 = reinterpret_cast<half2*>(&reduced_val2);
         for (int j = 0; j < packet_width / 2; j++) {
-          hr1[j] = __shfl_down_sync(0xFFFFFFFF, rr1[j], (unsigned)offset, warpSize);
-          hr2[j] = __shfl_down_sync(0xFFFFFFFF, rr2[j], (unsigned)offset, warpSize);
+          hr1[j] = reduction_shuffle_down(rr1[j], offset);
+          hr2[j] = reduction_shuffle_down(rr2[j], offset);
         }
         reducer.reducePacket(r1, &reduced_val1);
         reducer.reducePacket(r2, &reduced_val2);
-
-#endif
       }
       half2* rv1 = reinterpret_cast<half2*>(&reduced_val1);
       half2* rv2 = reinterpret_cast<half2*>(&reduced_val2);

@@ -149,7 +149,19 @@ static void test_contained_in_list_gf() {
   VERIFY_IS_EQUAL(((int)contained_in_list_gf<dummy_test, dummy_e, tl>::global_flags), 0);
 }
 
+struct RuntimeSize {
+  static int SizeAtCompileTime;
+};
+
 EIGEN_DECLARE_TEST(meta) {
+  struct InstanceSize {
+    int SizeAtCompileTime;
+  };
+  STATIC_CHECK(internal::array_size<Vector3d>::value == 3);
+  STATIC_CHECK(internal::array_size<RuntimeSize>::value == Dynamic);
+  STATIC_CHECK(internal::array_size<InstanceSize>::value == Dynamic);
+  STATIC_CHECK(internal::array_size<UnannotatedScalar>::value == Dynamic);
+
   using Quaternion = noncommutative_scalar::Quaternion;
   STATIC_CHECK(NumTraits<Quaternion>::IsComplex);
   STATIC_CHECK((internal::functor_is_commutative<internal::scalar_product_op<double>>::value));

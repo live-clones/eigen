@@ -191,8 +191,13 @@ struct array_size {
   static constexpr Index value = Dynamic;
 };
 
+// GCC 5.1 diagnoses a nonstatic member outside SFINAE if the constant
+// expression is checked directly in the partial specialization.
+template <typename T, Index = T::SizeAtCompileTime>
+void check_array_size();
+
 template <typename T>
-struct array_size<T, std::enable_if_t<((T::SizeAtCompileTime & 0) == 0)>> {
+struct array_size<T, decltype(check_array_size<T>())> {
   static constexpr Index value = T::SizeAtCompileTime;
 };
 

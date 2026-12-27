@@ -4749,23 +4749,6 @@ EIGEN_STRONG_INLINE Packet2f pdiv<Packet2f>(const Packet2f& a, const Packet2f& b
 
 #if EIGEN_ARCH_ARM64
 
-#if EIGEN_COMP_GNUC
-// Bug 907: workaround missing declarations of the following two functions in the ADK
-// Defining these functions as templates ensures that if these intrinsics are
-// already defined in arm_neon.h, then our workaround doesn't cause a conflict
-// and has lower priority in overload resolution.
-// This doesn't work with MSVC though, since the function names are macros.
-template <typename T>
-uint64x2_t vreinterpretq_u64_f64(T a) {
-  return (uint64x2_t)a;
-}
-
-template <typename T>
-float64x2_t vreinterpretq_f64_u64(T a) {
-  return (float64x2_t)a;
-}
-#endif
-
 #if EIGEN_COMP_MSVC_STRICT
 using Packet2d = eigen_packet_wrapper<float64x2_t, 18>;
 using Packet1d = eigen_packet_wrapper<float64x1_t, 19>;
