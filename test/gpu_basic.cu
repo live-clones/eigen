@@ -1077,6 +1077,76 @@ void test_half_fma_variants() {
   for (int i = 0; i < 32; ++i) VERIFY_IS_EQUAL(actual[i], expected[i]);
 }
 
+template <typename Scalar>
+struct madd_fused_test {
+  EIGEN_DEVICE_FUNC void operator()(int i, const Scalar* in, Scalar* out) const {
+    using Vec = Eigen::Array<Scalar, 4, 1>;
+    const Vec a = Vec::Constant(in[3 * i]);
+    const Vec b = Vec::Constant(in[3 * i + 1]);
+    const Vec c = Vec::Constant(in[3 * i + 2]);
+    Eigen::Map<Vec>(out + 4 * i) = a.madd(b, c);
+  }
+};
+
+template <typename Scalar>
+void test_madd_fused() {
+  // Compare directly against the fused values rather than the host pass, which may lack FMA.
+  const Scalar one(1), eps = NumTraits<Scalar>::epsilon();
+  const Scalar big = numext::ldexp(one, std::numeric_limits<Scalar>::max_exponent - 1);
+  Eigen::Array<Scalar, Eigen::Dynamic, 1> in(6), out(8);
+  in << one + eps, one - eps, -one, big, Scalar(2), Scalar(-1.5) * big;
+  out.setConstant(Scalar(42));
+  run_on_gpu(madd_fused_test<Scalar>(), 2, in, out);
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  const Scalar expected_residual = Scalar(-eps * eps);
+  const Scalar expected_overflow = Scalar(big / Scalar(2));
+  for (int lane = 0; lane < 4; ++lane) {
+    VERIFY_IS_EQUAL(out(lane), expected_residual);
+    VERIFY_IS_EQUAL(out(4 + lane), expected_overflow);
+  }
+#endif
+}
+
+struct madd_fused_narrow_test {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
+    EIGEN_UNUSED_VARIABLE(i);
+    using HalfVec = Eigen::Array<Eigen::half, 4, 1>;
+    using Bf16Vec = Eigen::Array<Eigen::bfloat16, 4, 1>;
+    const HalfVec ha = HalfVec::Constant(Eigen::half(in[0]));
+    const HalfVec hb = HalfVec::Constant(Eigen::half(in[1]));
+    const HalfVec hc = HalfVec::Constant(Eigen::half(in[2]));
+    const HalfVec hr = ha.madd(hb, hc);
+    const Bf16Vec ba = Bf16Vec::Constant(Eigen::bfloat16(in[3]));
+    const Bf16Vec bb = Bf16Vec::Constant(Eigen::bfloat16(in[4]));
+    const Bf16Vec bc = Bf16Vec::Constant(Eigen::bfloat16(in[5]));
+    const Bf16Vec br = ba.madd(bb, bc);
+    for (int lane = 0; lane < 4; ++lane) {
+      out[lane] = float(hr(lane));
+      out[4 + lane] = float(br(lane));
+    }
+#if defined(EIGEN_HAS_NATIVE_GPU_FP16)
+    out[8] = 1073.f / 1024;
+#else
+    out[8] = 1072.f / 1024;
+#endif
+  }
+};
+
+void test_madd_fused_narrow() {
+  const float big = numext::ldexp(1.f, 127);
+  Eigen::ArrayXf in(6), out(9);
+  in << 33.f / 32, 65.f / 64, numext::ldexp(1.f, -24), big, 2.f, -1.5f * big;
+  out.setConstant(42.f);
+  run_on_gpu(madd_fused_narrow_test(), 1, in, out);
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  VERIFY(out(8) == 1073.f / 1024 || out(8) == 1072.f / 1024);
+  for (int lane = 0; lane < 4; ++lane) {
+    VERIFY_IS_EQUAL(out(lane), out(8));
+    VERIFY_IS_EQUAL(out(4 + lane), big / 2);
+  }
+#endif
+}
+
 template <typename T>
 void test_reverse() {
   using Scalar = typename T::Scalar;
@@ -1212,6 +1282,9 @@ EIGEN_DECLARE_TEST(gpu_basic) {
   CALL_SUBTEST(run_and_compare_to_gpu(packet_any_test<Eigen::half>(), nthreads, in, out));
   CALL_SUBTEST(test_half_fma_variants<false>());
   CALL_SUBTEST(test_half_fma_variants<true>());
+  CALL_SUBTEST(test_madd_fused<float>());
+  CALL_SUBTEST(test_madd_fused<double>());
+  CALL_SUBTEST(test_madd_fused_narrow());
 
   using Matrix6f = Matrix<float, 6, 6>;
   CALL_SUBTEST(run_and_compare_to_gpu(selfadjoint_rank2_update<Matrix4f, Lower>(), nthreads, in, out));

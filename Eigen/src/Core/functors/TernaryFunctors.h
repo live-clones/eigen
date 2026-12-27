@@ -50,6 +50,19 @@ struct functor_traits<scalar_boolean_select_op<ThenScalar, ElseScalar, Condition
 // a * b + c for one coefficient, rounded as pmadd rounds a packet: the result must not depend on whether a packet or a
 // scalar loop computes the coefficient. pmadd<Scalar> alone does not ensure this, because EIGEN_VECTORIZE_FMA and
 // EIGEN_SCALAR_MADD_USE_FMA, which it follows, need not agree with the packet.
+template <typename Scalar, typename Packet>
+struct scalar_madd_is_fused : bool_constant<is_fused_madd<Packet>::value && (std::is_floating_point<Scalar>::value ||
+                                                                             std::is_same<Scalar, half>::value)> {};
+
+#if defined(EIGEN_GPU_COMPILE_PHASE)
+// Dense GPU evaluation is scalar (ActualPacketAccessBit is 0), so fuse float and double in hardware regardless of
+// EIGEN_USE_GPU and compiler contraction settings.
+template <typename Packet>
+struct scalar_madd_is_fused<float, Packet> : true_type {};
+template <typename Packet>
+struct scalar_madd_is_fused<double, Packet> : true_type {};
+#endif
+
 template <typename Scalar, typename Packet = typename packet_traits<Scalar>::type, typename EnableIf = void>
 struct scalar_madd_impl {
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
@@ -59,18 +72,19 @@ struct scalar_madd_impl {
 
 // half packets without is_fused_madd compute in float, as pmadd<half> does.
 template <typename Scalar, typename Packet>
-struct scalar_madd_impl<Scalar, Packet,
-                        std::enable_if_t<is_fused_madd<Packet>::value && (std::is_floating_point<Scalar>::value ||
-                                                                          std::is_same<Scalar, half>::value)>> {
+struct scalar_madd_impl<Scalar, Packet, std::enable_if_t<scalar_madd_is_fused<Scalar, Packet>::value>> {
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
     return numext::fma(a, b, c);
   }
 };
 
+// Match an unfused packet only when dense expressions can actually vectorize; otherwise (such as the host pass of a GPU
+// translation unit with EIGEN_USE_GPU) let pmadd<Scalar> honor EIGEN_SCALAR_MADD_USE_FMA.
 template <typename Scalar, typename Packet>
-struct scalar_madd_impl<Scalar, Packet,
-                        std::enable_if_t<!is_fused_madd<Packet>::value && packet_traits<Scalar>::Vectorizable &&
-                                         std::is_floating_point<Scalar>::value>> {
+struct scalar_madd_impl<
+    Scalar, Packet,
+    std::enable_if_t<!scalar_madd_is_fused<Scalar, Packet>::value && (ActualPacketAccessBit != 0u) &&
+                     packet_traits<Scalar>::Vectorizable && std::is_floating_point<Scalar>::value>> {
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
     return padd(pmul(a, b), c);
   }
