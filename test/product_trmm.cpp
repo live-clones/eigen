@@ -22,6 +22,7 @@
 #endif
 
 #include "guard_page_buffer.h"
+#include "noncommutative_product_helpers.h"
 
 template <typename T>
 int get_random_size() {
@@ -381,6 +382,76 @@ void trmm_blocking_space_checks() {
   VERIFY_IS_EQUAL(zero_space.kc(), 0);
 }
 
+// The triangular kernels evaluate a row-major destination as (A B)^T = B^T A^T and move scalar factors across
+// coefficients, which a noncommutative scalar distinguishes.
+template <int Mode, int TriOrder, int OtherOrder, int DstOrder>
+void trmm_noncommutative(Index size, Index cols) {
+  using namespace noncommutative_product;
+  using TriMatrix = Matrix<Scalar, Dynamic, Dynamic, TriOrder>;
+  using Other = Matrix<Scalar, Dynamic, Dynamic, OtherOrder>;
+  using Dst = Matrix<Scalar, Dynamic, Dynamic, DstOrder>;
+  STATIC_CHECK((internal::needs_ordered_structured_product<TriMatrix, Other, Dst>::value));
+  STATIC_CHECK((!internal::needs_ordered_structured_product<MatrixXcd, MatrixXcd, MatrixXcd>::value));
+  const TriMatrix a = random_matrix<TriMatrix>(size, size), b = random_matrix<TriMatrix>(size, size);
+  const Other left = random_matrix<Other>(size, cols), right = random_matrix<Other>(cols, size);
+  const DenseQ tri = triangular<Mode>(a);
+  const Scalar s = random_scalar();
+  Dst onLeft(size, cols), onRight(cols, size);
+
+  verify_assignments(onLeft, a.template triangularView<Mode>() * left, product(tri, left));
+  verify_assignments(onRight, right * a.template triangularView<Mode>(), product(right, tri));
+  verify_assignments(onLeft, a.conjugate().template triangularView<Mode>() * left.conjugate(),
+                     product(tri.conjugate(), left.conjugate()));
+  verify_assignments(onLeft, s * (a.template triangularView<Mode>() * left), scale_left(s, product(tri, left)));
+  verify_assignments(onRight, s * (right * a.template triangularView<Mode>()), scale_left(s, product(right, tri)));
+  verify_assignments(onLeft, a.template triangularView<Mode>() * (s * left), product(tri, scale_left(s, left)));
+  verify_assignments(onRight, (right * s) * a.template triangularView<Mode>(), product(scale_right(right, s), tri));
+  const TriMatrix scaled = scale_left(s, a), scaledRight = scale_right(a, s);
+  verify_assignments(onLeft, (s * a).template triangularView<Mode>() * left, product(triangular<Mode>(scaled), left));
+  verify_assignments(onRight, right * (a * s).template triangularView<Mode>(),
+                     product(right, triangular<Mode>(scaledRight)));
+
+  // A zero factor reads no coefficient; a unit diagonal survives it.
+  const TriMatrix nan = TriMatrix::Constant(size, size, Scalar(NumTraits<double>::quiet_NaN()));
+  verify_assignments(onLeft, (Scalar(0) * nan).template triangularView<Mode>() * left,
+                     product(triangular<Mode>(DenseQ::Zero(size, size).eval()), left));
+
+  Dst square(size, size);
+  square = a.template triangularView<Mode>() * b.template triangularView<Upper>();
+  VERIFY(DenseQ(square) == product(tri, triangular<Upper>(b)));
+  // Two views of the same part, assigned to a dense matrix and to that part.
+  constexpr int Part = Mode & (Lower | Upper);
+  const DenseQ expected = product(tri, triangular<Part>(b));
+  verify_assignments(square, a.template triangularView<Mode>() * b.template triangularView<Part>(), expected);
+  square.setZero();
+  square.template triangularView<Part>() = a.template triangularView<Mode>() * b.template triangularView<Part>();
+  VERIFY(DenseQ(square) == expected);
+
+  // Compile-time vectors on either side.
+  using Column = Matrix<Scalar, Dynamic, 1>;
+  using Row = Matrix<Scalar, 1, Dynamic>;
+  const Column x = random_matrix<Column>(size, 1);
+  const Row y = random_matrix<Row>(1, size);
+  Column column(size);
+  Row row(size);
+  verify_assignments(column, a.template triangularView<Mode>() * x, product(tri, x));
+  verify_assignments(row, y * a.template triangularView<Mode>(), product(y, tri));
+  verify_assignments(column, s * (a.template triangularView<Mode>() * x), scale_left(s, product(tri, x)));
+  verify_assignments(row, (y * s) * a.template triangularView<Mode>(), product(scale_right(y, s), tri));
+}
+
+template <int Mode>
+void trmm_noncommutative_orders() {
+  // Below and above the size at which the kernels are used, and a single column or row.
+  for (Index size : {4, 40})
+    for (Index cols : {Index(1), size + 3}) {
+      trmm_noncommutative<Mode, ColMajor, ColMajor, ColMajor>(size, cols);
+      trmm_noncommutative<Mode, RowMajor, ColMajor, ColMajor>(size, cols);
+      trmm_noncommutative<Mode, ColMajor, RowMajor, RowMajor>(size, cols);
+      trmm_noncommutative<Mode, RowMajor, ColMajor, RowMajor>(size, cols);
+    }
+}
+
 EIGEN_DECLARE_TEST(product_trmm) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_ALL(1, float);                 //  EIGEN_SUFFIXES;11;111;21;121;31;131
@@ -449,4 +520,10 @@ EIGEN_DECLARE_TEST(product_trmm) {
                  Matrix<double, Dynamic, Dynamic, RowMajor>, Matrix<double, Dynamic, Dynamic, RowMajor, 528, Dynamic>>(
           521, 513, 517)));
   CALL_SUBTEST_11(trmm_blocking_space_checks());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<Lower>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<Upper>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<UnitLower>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<UnitUpper>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<StrictlyLower>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<StrictlyUpper>());
 }

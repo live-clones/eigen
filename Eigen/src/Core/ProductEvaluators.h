@@ -1639,6 +1639,18 @@ struct etor_product_packet_impl<ColMajor, Dynamic, Lhs, Rhs, Packet, LoadMode> {
   }
 };
 
+// Whether a triangular or selfadjoint product must keep the order of its factors. Dest only makes the value dependent,
+// for SFINAE.
+template <typename Lhs, typename Rhs, typename Dest>
+struct needs_ordered_structured_product
+    : bool_constant<!blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>::value> {};
+
+template <typename Xpr, typename Shape = typename evaluator_traits<Xpr>::Shape>
+struct ordered_product_operand;
+
+template <typename Dest, typename Lhs, typename Rhs, typename Scalar>
+void ordered_structured_product(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha);
+
 /***************************************************************************
  * Triangular products
  ***************************************************************************/
@@ -1862,7 +1874,7 @@ struct generic_product_impl<Lhs, Rhs, TriangularShape, DenseShape, ProductTag>
   using VectorKernel = triangular_product_impl<Lhs::Mode, true, L, false, R, true>;
   static constexpr bool HasUnitDiag = (int(Lhs::Mode) & UnitDiag) != 0;
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     // Below this size the matrix path runs a coefficient-based loop, which is faster than the vector kernel.
     if (lhs.rows() + lhs.cols() + rhs.cols() >= EIGEN_GEMM_TO_COEFFBASED_THRESHOLD &&
@@ -1871,6 +1883,11 @@ struct generic_product_impl<Lhs, Rhs, TriangularShape, DenseShape, ProductTag>
     triangular_product_impl<Lhs::Mode, true, typename Lhs::MatrixType, false, Rhs,
                             kHasVectorKernels && Rhs::ColsAtCompileTime == 1>::run(dst, lhs.nestedExpression(), rhs,
                                                                                    alpha);
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, lhs, rhs, alpha);
   }
 };
 
@@ -1882,7 +1899,7 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, TriangularShape, ProductTag>
   using VectorKernel = triangular_product_impl<Rhs::Mode, false, L, true, R, false>;
   static constexpr bool HasUnitDiag = (int(Rhs::Mode) & UnitDiag) != 0;
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     // Below this size the matrix path runs a coefficient-based loop, which is faster than the vector kernel.
     if (lhs.rows() + lhs.cols() + rhs.cols() >= EIGEN_GEMM_TO_COEFFBASED_THRESHOLD &&
@@ -1890,6 +1907,11 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, TriangularShape, ProductTag>
       return;
     triangular_product_impl<Rhs::Mode, false, Lhs, kHasVectorKernels && Lhs::RowsAtCompileTime == 1,
                             typename Rhs::MatrixType, false>::run(dst, lhs, rhs.nestedExpression(), alpha);
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, lhs, rhs, alpha);
   }
 };
 
@@ -2096,11 +2118,16 @@ struct generic_product_impl<Lhs, Rhs, SelfAdjointShape, DenseShape, ProductTag>
   template <typename L, typename R>
   using VectorKernel = selfadjoint_product_impl<L, Lhs::Mode, false, R, 0, true>;
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     if (run_vector_product<Vertical, false, VectorKernel>(dst, lhs.nestedExpression(), rhs, alpha)) return;
     selfadjoint_product_impl<typename Lhs::MatrixType, Lhs::Mode, false, Rhs, 0, Rhs::ColsAtCompileTime == 1>::run(
         dst, lhs.nestedExpression(), rhs, alpha);
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, lhs, rhs, alpha);
   }
 };
 
@@ -2111,11 +2138,16 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, SelfAdjointShape, ProductTag>
   template <typename L, typename R>
   using VectorKernel = selfadjoint_product_impl<L, 0, true, R, Rhs::Mode, false>;
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     if (run_vector_product<Horizontal, false, VectorKernel>(dst, lhs, rhs.nestedExpression(), alpha)) return;
     selfadjoint_product_impl<Lhs, 0, Lhs::RowsAtCompileTime == 1, typename Rhs::MatrixType, Rhs::Mode, false>::run(
         dst, lhs, rhs.nestedExpression(), alpha);
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, lhs, rhs, alpha);
   }
 };
 
@@ -2145,7 +2177,7 @@ struct generic_product_impl<Lhs, Rhs, SelfAdjointShape, DiagonalShape, ProductTa
     return LhsBlasTraits::extract(matrix).template conjugateIf<ConjLhs>();
   }
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
     EIGEN_IF_CONSTEXPR (LhsBlasTraits::HasScalarFactor) {
       // Folded scalar factor present: zero dst then accumulate at the extracted alpha.
@@ -2158,11 +2190,22 @@ struct generic_product_impl<Lhs, Rhs, SelfAdjointShape, DiagonalShape, ProductTa
     }
   }
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                   const Scalar& alpha) {
     Scalar combinedAlpha = alpha * LhsBlasTraits::extractScalarFactor(lhs.nestedExpression());
     Kernel::run(dst, actualLhsMatrix(lhs.nestedExpression()), rhs.diagonal(), combinedAlpha);
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    dst.setZero();
+    ordered_structured_product(dst, lhs, rhs, Scalar(1));
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, lhs, rhs, alpha);
   }
 };
 
@@ -2187,7 +2230,7 @@ struct generic_product_impl<Lhs, Rhs, DiagonalShape, SelfAdjointShape, ProductTa
     return RhsBlasTraits::extract(matrix).template conjugateIf<ConjRhs>();
   }
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
     EIGEN_IF_CONSTEXPR (RhsBlasTraits::HasScalarFactor) {
       Scalar factor = RhsBlasTraits::extractScalarFactor(rhs.nestedExpression());
@@ -2198,11 +2241,22 @@ struct generic_product_impl<Lhs, Rhs, DiagonalShape, SelfAdjointShape, ProductTa
     }
   }
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                   const Scalar& alpha) {
     Scalar combinedAlpha = alpha * RhsBlasTraits::extractScalarFactor(rhs.nestedExpression());
     Kernel::run(dst, actualRhsMatrix(rhs.nestedExpression()), lhs.diagonal(), combinedAlpha);
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    dst.setZero();
+    ordered_structured_product(dst, lhs, rhs, Scalar(1));
+  }
+
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, lhs, rhs, alpha);
   }
 };
 
@@ -2257,12 +2311,19 @@ struct structured_view_product_impl<Lhs, Rhs, LhsShape, RhsShape, ProductTag, tr
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
   using RhsDenseType = typename Rhs::DenseMatrixType;
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     RhsDenseType rhsDense(rhs.rows(), rhs.cols());
     const Scalar factor = densified_view_operand<Rhs>::run(rhsDense, rhs);
     generic_product_impl<Lhs, RhsDenseType, LhsShape, DenseShape, ProductTag>::scaleAndAddTo(dst, lhs, rhsDense,
                                                                                              alpha * factor);
+  }
+
+  // The factor of a self-adjoint view cannot be moved into alpha, so both views are evaluated with it in place.
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, ordered_product_operand<Lhs>::run(lhs), ordered_product_operand<Rhs>::run(rhs),
+                               alpha);
   }
 };
 
@@ -2273,12 +2334,19 @@ struct structured_view_product_impl<Lhs, Rhs, LhsShape, RhsShape, ProductTag, fa
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
   using LhsDenseType = typename Lhs::DenseMatrixType;
 
-  template <typename Dest>
+  template <typename Dest, std::enable_if_t<!needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
   static EIGEN_DEVICE_FUNC void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     LhsDenseType lhsDense(lhs.rows(), lhs.cols());
     const Scalar factor = densified_view_operand<Lhs>::run(lhsDense, lhs);
     generic_product_impl<LhsDenseType, Rhs, DenseShape, RhsShape, ProductTag>::scaleAndAddTo(dst, lhsDense, rhs,
                                                                                              alpha * factor);
+  }
+
+  // The factor of a self-adjoint view cannot be moved into alpha, so both views are evaluated with it in place.
+  template <typename Dest, std::enable_if_t<needs_ordered_structured_product<Lhs, Rhs, Dest>::value, int> = 0>
+  static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
+    ordered_structured_product(dst, ordered_product_operand<Lhs>::run(lhs), ordered_product_operand<Rhs>::run(rhs),
+                               alpha);
   }
 };
 

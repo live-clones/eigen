@@ -183,8 +183,9 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, true> {
       return;
     }
     eigen_assert(other.size() == mat.rows() && "the size of the vector must match the size of the matrix");
-    // The rank-1 kernel below addresses mat with a unit inner stride.
-    if (MatrixType::InnerStrideAtCompileTime != 1 && mat.innerStride() != 1) {
+    // The rank-1 kernel below addresses mat with a unit inner stride and reorders scalar products.
+    constexpr bool Commutative = internal::blas_product_is_commutative<Scalar, Scalar>::value;
+    if (!Commutative || (MatrixType::InnerStrideAtCompileTime != 1 && mat.innerStride() != 1)) {
       const Matrix<Scalar, Dynamic, 1> u = other.reshaped();
       mat.template triangularView<UpLo>() +=
           typename internal::gemm_product_workspace<MatrixType>::type(alpha * u * u.adjoint());
@@ -226,6 +227,14 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, false> {
       return;
     EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE(mat, other);
     if (mat.cols() == 0 || other.cols() == 0) return;
+    // The kernel reorders scalar products.
+    constexpr bool Commutative =
+        internal::blas_product_is_commutative<typename MatrixType::Scalar, typename MatrixType::Scalar>::value;
+    EIGEN_IF_CONSTEXPR (!Commutative) {
+      mat.template triangularView<UpLo>() +=
+          typename internal::gemm_product_workspace<MatrixType>::type(alpha * other * other.adjoint());
+      return;
+    }
     run_packed(mat, other, alpha);
   }
 

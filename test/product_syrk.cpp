@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "product_test_helpers.h"
+#include "noncommutative_product_helpers.h"
 
 template <int UpLo, typename Dst, typename Derived>
 void verifyRankUpdate(const MatrixBase<Dst>& dst, const MatrixBase<Derived>& u, typename Dst::Scalar alpha) {
@@ -338,6 +339,60 @@ void syrk_large_fixed_size_maps() {
   syrk_large_fixed_size_map<Upper, Order>(Stride<Dynamic, Dynamic>(400, 2));
 }
 
+// The rank update kernels move scalar factors across coefficients, which a noncommutative scalar distinguishes.
+template <int UpLo, int Order, int OtherOrder>
+void syrk_noncommutative(Index size, Index depth) {
+  using namespace noncommutative_product;
+  using Dst = Matrix<Scalar, Dynamic, Dynamic, Order>;
+  using Other = Matrix<Scalar, Dynamic, Dynamic, OtherOrder>;
+  using Column = Matrix<Scalar, Dynamic, 1>;
+  const Other u = random_matrix<Other>(size, depth);
+  const Column x = random_matrix<Column>(size, 1), y = random_matrix<Column>(size, 1);
+  const Dst initial = random_matrix<Dst>(size, size);
+  const Scalar s = random_scalar(), alpha = random_scalar();
+  const auto verify = [&](const Dst& actual, const DenseQ& update) {
+    DenseQ expected = initial;
+    for (Index j = 0; j < size; ++j)
+      for (Index i = 0; i < size; ++i)
+        if (i == j || (i > j) == (UpLo == Lower)) expected(i, j) += update(i, j);
+    VERIFY(DenseQ(actual) == expected);
+  };
+
+  Dst c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(u, alpha);
+  verify(c, scale_left(alpha, product(u, u.adjoint())));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(s * u);
+  const DenseQ su = scale_left(s, u);
+  verify(c, product(su, su.adjoint()));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x, alpha);
+  verify(c, scale_left(alpha, product(x, x.adjoint())));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x.transpose(), alpha);
+  verify(c, scale_left(alpha, product(x, x.adjoint())));
+
+  const DenseQ xy = scale_left(alpha, product(x, y.adjoint()));
+  const DenseQ yx = scale_left(numext::conj(alpha), product(y, x.adjoint()));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x, y, alpha);
+  verify(c, xy + yx);
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x.transpose(), y.transpose(), alpha);
+  verify(c, xy + yx);
+}
+
+template <int UpLo>
+void syrk_noncommutative_orders() {
+  for (Index size : {4, 40})
+    for (Index depth : {Index(1), size + 3}) {
+      syrk_noncommutative<UpLo, ColMajor, ColMajor>(size, depth);
+      syrk_noncommutative<UpLo, ColMajor, RowMajor>(size, depth);
+      syrk_noncommutative<UpLo, RowMajor, ColMajor>(size, depth);
+      syrk_noncommutative<UpLo, RowMajor, RowMajor>(size, depth);
+    }
+}
+
 EIGEN_DECLARE_TEST(product_syrk) {
   using RowMajorMatrixXd EIGEN_UNUSED = Matrix<double, Dynamic, Dynamic, RowMajor>;
 
@@ -361,4 +416,6 @@ EIGEN_DECLARE_TEST(product_syrk) {
     CALL_SUBTEST_6(syrk_large_fixed_size_maps<ColMajor>());
     CALL_SUBTEST_7(syrk_large_fixed_size_maps<RowMajor>());
   }
+  CALL_SUBTEST_8(syrk_noncommutative_orders<Lower>());
+  CALL_SUBTEST_8(syrk_noncommutative_orders<Upper>());
 }

@@ -202,6 +202,14 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjoi
   const Scalar vFactor = VBlasTraits::extractScalarFactor(v.derived());
   if (UBlasTraits::hasZeroScalarFactor(u.derived()) || VBlasTraits::hasZeroScalarFactor(v.derived())) return *this;
 
+  // The rank-2 kernel below reorders scalar products.
+  constexpr bool Commutative = internal::blas_product_is_commutative<Scalar, Scalar>::value;
+  EIGEN_IF_CONSTEXPR (!Commutative) {
+    nestedExpression().template triangularView<UpLo>() += typename internal::gemm_product_workspace<MatrixType>::type(
+        alpha * u.reshaped() * v.reshaped().adjoint() + numext::conj(alpha) * v.reshaped() * u.reshaped().adjoint());
+    return *this;
+  }
+
   // The rank-2 kernel below addresses the matrix with a unit inner stride.
   if (MatrixType::InnerStrideAtCompileTime != 1 && nestedExpression().innerStride() != 1) {
     nestedExpression().template triangularView<UpLo>() += typename internal::gemm_product_workspace<MatrixType>::type(

@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "noncommutative_product_helpers.h"
 
 #define CHECK_MMTR(DEST, TRI, OP)                                              \
   {                                                                            \
@@ -131,6 +132,60 @@ void mmtr_empty_product(Index size) {
   VERIFY_IS_APPROX(dst, ref);
 }
 
+// See syrk_noncommutative in product_syrk.cpp.
+template <int Mode, int Order, int OtherOrder>
+void mmtr_noncommutative(Index size, Index depth) {
+  using namespace noncommutative_product;
+  using Dst = Matrix<Scalar, Dynamic, Dynamic, Order>;
+  using Other = Matrix<Scalar, Dynamic, Dynamic, OtherOrder>;
+  const Other a = random_matrix<Other>(size, depth), b = random_matrix<Other>(depth, size);
+  const Dst initial = random_matrix<Dst>(size, size);
+  const Scalar s = random_scalar();
+  // Sign 0 assigns the update to the triangle, +1 adds it and -1 subtracts it.
+  const auto verify = [&](const Dst& actual, const DenseQ& update, int sign) {
+    DenseQ expected = initial;
+    for (Index j = 0; j < size; ++j)
+      for (Index i = 0; i < size; ++i) {
+        if (i == j ? (Mode & ZeroDiag) != 0 : (i > j) != ((Mode & Lower) != 0)) continue;
+        expected(i, j) = sign == 0  ? update(i, j)
+                         : sign > 0 ? initial(i, j) + update(i, j)
+                                    : initial(i, j) - update(i, j);
+      }
+    VERIFY(DenseQ(actual) == expected);
+  };
+  const DenseQ ab = product(a, b);
+
+  Dst c = initial;
+  c.template triangularView<Mode>() = a * b;
+  verify(c, ab, 0);
+  c = initial;
+  c.template triangularView<Mode>() += a * b;
+  verify(c, ab, 1);
+  c = initial;
+  c.template triangularView<Mode>() -= a * b;
+  verify(c, ab, -1);
+  c = initial;
+  c.template triangularView<Mode>() += s * (a * b);
+  verify(c, scale_left(s, ab), 1);
+  c = initial;
+  c.template triangularView<Mode>() = (s * a) * b;
+  verify(c, product(scale_left(s, a), b), 0);
+  c = initial;
+  c.template triangularView<Mode>() = a * (b * s);
+  verify(c, scale_right(ab, s), 0);
+}
+
+template <int Mode>
+void mmtr_noncommutative_orders() {
+  for (Index size : {4, 40})
+    for (Index depth : {Index(1), size + 3}) {
+      mmtr_noncommutative<Mode, ColMajor, ColMajor>(size, depth);
+      mmtr_noncommutative<Mode, ColMajor, RowMajor>(size, depth);
+      mmtr_noncommutative<Mode, RowMajor, ColMajor>(size, depth);
+      mmtr_noncommutative<Mode, RowMajor, RowMajor>(size, depth);
+    }
+}
+
 EIGEN_DECLARE_TEST(product_mmtr) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1((mmtr<float>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
@@ -141,4 +196,8 @@ EIGEN_DECLARE_TEST(product_mmtr) {
     CALL_SUBTEST_5((mmtr_empty_product<MatrixXd>(48)));
     CALL_SUBTEST_6((mmtr_empty_product<Matrix<double, Dynamic, Dynamic, RowMajor> >(48)));
   }
+  CALL_SUBTEST_7(mmtr_noncommutative_orders<Lower>());
+  CALL_SUBTEST_7(mmtr_noncommutative_orders<Upper>());
+  CALL_SUBTEST_7(mmtr_noncommutative_orders<StrictlyLower>());
+  CALL_SUBTEST_7(mmtr_noncommutative_orders<StrictlyUpper>());
 }

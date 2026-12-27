@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "product_test_helpers.h"
+#include "noncommutative_product_helpers.h"
 
 template <typename Scalar, int Size, int OtherSize>
 void symm(int size = Size, int othersize = OtherSize) {
@@ -477,6 +478,89 @@ void hemm_blas_empty_product() {
   }
 }
 
+// See trmm_noncommutative in product_trmm.cpp. A constant factor s of the viewed expression scales the whole view.
+template <int UpLo, int SaOrder, int OtherOrder, int DstOrder>
+void symm_noncommutative(Index size, Index cols) {
+  using namespace noncommutative_product;
+  using SaMatrix = Matrix<Scalar, Dynamic, Dynamic, SaOrder>;
+  using Other = Matrix<Scalar, Dynamic, Dynamic, OtherOrder>;
+  using Dst = Matrix<Scalar, Dynamic, Dynamic, DstOrder>;
+  const SaMatrix a = random_matrix<SaMatrix>(size, size);
+  const Other left = random_matrix<Other>(size, cols), right = random_matrix<Other>(cols, size);
+  const DenseQ h = selfadjoint<UpLo>(a);
+  const Scalar s = random_scalar();
+  Dst onLeft(size, cols), onRight(cols, size);
+
+  verify_assignments(onLeft, a.template selfadjointView<UpLo>() * left, product(h, left));
+  verify_assignments(onRight, right * a.template selfadjointView<UpLo>(), product(right, h));
+  verify_assignments(onLeft, a.conjugate().template selfadjointView<UpLo>() * left.conjugate(),
+                     product(h.conjugate(), left.conjugate()));
+  verify_assignments(onLeft, s * (a.template selfadjointView<UpLo>() * left), scale_left(s, product(h, left)));
+  verify_assignments(onRight, s * (right * a.template selfadjointView<UpLo>()), scale_left(s, product(right, h)));
+  verify_assignments(onLeft, a.template selfadjointView<UpLo>() * (s * left), product(h, scale_left(s, left)));
+  verify_assignments(onRight, (right * s) * a.template selfadjointView<UpLo>(), product(scale_right(right, s), h));
+  verify_assignments(onLeft, (s * a).template selfadjointView<UpLo>() * left, product(scale_left(s, h), left));
+  verify_assignments(onRight, right * (a * s).template selfadjointView<UpLo>(), product(right, scale_right(h, s)));
+  verify_assignments(onLeft, (s * a).conjugate().template selfadjointView<UpLo>() * left,
+                     product(scale_left(s, h).conjugate(), left));
+  // The factor is also taken out of an opposite, a transpose and an owned expression.
+  const DenseQ ht = selfadjoint<UpLo>(a.transpose());
+  verify_assignments(onLeft, (-(s * a)).template selfadjointView<UpLo>() * left, product(scale_left(-s, h), left));
+  verify_assignments(onLeft, (s * a).transpose().template selfadjointView<UpLo>() * left,
+                     product(scale_left(s, ht), left));
+  verify_assignments(onRight, right * (a * s).adjoint().template selfadjointView<UpLo>(),
+                     product(right, scale_right(ht, s).conjugate()));
+  verify_assignments(onLeft, (s * a).nestByValue().template selfadjointView<UpLo>() * left,
+                     product(scale_left(s, h), left));
+
+  Dst square(size, size);
+  const DenseQ other = random_matrix<DenseQ>(size, size);
+  square = a.template selfadjointView<UpLo>() * other.template triangularView<Upper>();
+  VERIFY(DenseQ(square) == product(h, triangular<Upper>(other)));
+  // Two views: a factor inside a self-adjoint view stays on its side of the product.
+  const auto t = other.template triangularView<Upper>();
+  const DenseQ u = triangular<Upper>(other), g = selfadjoint<Lower>(other);
+  const auto ga = other.template selfadjointView<Lower>();
+  verify_assignments(square, t * (s * a).template selfadjointView<UpLo>(), product(u, scale_left(s, h)));
+  verify_assignments(square, (a * s).template selfadjointView<UpLo>() * t, product(scale_right(h, s), u));
+  verify_assignments(square, ga * (s * a).template selfadjointView<UpLo>(), product(g, scale_left(s, h)));
+  verify_assignments(square, (s * a).conjugate().template selfadjointView<UpLo>() * ga,
+                     product(scale_left(s, h).conjugate(), g));
+  verify_assignments(square, s * ((a * s).template selfadjointView<UpLo>() * t),
+                     scale_left(s, product(scale_right(h, s), u)));
+
+  // Compile-time vectors and diagonals on either side.
+  using Column = Matrix<Scalar, Dynamic, 1>;
+  using Row = Matrix<Scalar, 1, Dynamic>;
+  const Column x = random_matrix<Column>(size, 1);
+  const Row y = random_matrix<Row>(1, size);
+  Column column(size);
+  Row row(size);
+  verify_assignments(column, a.template selfadjointView<UpLo>() * x, product(h, x));
+  verify_assignments(row, y * a.template selfadjointView<UpLo>(), product(y, h));
+  verify_assignments(column, s * (a.template selfadjointView<UpLo>() * x), scale_left(s, product(h, x)));
+  verify_assignments(row, y * (a * s).template selfadjointView<UpLo>(), product(y, scale_right(h, s)));
+
+  const DenseQ diagonal = x.asDiagonal();
+  verify_assignments(square, a.template selfadjointView<UpLo>() * x.asDiagonal(), product(h, diagonal));
+  verify_assignments(square, x.asDiagonal() * a.template selfadjointView<UpLo>(), product(diagonal, h));
+  verify_assignments(square, (a * s).template selfadjointView<UpLo>() * x.asDiagonal(),
+                     product(scale_right(h, s), diagonal));
+  verify_assignments(square, x.asDiagonal() * (s * a).template selfadjointView<UpLo>(),
+                     product(diagonal, scale_left(s, h)));
+}
+
+template <int UpLo>
+void symm_noncommutative_orders() {
+  for (Index size : {4, 40})
+    for (Index cols : {Index(1), size + 3}) {
+      symm_noncommutative<UpLo, ColMajor, ColMajor, ColMajor>(size, cols);
+      symm_noncommutative<UpLo, RowMajor, ColMajor, ColMajor>(size, cols);
+      symm_noncommutative<UpLo, ColMajor, RowMajor, RowMajor>(size, cols);
+      symm_noncommutative<UpLo, RowMajor, ColMajor, RowMajor>(size, cols);
+    }
+}
+
 EIGEN_DECLARE_TEST(product_symm) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1((symm<float, Dynamic, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE),
@@ -511,4 +595,6 @@ EIGEN_DECLARE_TEST(product_symm) {
   CALL_SUBTEST_11((symm_blas_operand_strides<double, RowMajor>()));
   CALL_SUBTEST_12((hemm_blas_empty_product<float, ColMajor, RowMajor>()));
   CALL_SUBTEST_12((hemm_blas_empty_product<double, RowMajor, ColMajor>()));
+  CALL_SUBTEST_15(symm_noncommutative_orders<Lower>());
+  CALL_SUBTEST_15(symm_noncommutative_orders<Upper>());
 }

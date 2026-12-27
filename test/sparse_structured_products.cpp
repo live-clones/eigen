@@ -11,7 +11,7 @@
 // self-adjoint view (dense result), in both operand orders, against dense references.
 
 #include "sparse.h"
-#include "NonCommutativeScalar.h"
+#include "noncommutative_product_helpers.h"
 
 // Fills a sparse matrix and its dense reference with the same values, with row and column `empty` left empty.
 template <typename Scalar, int Order, typename StorageIndex>
@@ -316,6 +316,32 @@ void sparse_dense_view_products(Index rows, Index size, bool compressed) {
                                  referenceT.template cast<ComplexScalar>()));
 }
 
+// A dense view takes the order-preserving path of the noncommutative scalars, a sparse factor the one of its own
+// kernel.
+template <int Order>
+void sparse_dense_view_noncommutative(Index size) {
+  using namespace noncommutative_product;
+  const DenseQ a = random_matrix<DenseQ>(size, size);
+  DenseQ b = DenseQ::Constant(size, size, Scalar(0));
+  SparseMatrix<Scalar, Order> sparse(size, size);
+  for (Index j = 0; j < size; ++j)
+    for (Index i = 0; i < size; ++i)
+      if (internal::random<int>(0, 2) != 0) sparse.insert(i, j) = b(i, j) = random_scalar();
+  const auto s = a.template selfadjointView<Lower>();
+  const auto t = a.template triangularView<Upper>();
+  const DenseQ h = selfadjoint<Lower>(a), u = triangular<Upper>(a);
+  DenseQ result(size, size);
+
+  verify_assignments(result, sparse * s, product(b, h));
+  verify_assignments(result, s * sparse, product(h, b));
+  verify_assignments(result, sparse * t, product(b, u));
+  verify_assignments(result, t * sparse, product(u, b));
+  verify_assignments(result, sparse.template triangularView<Lower>() * s, product(triangular<Lower>(b), h));
+  verify_assignments(result, s * sparse.template triangularView<Lower>(), product(h, triangular<Lower>(b)));
+  verify_assignments(result, sparse.template selfadjointView<Lower>() * s, product(selfadjoint<Lower>(b), h));
+  verify_assignments(result, sparse.template selfadjointView<Lower>() * t, product(selfadjoint<Lower>(b), u));
+}
+
 template <typename Scalar, int Order, typename StorageIndex>
 void sparse_structured_products() {
   const Index maxSize = numext::mini<Index>(40, Index(NumTraits<StorageIndex>::highest()));
@@ -339,4 +365,9 @@ EIGEN_DECLARE_TEST(sparse_structured_products) {
   }
   CALL_SUBTEST_4((sparse_scaled_permutation_scale_side<ColMajor>()));
   CALL_SUBTEST_4((sparse_scaled_permutation_scale_side<RowMajor>()));
+  for (Index size : {4, 20}) {
+    TEST_SET_BUT_UNUSED_VARIABLE(size);
+    CALL_SUBTEST_4(sparse_dense_view_noncommutative<ColMajor>(size));
+    CALL_SUBTEST_4(sparse_dense_view_noncommutative<RowMajor>(size));
+  }
 }

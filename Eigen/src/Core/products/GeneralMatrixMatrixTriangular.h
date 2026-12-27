@@ -415,13 +415,15 @@ TriangularViewImpl<MatrixType_, Mode_, Dense>::_assignProduct(
 #else
   constexpr bool IsTriangularProduct =
       internal::triangular_product_side<typename ProductType::Lhs, typename ProductType::Rhs>::value == Mode_;
+  constexpr bool Commutative = internal::blas_product_is_commutative<typename ProductType::Lhs::Scalar,
+                                                                     typename ProductType::Rhs::Scalar>::value;
   using Selector =
       std::conditional_t<IsTriangularProduct, triangular_product_to_triangular_selector<MatrixType_, ProductType>,
                          general_product_to_triangular_selector<MatrixType_, ProductType, Mode_,
                                                                 internal::traits<ProductType>::InnerSize == 1>>;
 
-  // The rank-k and rank-1 kernels update a square triangle.
-  if (!IsTriangularProduct && derived().rows() != derived().cols()) {
+  // The rank-k and rank-1 kernels update a square triangle and reorder scalar products.
+  if (!IsTriangularProduct && (!Commutative || derived().rows() != derived().cols())) {
     const typename internal::gemm_product_workspace<ProductType>::type tmp(alpha * prod);
     if (beta)
       derived() += tmp;
