@@ -165,6 +165,9 @@ class ColPivHouseholderQR : public SolverBase<ColPivHouseholderQR<MatrixType_, P
    *
    * \note_about_arbitrary_choice_of_solution
    *
+   * \note The solve stops at the first pivot that is zero in the active arithmetic mode, including subnormal pivots
+   * when subnormal inputs are flushed to zero.
+   *
    * Example: \include ColPivHouseholderQR_solve.cpp
    * Output: \verbinclude ColPivHouseholderQR_solve.out
    */
@@ -264,7 +267,9 @@ class ColPivHouseholderQR : public SolverBase<ColPivHouseholderQR<MatrixType_, P
   typename MatrixType::Scalar signDeterminant() const;
 
   /** \returns the absolute value of the i-th pivot coefficient (for RankRevealingBase). */
-  RealScalar pivotCoeff(Index i) const { return numext::abs(m_qr.coeff(i, i)); }
+  RealScalar pivotCoeff(Index i) const {
+    return internal::pivoted_qr_pivot_magnitude(m_qr.coeff(i, i), i < this->m_nonzero_pivots);
+  }
 
   /** \returns the inverse of the matrix of which *this is the QR decomposition.
    *
@@ -398,14 +403,17 @@ void ColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlaceNative() {
   // m_colNormsDirect caches the most recent directly computed column norms.
   m_colNormsDirect.resize(cols);
   m_colNormsUpdated.resize(cols);
-  const bool stable_norms = internal::column_norms_with_fallback(m_qr, m_colNormsDirect);
-  m_colNormsUpdated = m_colNormsDirect;
+  bool stable_norms = internal::column_norms_with_fallback(m_qr, m_colNormsDirect);
 
   // A column is negligible when its norm is below eps * maxnorm * sqrt((rows - k) / rows). The test is written without
   // squaring the norms, which overflow or underflow for entries beyond sqrt(max) or below sqrt(min).
-  RealScalar threshold_helper =
-      cols == 0 ? RealScalar(0)
-                : m_colNormsUpdated.maxCoeff() * NumTraits<RealScalar>::epsilon() / numext::sqrt(RealScalar(rows));
+  RealScalar entry_threshold = internal::pivoted_qr_entry_threshold(m_colNormsDirect, rows);
+  internal::pivoted_qr_scaling<RealScalar> scaling;
+  if (scaling.apply(m_qr, entry_threshold)) {
+    stable_norms = internal::column_norms_with_fallback(m_qr, m_colNormsDirect);
+    entry_threshold = internal::pivoted_qr_entry_threshold(m_colNormsDirect, rows);
+  }
+  m_colNormsUpdated = m_colNormsDirect;
   RealScalar norm_downdate_threshold = numext::sqrt(NumTraits<RealScalar>::epsilon());
 
   this->m_nonzero_pivots = size;  // the generic case is that in which all pivots are nonzero (invertible case)
@@ -419,7 +427,8 @@ void ColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlaceNative() {
 
     // Track the number of meaningful pivots but do not stop the decomposition to make
     // sure that the initial matrix is properly reproduced. See bug 941.
-    if (this->m_nonzero_pivots == size && biggest_col_norm < threshold_helper * numext::sqrt(RealScalar(rows - k)))
+    if (this->m_nonzero_pivots == size && internal::is_negligible_pivot<RealScalar>(
+                                              biggest_col_norm, entry_threshold * numext::sqrt(RealScalar(rows - k))))
       this->m_nonzero_pivots = k;
 
     // apply the transposition to the columns
@@ -474,6 +483,8 @@ void ColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlaceNative() {
   for (Index k = 0; k < size; ++k)
     m_colsPermutation.applyTranspositionOnTheRight(k, static_cast<Index>(m_colsTranspositions.coeff(k)));
 
+  scaling.undo(m_qr, this->m_maxpivot, this->m_nonzero_pivots);
+
   m_det_p = (number_of_transpositions % 2) ? -1 : 1;
   m_isInitialized = true;
 }
@@ -482,7 +493,7 @@ void ColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlaceNative() {
 template <typename MatrixType_, typename PermutationIndex_>
 template <typename RhsType, typename DstType>
 void ColPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl(const RhsType& rhs, DstType& dst) const {
-  const Index nonzero_pivots = nonzeroPivots();
+  const Index nonzero_pivots = internal::pivoted_qr_solve_pivots(m_qr, nonzeroPivots());
 
   if (nonzero_pivots == 0) {
     dst.setZero();
@@ -505,7 +516,7 @@ template <typename MatrixType_, typename PermutationIndex_>
 template <bool Conjugate, typename RhsType, typename DstType>
 void ColPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl_transposed(const RhsType& rhs,
                                                                                  DstType& dst) const {
-  const Index nonzero_pivots = nonzeroPivots();
+  const Index nonzero_pivots = internal::pivoted_qr_solve_pivots(m_qr, nonzeroPivots());
 
   if (nonzero_pivots == 0) {
     dst.setZero();

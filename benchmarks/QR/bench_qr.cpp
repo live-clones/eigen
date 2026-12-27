@@ -144,8 +144,8 @@ static void BM_HouseholderQR_Solve(benchmark::State& state) {
 
 // Register: float
 BENCHMARK(BM_HouseholderQR<float>) QR_SIZES ->Name("HouseholderQR_float");
-BENCHMARK(BM_ColPivHouseholderQR<float>) QR_SIZES ->Name("ColPivHouseholderQR_float");
-BENCHMARK(BM_RandColPivHouseholderQR<float>) QR_SIZES ->Name("RandColPivHouseholderQR_float");
+BENCHMARK(BM_ColPivHouseholderQR<float>) QR_SIZES ->Args({1, 32768})->Name("ColPivHouseholderQR_float");
+BENCHMARK(BM_RandColPivHouseholderQR<float>) QR_SIZES ->Args({1, 32768})->Name("RandColPivHouseholderQR_float");
 BENCHMARK(BM_FullPivHouseholderQR<float>) QR_SIZES ->Name("FullPivHouseholderQR_float");
 BENCHMARK(BM_COD<float>) QR_SIZES ->Name("COD_float");
 BENCHMARK(BM_RandCOD<float>) QR_SIZES ->Name("RandCOD_float");

@@ -12,6 +12,7 @@
 #include <Eigen/LU>
 #include <Eigen/QR>
 #include "solverbase.h"
+#include "fp_control.h"
 using namespace std;
 
 template <typename MatrixType>
@@ -647,6 +648,56 @@ void lu_subspace_expressions() {
   VERIFY_IS_APPROX(thresholded.col(1), original.col(2));
 }
 
+// kernel() and image() must select the pivots that rank() counts. For A = diag(big, small, 0), maxpivot * threshold
+// is subnormal, so rank() compares at maxpivot's scale. Unscaled, output flushing turns the default threshold's product
+// into zero, and the second threshold's product rounds up to small.
+template <typename MatrixType>
+void lu_rank_pivots_at_subnormal_scale() {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using DynamicMatrix = Matrix<Scalar, Dynamic, Dynamic>;
+  using RealVector3 = Matrix<RealScalar, 3, 1>;
+  ScopedFlushToZero gradual_underflow(FlushToZeroMode::None);
+  if (!gradual_underflow.isSupported() || packet_path_flushes_subnormals<RealScalar>()) return;
+
+  const int min_exponent = std::numeric_limits<RealScalar>::min_exponent - 1;
+  const int digits = std::numeric_limits<RealScalar>::digits;
+  const int denorm_min_exponent = min_exponent - digits + 1;
+  const int big_exponent = min_exponent + digits / 2;
+  const RealScalar big = std::ldexp(RealScalar(1), big_exponent);
+  struct Case {
+    RealScalar small;
+    RealScalar threshold;  // zero for the default
+  };
+  const Case cases[] = {
+      {std::ldexp(RealScalar(1), min_exponent - digits / 2 - 8), RealScalar(0)},
+      {RealScalar(17) * std::ldexp(RealScalar(1), denorm_min_exponent),
+       RealScalar(16.75) * std::ldexp(RealScalar(1), denorm_min_exponent - big_exponent)},
+  };
+  for (const Case& c : cases) {
+    MatrixType a = MatrixType::Zero(3, 3);
+    a(0, 0) = Scalar(big);
+    a(1, 1) = Scalar(c.small);
+    forEachFlushToZeroMode([&](FlushToZeroMode mode) {
+      FullPivLU<MatrixType> lu(a);
+      if (c.threshold != RealScalar(0)) lu.setThreshold(c.threshold);
+      // Flushing can turn the subnormal entry into a zero pivot.
+      if (mode == FlushToZeroMode::None) VERIFY_IS_EQUAL(lu.nonzeroPivots(), 2);
+      const Index rank = lu.rank();
+      const DynamicMatrix kernel = lu.kernel();
+      const DynamicMatrix image = lu.image(a);
+      VERIFY(rank == 1 || rank == 2);
+      VERIFY_IS_EQUAL(kernel.cols(), 3 - rank);
+      VERIFY_IS_EQUAL(image.cols(), rank);
+      VERIFY(image.col(0) == a.col(0));
+      if (rank == 2) VERIFY(image.col(1) == a.col(1));
+      // The kernel is spanned by the unit vectors of the columns that rank() rejects.
+      VERIFY(kernel.col(kernel.cols() - 1).cwiseAbs() == RealVector3::Unit(2));
+      if (rank == 1) VERIFY(kernel.col(0).cwiseAbs() == RealVector3::Unit(1));
+    });
+  }
+}
+
 EIGEN_DECLARE_TEST(lu) {
   CALL_SUBTEST_16((lu_subspace_expressions<float, ColMajor>()));
   CALL_SUBTEST_16((lu_subspace_expressions<double, RowMajor>()));
@@ -678,6 +729,8 @@ EIGEN_DECLARE_TEST(lu) {
     CALL_SUBTEST_4(lu_determinant<MatrixXd>(internal::random<int>(1, 30)));
     CALL_SUBTEST_4(lu_determinant_rank_deficient<MatrixXd>(internal::random<int>(2, 30)));
     CALL_SUBTEST_3(lu_determinant_overflow<MatrixXf>());
+    CALL_SUBTEST_3(lu_rank_pivots_at_subnormal_scale<MatrixXf>());
+    CALL_SUBTEST_6(lu_rank_pivots_at_subnormal_scale<MatrixXcd>());
 
     CALL_SUBTEST_5(lu_non_invertible<MatrixXcf>());
     CALL_SUBTEST_5(lu_invertible<MatrixXcf>());

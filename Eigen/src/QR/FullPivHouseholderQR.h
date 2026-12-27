@@ -200,6 +200,9 @@ class FullPivHouseholderQR : public SolverBase<FullPivHouseholderQR<MatrixType_,
    *
    * \note_about_arbitrary_choice_of_solution
    *
+   * \note The solve stops at the first pivot that is zero in the active arithmetic mode, including subnormal pivots
+   * when subnormal inputs are flushed to zero.
+   *
    * Example: \include FullPivHouseholderQR_solve.cpp
    * Output: \verbinclude FullPivHouseholderQR_solve.out
    */
@@ -292,7 +295,9 @@ class FullPivHouseholderQR : public SolverBase<FullPivHouseholderQR<MatrixType_,
   typename MatrixType::Scalar signDeterminant() const;
 
   /** \returns the absolute value of the i-th pivot coefficient (for RankRevealingBase). */
-  RealScalar pivotCoeff(Index i) const { return numext::abs(m_qr.coeff(i, i)); }
+  RealScalar pivotCoeff(Index i) const {
+    return internal::pivoted_qr_pivot_magnitude(m_qr.coeff(i, i), i < this->m_nonzero_pivots);
+  }
 
   /** \returns the inverse of the matrix of which *this is the QR decomposition.
    *
@@ -411,20 +416,27 @@ void FullPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
 
   this->m_nonzero_pivots = size;  // the generic case is that in which all pivots are nonzero (invertible case)
   this->m_maxpivot = RealScalar(0);
+  internal::pivoted_qr_scaling<RealScalar> scaling;
 
   for (Index k = 0; k < size; ++k) {
     Index row_of_biggest_in_corner, col_of_biggest_in_corner;
     using Scoring = internal::scalar_score_coeff_op<Scalar>;
     using Score = typename Scoring::result_type;
+    const auto find_biggest_in_corner = [&]() {
+      Score score = m_qr.bottomRightCorner(rows - k, cols - k)
+                        .unaryExpr(Scoring())
+                        .maxCoeff(&row_of_biggest_in_corner, &col_of_biggest_in_corner);
+      row_of_biggest_in_corner += k;
+      col_of_biggest_in_corner += k;
+      return internal::abs_knowing_score<Scalar>()(m_qr(row_of_biggest_in_corner, col_of_biggest_in_corner), score);
+    };
 
-    Score score = m_qr.bottomRightCorner(rows - k, cols - k)
-                      .unaryExpr(Scoring())
-                      .maxCoeff(&row_of_biggest_in_corner, &col_of_biggest_in_corner);
-    row_of_biggest_in_corner += k;
-    col_of_biggest_in_corner += k;
-    RealScalar biggest_in_corner =
-        internal::abs_knowing_score<Scalar>()(m_qr(row_of_biggest_in_corner, col_of_biggest_in_corner), score);
-    if (k == 0) biggest = biggest_in_corner;
+    RealScalar biggest_in_corner = find_biggest_in_corner();
+    if (k == 0) {
+      // Under flush-to-zero, a subnormal matrix can read as zero, so search again after scaling.
+      if (scaling.apply(m_qr, biggest_in_corner * m_precision)) biggest_in_corner = find_biggest_in_corner();
+      biggest = biggest_in_corner;
+    }
 
     // if the corner is negligible, then we have less than full rank, and we can finish early
     if (internal::isMuchSmallerThan(biggest_in_corner, biggest, m_precision)) {
@@ -459,6 +471,8 @@ void FullPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
         .applyHouseholderOnTheLeft(m_qr.col(k).tail(rows - k - 1), m_hCoeffs.coeffRef(k), &m_temp.coeffRef(k + 1));
   }
 
+  scaling.undo(m_qr, this->m_maxpivot, this->m_nonzero_pivots);
+
   m_cols_permutation.setIdentity(cols);
   for (Index k = 0; k < size; ++k) m_cols_permutation.applyTranspositionOnTheRight(k, m_cols_transpositions.coeff(k));
 
@@ -470,9 +484,8 @@ void FullPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
 template <typename MatrixType_, typename PermutationIndex_>
 template <typename RhsType, typename DstType>
 void FullPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl(const RhsType& rhs, DstType& dst) const {
-  const Index l_rank = rank();
+  const Index l_rank = internal::pivoted_qr_solve_pivots(m_qr, rank());
 
-  // FIXME: introduce nonzeroPivots() and apply the same improvements as in FullPivLU.
   if (l_rank == 0) {
     dst.setZero();
     return;
@@ -498,7 +511,7 @@ template <typename MatrixType_, typename PermutationIndex_>
 template <bool Conjugate, typename RhsType, typename DstType>
 void FullPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl_transposed(const RhsType& rhs,
                                                                                   DstType& dst) const {
-  const Index l_rank = rank();
+  const Index l_rank = internal::pivoted_qr_solve_pivots(m_qr, rank());
 
   if (l_rank == 0) {
     dst.setZero();

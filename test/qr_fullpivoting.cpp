@@ -12,6 +12,7 @@
 #include "main.h"
 #include <Eigen/QR>
 #include "solverbase.h"
+#include "qr_test_helpers.h"
 
 template <typename MatrixType>
 void qr() {
@@ -250,6 +251,9 @@ EIGEN_DECLARE_TEST(qr_fullpivoting) {
   CALL_SUBTEST_9((qr_matrixq_in_expression<Matrix<float, Dynamic, 3, RowMajor> >(6, 3)));
   CALL_SUBTEST_9((qr_matrixq_in_expression<Matrix<std::complex<float>, 4, Dynamic> >(4, 7)));
   CALL_SUBTEST_9(qr_matrixq_in_expression<MatrixXcd>(7, 4));
+  CALL_SUBTEST_1(qr_subnormal_tests<FullPivHouseholderQR<MatrixXf>>());
+  CALL_SUBTEST_2(qr_subnormal_tests<FullPivHouseholderQR<MatrixXd>>());
+  CALL_SUBTEST_3(qr_subnormal_tests<FullPivHouseholderQR<MatrixXcd>>());
   CALL_SUBTEST_10(qr_tall_narrow_index<signed char>());
   CALL_SUBTEST_10(qr_tall_narrow_index<unsigned char>());
 }

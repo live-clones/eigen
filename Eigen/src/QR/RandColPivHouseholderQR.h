@@ -259,6 +259,9 @@ class RandColPivHouseholderQR : public SolverBase<RandColPivHouseholderQR<Matrix
   }
 
 #ifdef EIGEN_PARSED_BY_DOXYGEN
+  /** Finds a solution to \f$ Ax = b \f$ using the leading nonzero pivots. The solve stops at the first pivot
+   * that is zero in the active arithmetic mode, including subnormal pivots when subnormal inputs are flushed to zero.
+   */
   template <typename Rhs>
   inline Solve<RandColPivHouseholderQR, Rhs> solve(const MatrixBase<Rhs>& b) const;
 #endif
@@ -289,7 +292,9 @@ class RandColPivHouseholderQR : public SolverBase<RandColPivHouseholderQR<Matrix
   typename MatrixType::RealScalar logAbsDeterminant() const;
   typename MatrixType::Scalar signDeterminant() const;
 
-  RealScalar pivotCoeff(Index i) const { return numext::abs(m_qr.coeff(i, i)); }
+  RealScalar pivotCoeff(Index i) const {
+    return internal::pivoted_qr_pivot_magnitude(m_qr.coeff(i, i), i < this->m_nonzero_pivots);
+  }
 
   inline Inverse<RandColPivHouseholderQR> inverse() const {
     eigen_assert(m_isInitialized && "RandColPivHouseholderQR is not initialized.");
@@ -374,11 +379,11 @@ class RandColPivHouseholderQR : public SolverBase<RandColPivHouseholderQR<Matrix
   // Returns the number of column transpositions applied. Used both as
   // the small-matrix fallback path and as the rank-deficient tail of the
   // blocked path.
-  Index unblocked_pivoted_qr(Index row0, Index col0, Index ncols, RealScalar threshold_helper);
+  Index unblocked_pivoted_qr(Index row0, Index col0, Index ncols, RealScalar entry_threshold);
 
   // Scan the diagonal of m_qr and set m_nonzero_pivots / m_maxpivot using
   // the LAWN-176 threshold (same scale as ColPivHouseholderQR).
-  void finalize_rank(RealScalar threshold_helper);
+  void finalize_rank(RealScalar entry_threshold);
 
   MatrixType m_qr;
   HCoeffsType m_hCoeffs;
@@ -439,7 +444,7 @@ RandColPivHouseholderQR<MatrixType, PermutationIndex>& RandColPivHouseholderQR<M
 
 template <typename MatrixType, typename PermutationIndex>
 Index RandColPivHouseholderQR<MatrixType, PermutationIndex>::unblocked_pivoted_qr(Index row0, Index col0, Index ncols,
-                                                                                  RealScalar threshold_helper) {
+                                                                                  RealScalar entry_threshold) {
   const Index rows = m_qr.rows();
   const Index col_end = col0 + ncols;
   const Index sub_rows = rows - row0;
@@ -457,7 +462,8 @@ Index RandColPivHouseholderQR<MatrixType, PermutationIndex>::unblocked_pivoted_q
     biggest += k;
 
     if (this->m_nonzero_pivots == m_qr.diagonalSize() &&
-        biggest_norm < threshold_helper * numext::sqrt(RealScalar(rows - row0 - k)))
+        internal::is_negligible_pivot<RealScalar>(biggest_norm,
+                                                  entry_threshold * numext::sqrt(RealScalar(rows - row0 - k))))
       this->m_nonzero_pivots = col0 + k;
 
     if (k != biggest) {
@@ -496,7 +502,7 @@ Index RandColPivHouseholderQR<MatrixType, PermutationIndex>::unblocked_pivoted_q
 }
 
 template <typename MatrixType, typename PermutationIndex>
-void RandColPivHouseholderQR<MatrixType, PermutationIndex>::finalize_rank(RealScalar threshold_helper) {
+void RandColPivHouseholderQR<MatrixType, PermutationIndex>::finalize_rank(RealScalar entry_threshold) {
   const Index rows = m_qr.rows();
   const Index size = (std::min)(rows, m_qr.cols());
   // m_maxpivot is already up-to-date: the blocked path tracks it per
@@ -509,7 +515,7 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::finalize_rank(RealSc
   if (this->m_nonzero_pivots == size) {
     for (Index i = 0; i < size; ++i) {
       RealScalar a = numext::abs(m_qr.coeff(i, i));
-      if (a < threshold_helper * numext::sqrt(RealScalar(rows - i))) {
+      if (internal::is_negligible_pivot<RealScalar>(a, entry_threshold * numext::sqrt(RealScalar(rows - i)))) {
         this->m_nonzero_pivots = i;
         break;
       }
@@ -540,9 +546,13 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
   // overflow or underflow for entries beyond sqrt(max) or below sqrt(min).
   Matrix<RealScalar, 1, Dynamic> initial_norms;
   internal::column_norms_with_fallback(m_qr, initial_norms);
-  const RealScalar threshold_helper =
-      cols == 0 ? RealScalar(0)
-                : initial_norms.maxCoeff() * NumTraits<RealScalar>::epsilon() / numext::sqrt(RealScalar(rows));
+  RealScalar entry_threshold = internal::pivoted_qr_entry_threshold(initial_norms, rows);
+  // The sketch is linear in the matrix, so that scaling the matrix scales it too.
+  internal::pivoted_qr_scaling<RealScalar> scaling;
+  if (scaling.apply(m_qr, entry_threshold)) {
+    internal::column_norms_with_fallback(m_qr, initial_norms);
+    entry_threshold = internal::pivoted_qr_entry_threshold(initial_norms, rows);
+  }
 
   const bool auto_block = (m_blockSize == kAutoBlockSize);
   const Index requested_b = auto_block ? computeAutoBlockSize(rows, size) : m_blockSize;
@@ -559,9 +569,10 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
   //     exercise the blocked path on small inputs.
   const bool can_block = (b > 0) && (size >= 2 * b) && (rows > b) && (!auto_block || size >= kAutoBlockedPathMinSize);
   if (!can_block) {
-    num_transpositions += unblocked_pivoted_qr(0, 0, cols, threshold_helper);
+    num_transpositions += unblocked_pivoted_qr(0, 0, cols, entry_threshold);
     m_det_p = (num_transpositions % 2) ? -1 : 1;
-    finalize_rank(threshold_helper);
+    finalize_rank(entry_threshold);
+    scaling.undo(m_qr, this->m_maxpivot, this->m_nonzero_pivots);
     m_isInitialized = true;
     return;
   }
@@ -679,10 +690,10 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
     // rank() applies to the final diagonal.
     Index panel_rank = b;
     {
-      const RealScalar relative_cutoff = this->m_maxpivot * NumTraits<RealScalar>::epsilon() * RealScalar(4 * size);
+      const RealScalar absolute_threshold = this->m_maxpivot * NumTraits<RealScalar>::epsilon() * RealScalar(4 * size);
       for (Index i = 0; i < b; ++i) {
         RealScalar a = numext::abs(m_qr.coeff(k + i, k + i));
-        if (a <= relative_cutoff) {
+        if (a <= absolute_threshold) {
           panel_rank = i;
           break;
         }
@@ -734,7 +745,7 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
   // unblocked pivoted QR. This routine also updates m_nonzero_pivots
   // along its diagonal scan, which finalize_rank below cross-checks.
   if (k < cols && (k < size || blocked_terminated_early)) {
-    num_transpositions += unblocked_pivoted_qr(k, k, cols - k, threshold_helper);
+    num_transpositions += unblocked_pivoted_qr(k, k, cols - k, entry_threshold);
   }
 
   m_det_p = (num_transpositions % 2) ? -1 : 1;
@@ -742,7 +753,8 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
   // Final rank determination: scan the entire diagonal with the LAWN-176
   // threshold. This refines whatever the unblocked tail set, and covers
   // the full-rank blocked path where m_nonzero_pivots was never touched.
-  finalize_rank(threshold_helper);
+  finalize_rank(entry_threshold);
+  scaling.undo(m_qr, this->m_maxpivot, this->m_nonzero_pivots);
 
   m_isInitialized = true;
 }
@@ -751,7 +763,7 @@ void RandColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
 template <typename MatrixType_, typename PermutationIndex_>
 template <typename RhsType, typename DstType>
 void RandColPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl(const RhsType& rhs, DstType& dst) const {
-  const Index nonzero_pivots = nonzeroPivots();
+  const Index nonzero_pivots = internal::pivoted_qr_solve_pivots(m_qr, nonzeroPivots());
 
   if (nonzero_pivots == 0) {
     dst.setZero();
@@ -774,7 +786,7 @@ template <typename MatrixType_, typename PermutationIndex_>
 template <bool Conjugate, typename RhsType, typename DstType>
 void RandColPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl_transposed(const RhsType& rhs,
                                                                                      DstType& dst) const {
-  const Index nonzero_pivots = nonzeroPivots();
+  const Index nonzero_pivots = internal::pivoted_qr_solve_pivots(m_qr, nonzeroPivots());
 
   if (nonzero_pivots == 0) {
     dst.setZero();
