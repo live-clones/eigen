@@ -156,11 +156,13 @@ class TridiagonalEigenSolver {
    * Completes a staged solve: call it after computeEigenvalues() to compute the eigenvectors for
    * the eigenvalues just found, using the retained tridiagonal. See
    * computeEigenvectors(const MatrixBase<DiagType>&, const MatrixBase<SubdiagType>&, const
-   * MatrixBase<EivalsType>&) for the algorithm and its guarantees. That overload trusts supplied
-   * eigenvalues unless a Sturm count shows one misplaced; these are known to be accurate only to
-   * about \f$ eps \|T\| \f$, so the shifts of a disconnected block too small for that error to
-   * leave its eigenvectors orthogonal are re-bisected at the block's own scale first (in practice,
-   * float blocks a few dozen times smaller than \f$ \|T\| \f$). eigenvalues() is unchanged.
+   * MatrixBase<EivalsType>&) for the algorithm and its guarantees. That overload does not know the
+   * error of its eigenvalues: if \f$ T \f$ splits into disconnected blocks, Sturm counts find the
+   * blocks where an eigenvalue is misplaced or too coarse to keep the eigenvectors orthogonal, and
+   * the shifts of those blocks are re-bisected at the block's own scale. Here the error is known,
+   * about \f$ eps \|T\| \f$, so a block too small for it is re-bisected without that check (in
+   * practice, float blocks a few dozen times smaller than \f$ \|T\| \f$). eigenvalues() is
+   * unchanged.
    *
    * \pre A successful computeEigenvalues() (or compute()) call.
    */
@@ -276,8 +278,8 @@ class TridiagonalEigenSolver {
   Matrix<ComputeScalar, Dynamic, 1> m_eivaluesc;
   // Absolute error bound of the eigenvalues of the last computeEigenvalues(), as the staged eigenvector
   // pass receives them: the bisection tolerance, about eps * ||T||. Zero for caller-supplied eigenvalues,
-  // which inverse iteration takes as exact. A disconnected block far below ||T|| may need its shifts
-  // re-bisected at its own scale (see internal::tridiagonal_inverse_iteration()).
+  // whose error is unknown. A disconnected block far below ||T|| may need its shifts re-bisected at its
+  // own scale (see internal::tridiagonal_inverse_iteration()).
   ComputeScalar m_shiftTol = ComputeScalar(0);
   ComputationInfo m_info = InvalidInput;
   bool m_isInitialized = false;
