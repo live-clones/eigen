@@ -43,6 +43,9 @@ BENCH_CWISE_UNARY(Log2, a.log2(), 0.01, 100)
 BENCH_CWISE_UNARY(Exp2, a.exp2(), -10, 10)
 BENCH_CWISE_UNARY(Expm1, a.expm1(), -2, 2)
 BENCH_CWISE_UNARY(Cbrt, a.cbrt(), -100, 100)
+BENCH_CWISE_UNARY(Rcbrt, a.rcbrt(), -100, 100)
+// The expression that rcbrt() replaces.
+BENCH_CWISE_UNARY(CbrtInverse, a.cbrt().inverse(), -100, 100)
 
 // mode: 0 = ordinary inputs, 1 = subnormal inputs, 2 = one subnormal per 64 coefficients.
 template <typename Scalar>
@@ -342,6 +345,8 @@ BENCHMARK(BM_Rsqrt<float>) CWISE_SIZES ->Name("Rsqrt_float");
 BENCHMARK(BM_Exp2<float>) CWISE_SIZES ->Name("Exp2_float");
 BENCHMARK(BM_Expm1<float>) CWISE_SIZES ->Name("Expm1_float");
 BENCHMARK(BM_Cbrt<float>) CWISE_SIZES ->Name("Cbrt_float");
+BENCHMARK(BM_Rcbrt<float>) CWISE_SIZES ->Name("Rcbrt_float");
+BENCHMARK(BM_CbrtInverse<float>) CWISE_SIZES ->Name("CbrtInverse_float");
 BENCHMARK(BM_Sin<float>) CWISE_SIZES ->Name("Sin_float");
 BENCHMARK(BM_Cos<float>) CWISE_SIZES ->Name("Cos_float");
 BENCHMARK(BM_Tan<float>) CWISE_SIZES ->Name("Tan_float");
@@ -400,6 +405,8 @@ BENCHMARK(BM_Rsqrt<double>) CWISE_SIZES ->Name("Rsqrt_double");
 BENCHMARK(BM_Exp2<double>) CWISE_SIZES ->Name("Exp2_double");
 BENCHMARK(BM_Expm1<double>) CWISE_SIZES ->Name("Expm1_double");
 BENCHMARK(BM_Cbrt<double>) CWISE_SIZES ->Name("Cbrt_double");
+BENCHMARK(BM_Rcbrt<double>) CWISE_SIZES ->Name("Rcbrt_double");
+BENCHMARK(BM_CbrtInverse<double>) CWISE_SIZES ->Name("CbrtInverse_double");
 BENCHMARK(BM_Sin<double>) CWISE_SIZES ->Name("Sin_double");
 BENCHMARK(BM_Cos<double>) CWISE_SIZES ->Name("Cos_double");
 BENCHMARK(BM_Tan<double>) CWISE_SIZES ->Name("Tan_double");

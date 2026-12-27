@@ -69,6 +69,7 @@ limitations under the License.
   FUNCTION(PACKET_F, PACKET_BF16, plog10)                                               \
   FUNCTION(PACKET_F, PACKET_BF16, preciprocal)                                          \
   FUNCTION(PACKET_F, PACKET_BF16, pcbrt)                                                \
+  FUNCTION(PACKET_F, PACKET_BF16, prcbrt)                                               \
   FUNCTION(PACKET_F, PACKET_BF16, ptanh)
 
 #define EIGEN_INSTANTIATE_GENERIC_MATH_FUNCS_BF16(PACKET_F, PACKET_BF16) \
@@ -907,6 +908,12 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool(isinf)(const Eigen::bfloat16& h) {
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool(isfinite)(const Eigen::bfloat16& h) {
   return (bfloat16_impl::isfinite)(h);
+}
+
+// Rounds once, as the packet version does.
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC Eigen::bfloat16 rcbrt(const Eigen::bfloat16& a) {
+  return Eigen::bfloat16(numext::rcbrt(static_cast<float>(a)));
 }
 
 template <>

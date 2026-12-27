@@ -103,12 +103,12 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet4d pcbrt<Packet4d>(con
   const __m256i delta = _mm256_slli_epi64(_mm256_sub_epi64(k, _mm256_set1_epi64x(1024)), 52);
   const __m256i scaled = _mm256_add_epi64(_mm256_castpd_si256(padd(q, low)), delta);
   const Packet4d root = _mm256_castsi256_pd(_mm256_or_si256(scaled, sign));
-  const Packet4d exceptional = _mm256_castsi256_pd(_mm256_and_si256(special, bits));
-  return pselect(_mm256_castsi256_pd(special), padd(exceptional, exceptional), root);
+  return pselect(_mm256_castsi256_pd(special), x, root);
 }
 #else
 EIGEN_DOUBLE_PACKET_FUNCTION(cbrt, Packet4d)
 #endif
+EIGEN_DOUBLE_PACKET_FUNCTION(rcbrt, Packet4d)
 #ifdef EIGEN_VECTORIZE_AVX2
 EIGEN_DOUBLE_PACKET_FUNCTION(sin, Packet4d)
 EIGEN_DOUBLE_PACKET_FUNCTION(cos, Packet4d)

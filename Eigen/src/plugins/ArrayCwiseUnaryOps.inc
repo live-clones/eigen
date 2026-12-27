@@ -153,6 +153,19 @@ EIGEN_MAKE_CWISE_UNARY_OP(cbrt, internal::scalar_cbrt_op, CbrtReturnType)
  */
 EIGEN_MAKE_CWISE_UNARY_OP(rsqrt, internal::scalar_rsqrt_op, RsqrtReturnType)
 
+/** \returns an expression of the coefficient-wise reciprocal cube root of *this.
+ *
+ * This function computes the coefficient-wise reciprocal cube root, <tt>1/cbrt(x)</tt>. Where it is vectorized, it is
+ * more accurate than <tt>cbrt().inverse()</tt> and usually faster, and equal coefficients have equal results at every
+ * position. A zero gives an infinity of the same sign.
+ *
+ * Example: \include Cwise_rcbrt.cpp
+ * Output: \verbinclude Cwise_rcbrt.out
+ *
+ * \sa <a href="group__CoeffwiseMathFunctions.html#cwisetable_rcbrt">Math functions</a>, cbrt(), rsqrt(), inverse()
+ */
+EIGEN_MAKE_CWISE_UNARY_OP(rcbrt, internal::scalar_rcbrt_op, RcbrtReturnType)
+
 /** \returns an expression of the coefficient-wise signum of *this.
  *
  * This function computes the coefficient-wise signum.

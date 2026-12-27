@@ -53,6 +53,7 @@ struct packet_traits<half> : default_packet_traits {
     HasExpm1 = 1,
     HasSqrt = 1,
     HasRsqrt = 1,
+    HasRcbrt = 1,
     // These ones should be implemented in future
     HasBessel = 0,
     HasNdtri = 0,

@@ -62,6 +62,12 @@ static int mpfr_logistic(mpfr_t rop, const mpfr_t op, mpfr_rnd_t rnd) {
 // rsqrt(x) = 1 / sqrt(x)
 static int mpfr_rsqrt(mpfr_t rop, const mpfr_t op, mpfr_rnd_t rnd) { return mpfr_rec_sqrt(rop, op, rnd); }
 
+// rcbrt(x) = 1 / cbrt(x)
+static int mpfr_rcbrt(mpfr_t rop, const mpfr_t op, mpfr_rnd_t rnd) {
+  mpfr_cbrt(rop, op, rnd);
+  return mpfr_ui_div(rop, 1, rop, rnd);
+}
+
 // exp2(x) = 2^x
 static int mpfr_exp2_wrap(mpfr_t rop, const mpfr_t op, mpfr_rnd_t rnd) {
   mpfr_t two;

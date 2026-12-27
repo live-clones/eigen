@@ -201,6 +201,7 @@ struct packet_traits<float> : default_packet_traits {
     HasPow = 1,
     HasSqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
 #if !EIGEN_COMP_CLANG
     HasRsqrt = 1,
 #else
@@ -3172,6 +3173,7 @@ struct packet_traits<double> : default_packet_traits {
     HasExpm1 = 1,
     HasSqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
 #if !EIGEN_COMP_CLANG
     HasRsqrt = 1,
 #else

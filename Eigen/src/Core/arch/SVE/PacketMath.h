@@ -682,6 +682,7 @@ struct packet_traits<float> : default_packet_traits {
     HasSqrt = 1,
     HasRsqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
     HasTanh = EIGEN_FAST_MATH,
     HasErf = EIGEN_FAST_MATH,
     HasErfc = EIGEN_FAST_MATH
@@ -1074,6 +1075,7 @@ struct packet_traits<double> : default_packet_traits {
     HasExp = 1,
     HasPow = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
     HasTanh = EIGEN_FAST_MATH
   };
 };

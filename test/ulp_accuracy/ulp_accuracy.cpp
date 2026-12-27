@@ -225,6 +225,7 @@ static std::vector<FuncEntry<Scalar>> build_func_table() {
   ADD_FUNC(sqrt,  a.sqrt(),  std::sqrt(x),            mpfr_sqrt,  -kInf, kInf);
   ADD_FUNC(cbrt,  a.cbrt(),  std::cbrt(x),            mpfr_cbrt,  -kInf, kInf);
   ADD_FUNC(rsqrt, a.rsqrt(), Scalar(1)/std::sqrt(x),  mpfr_rsqrt, -kInf, kInf);
+  ADD_FUNC(rcbrt, a.rcbrt(), Scalar(1)/std::cbrt(x),  mpfr_rcbrt, -kInf, kInf);
   // clang-format on
 
 #undef ADD_FUNC

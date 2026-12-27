@@ -266,6 +266,8 @@ struct scalar_cbrt_op;
 template <typename Scalar>
 struct scalar_rsqrt_op;
 template <typename Scalar>
+struct scalar_rcbrt_op;
+template <typename Scalar>
 struct scalar_exp_op;
 template <typename Scalar>
 struct scalar_log_op;

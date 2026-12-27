@@ -75,6 +75,7 @@
   F16_PACKET_FUNCTION(PACKET_F, PACKET_F16, preciprocal)               \
   F16_PACKET_FUNCTION(PACKET_F, PACKET_F16, prsqrt)                    \
   F16_PACKET_FUNCTION(PACKET_F, PACKET_F16, pcbrt)                     \
+  F16_PACKET_FUNCTION(PACKET_F, PACKET_F16, prcbrt)                    \
   F16_PACKET_FUNCTION(PACKET_F, PACKET_F16, psqrt)                     \
   F16_PACKET_FUNCTION(PACKET_F, PACKET_F16, ptanh)
 
@@ -1147,6 +1148,12 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool(isfinite)(const Eigen::half& h) {
 }
 
 #endif
+
+// Rounds once, as the packet version does.
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC Eigen::half rcbrt(const Eigen::half& a) {
+  return Eigen::half(numext::rcbrt(static_cast<float>(a)));
+}
 
 template <>
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC Eigen::half bit_cast<Eigen::half, uint16_t>(const uint16_t& src) {

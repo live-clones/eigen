@@ -674,16 +674,33 @@ struct functor_traits<scalar_sqrt_op<bool>> {
 };
 
 /** \internal
+ * \returns the result of the packet version of the unary functor \a op for the single coefficient \a a.
+ *
+ * For functors whose packet version is more accurate than the standard library: std::cbrt can be off by several ULP.
+ */
+template <typename UnaryOp, typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar packet_op_on_scalar(const UnaryOp& op, const Scalar& a) {
+  using Packet = typename find_best_packet<Scalar, 1>::type;
+  return pfirst(op.packetOp(pset1<Packet>(a)));
+}
+
+/** \internal
  * \brief Template functor to compute the cube root of a scalar
  * \sa class CwiseUnaryOp, Cwise::sqrt()
  */
 template <typename Scalar>
 struct scalar_cbrt_op {
-  EIGEN_DEVICE_FUNC constexpr inline Scalar operator()(const Scalar& a) const { return numext::cbrt(a); }
+  EIGEN_DEVICE_FUNC Scalar operator()(const Scalar& a) const {
+    return run(a, bool_constant<packet_traits<Scalar>::HasCbrt>());
+  }
   template <typename Packet>
   EIGEN_DEVICE_FUNC inline Packet packetOp(const Packet& a) const {
     return internal::pcbrt(a);
   }
+
+ private:
+  EIGEN_DEVICE_FUNC Scalar run(const Scalar& a, std::true_type) const { return packet_op_on_scalar(*this, a); }
+  EIGEN_DEVICE_FUNC Scalar run(const Scalar& a, std::false_type) const { return numext::cbrt(a); }
 };
 
 template <typename Scalar>
@@ -707,6 +724,31 @@ struct scalar_rsqrt_op {
 template <typename Scalar>
 struct functor_traits<scalar_rsqrt_op<Scalar>> {
   enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasRsqrt };
+};
+
+/** \internal
+ * \brief Template functor to compute the reciprocal cube root of a scalar
+ * \sa class CwiseUnaryOp, ArrayBase::rcbrt()
+ */
+template <typename Scalar>
+struct scalar_rcbrt_op {
+  EIGEN_DEVICE_FUNC Scalar operator()(const Scalar& a) const {
+    return run(a, bool_constant<packet_traits<Scalar>::HasRcbrt>());
+  }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC Packet packetOp(const Packet& a) const {
+    return internal::prcbrt(a);
+  }
+
+ private:
+  EIGEN_DEVICE_FUNC Scalar run(const Scalar& a, std::true_type) const { return packet_op_on_scalar(*this, a); }
+  EIGEN_DEVICE_FUNC Scalar run(const Scalar& a, std::false_type) const { return numext::rcbrt(a); }
+};
+
+template <typename Scalar>
+struct functor_traits<scalar_rcbrt_op<Scalar>> {
+  static constexpr int Cost = 20 * NumTraits<Scalar>::MulCost;
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasRcbrt;
 };
 
 /** \internal

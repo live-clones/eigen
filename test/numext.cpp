@@ -1741,6 +1741,43 @@ void check_hypot() {
 }
 
 template <typename T>
+void check_rcbrt() {
+  for (int i = 0; i < 1000; ++i) {
+    const T x = internal::random<T>();
+    const T root = numext::rcbrt(x);
+    VERIFY_IS_APPROX(root * root * root, T(1) / x);
+  }
+}
+
+// The 16-bit types compute in float and round once, so the error is barely above half an ulp. Rounding cbrt(x) to T
+// before inverting it exceeds the bound.
+template <typename T>
+void check_rcbrt_16bit() {
+  for (int bits = 1; bits < 0x8000; ++bits) {
+    const T x = numext::bit_cast<T>(static_cast<numext::uint16_t>(bits));
+    if (!(numext::isfinite)(x)) break;
+    // 32-bit ARM can flush subnormals.
+    if (EIGEN_ARCH_ARM && x < (std::numeric_limits<T>::min)()) continue;
+    const double root = 1.0 / std::cbrt(static_cast<double>(static_cast<float>(x)));
+    const double ulp = std::ldexp(static_cast<double>(static_cast<float>(NumTraits<T>::epsilon())), std::ilogb(root));
+    VERIFY(std::abs(static_cast<double>(static_cast<float>(numext::rcbrt(x))) - root) <= 0.501 * ulp);
+  }
+}
+
+template <typename T>
+void check_rcbrt_real() {
+  check_rcbrt<T>();
+  const T zero = T(0);
+  const T inf = NumTraits<T>::infinity();
+  VERIFY_IS_EQUAL(numext::rcbrt(T(-8)), T(-0.5));
+  VERIFY_IS_EQUAL(numext::rcbrt(zero), inf);
+  VERIFY_IS_EQUAL(numext::rcbrt(-zero), -inf);
+  VERIFY(numext::rcbrt(inf) == zero && numext::signbit(numext::rcbrt(inf)) == zero);
+  VERIFY(numext::rcbrt(-inf) == zero && numext::signbit(numext::rcbrt(-inf)) != zero);
+  VERIFY((numext::isnan)(numext::rcbrt(NumTraits<T>::quiet_NaN())));
+}
+
+template <typename T>
 void check_rsqrt() {
   check_rsqrt_impl<T>::run();
 }
@@ -2476,6 +2513,15 @@ EIGEN_DECLARE_TEST(numext) {
     CALL_SUBTEST_1(check_rsqrt<double>());
     CALL_SUBTEST_1(check_rsqrt<std::complex<float>>());
     CALL_SUBTEST_1(check_rsqrt<std::complex<double>>());
+
+    CALL_SUBTEST_1(check_rcbrt_real<float>());
+    CALL_SUBTEST_1(check_rcbrt_real<double>());
+    CALL_SUBTEST_1(check_rcbrt_real<half>());
+    CALL_SUBTEST_1(check_rcbrt_real<bfloat16>());
+    CALL_SUBTEST_1(check_rcbrt_16bit<half>());
+    CALL_SUBTEST_1(check_rcbrt_16bit<bfloat16>());
+    CALL_SUBTEST_1(check_rcbrt<std::complex<float>>());
+    CALL_SUBTEST_1(check_rcbrt<std::complex<double>>());
 
     CALL_SUBTEST_1(check_hypot<float>());
     CALL_SUBTEST_1(check_hypot<double>());

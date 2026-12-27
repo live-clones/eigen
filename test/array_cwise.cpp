@@ -198,6 +198,9 @@ template <typename Scalar>
 void unary_ops_test() {
   unary_op_test<Scalar>(UNARY_FUNCTOR_TEST_ARGS(sqrt));
   unary_op_test<Scalar>(UNARY_FUNCTOR_TEST_ARGS(cbrt));
+  unary_op_test<Scalar>(
+      "rcbrt", [](const auto& x) { return Eigen::rcbrt(x); },
+      [](const Scalar& x) { return Scalar(1) / Scalar(std::cbrt(x)); });
   unary_op_test<Scalar>(UNARY_FUNCTOR_TEST_ARGS(exp));
   unary_op_test<Scalar>(UNARY_FUNCTOR_TEST_ARGS(exp2));
   unary_op_test<Scalar>(UNARY_FUNCTOR_TEST_ARGS(log));
@@ -1299,6 +1302,8 @@ void array_real(const ArrayType& m) {
   VERIFY_IS_APPROX(m3.cbrt(), cbrt(m3));
   VERIFY_IS_APPROX(m3.rsqrt(), Scalar(1) / sqrt(abs(m3)));
   VERIFY_IS_APPROX(rsqrt(m3), Scalar(1) / sqrt(abs(m3)));
+  VERIFY_IS_APPROX(m3.rcbrt(), Scalar(1) / cbrt(m3));
+  VERIFY_IS_APPROX(rcbrt(m3), Scalar(1) / cbrt(m3));
   VERIFY_IS_APPROX(m3.log(), log(m3));
   VERIFY_IS_APPROX(m3.log1p(), log1p(m3));
   VERIFY_IS_APPROX(m3.log10(), log10(m3));

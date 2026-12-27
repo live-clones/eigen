@@ -107,6 +107,7 @@ struct packet_traits<half> : default_packet_traits {
     HasSetLinear = 0,
     HasSqrt = 1,
     HasRsqrt = 1,
+    HasRcbrt = 1,
     HasLog = 1,
     HasLog1p = 1,
     HasExp = 1,
@@ -148,6 +149,7 @@ struct packet_traits<float> : default_packet_traits {
     HasSqrt = 1,
     HasRsqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
     HasLog = 1,
     HasLog10 = 1,
     HasLog1p = 1,
@@ -175,6 +177,7 @@ struct packet_traits<double> : default_packet_traits {
     HasSqrt = 1,
     HasRsqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
     HasSin = EIGEN_FAST_MATH,
     HasCos = EIGEN_FAST_MATH,
     HasTan = EIGEN_FAST_MATH,
@@ -2679,6 +2682,7 @@ struct packet_traits<bfloat16> : default_packet_traits {
     HasCos = EIGEN_FAST_MATH,
     HasSqrt = 1,
     HasRsqrt = 1,
+    HasRcbrt = 1,
 #ifdef EIGEN_VECTORIZE_AVX512DQ
     HasLog = 1,  // Currently fails test with bad accuracy.
     HasLog1p = 1,

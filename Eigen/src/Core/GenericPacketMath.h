@@ -74,6 +74,7 @@ struct default_packet_traits {
     HasSqrt = 0,
     HasRsqrt = 0,
     HasCbrt = 0,
+    HasRcbrt = 0,
     HasExp = 0,
     HasExpm1 = 0,
     HasLog = 0,
@@ -1915,6 +1916,12 @@ EIGEN_DEVICE_FUNC inline Packet preciprocal(const Packet& a) {
 template <typename Packet>
 EIGEN_DECLARE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prsqrt(const Packet& a) {
   return preciprocal<Packet>(psqrt(a));
+}
+
+/** \internal \returns the reciprocal cube-root of \a a (coeff-wise) */
+template <typename Packet>
+EIGEN_DECLARE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prcbrt(const Packet& a) {
+  return preciprocal<Packet>(pcbrt(a));
 }
 
 template <typename Packet, bool IsScalar = is_scalar<Packet>::value,

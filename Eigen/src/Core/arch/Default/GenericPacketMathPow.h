@@ -57,12 +57,12 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet cbrt_last_halley_iter
   }
 }
 
-// Returns y in [1/8, 1) and sets e_div3 such that |x|^(1/3) = y^(1/3) * 2^e_div3, given abs_x = |x|. Sets
-// pass_through in the lanes where x is zero, infinite or NaN, whose cube root is x. In those lanes y and e_div3 are
-// finite but meaningless.
+// Returns s in [1/2, 1) and sets the integers e_mod3 in {-2, -1, 0} and e_div3 such that
+// |x| = s * 2^e_mod3 * 2^(3 * e_div3), given abs_x = |x|. Sets is_special in the lanes where x is zero, infinite or
+// NaN. In those lanes e_mod3 and e_div3 are finite but meaningless, and s has the significand bits of x.
 template <typename Packet>
-EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet cbrt_decompose(const Packet& abs_x, Packet& e_div3,
-                                                                          Packet& pass_through) {
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet cbrt_decompose(const Packet& abs_x, Packet& e_mod3,
+                                                                          Packet& e_div3, Packet& is_special) {
   using Scalar = typename unpacket_traits<Packet>::type;
   using ScalarUI = std::make_unsigned_t<typename make_integer<Scalar>::type>;
   static constexpr int kMantissaBits = numext::numeric_limits<Scalar>::digits - 1;
@@ -72,43 +72,42 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet cbrt_decompose(const 
 
   // |x| = s * 2^e with s in [0.5, 1). For a normal x with biased exponent E, s has the significand bits of x and
   // e = E - (kExponentBias - 1).
-  Packet normalized = abs_x;
+  const Packet half = pset1<Packet>(Scalar(0.5));
+  const Packet mantissa_mask = pset1frombits<Packet>((ScalarUI(1) << kMantissaBits) - 1);
+  Packet s = por(pand(abs_x, mantissa_mask), half);
   Packet biased_exponent = pfrexp_generic_get_biased_exponent(abs_x);
   Packet exponent_offset = pset1<Packet>(Scalar(1 - kExponentBias));
-  const Packet is_zero = pcmp_eq(abs_x, pzero(abs_x));
   const Packet is_not_finite = pcmp_eq(biased_exponent, pset1<Packet>(Scalar(kMaxBiasedExponent)));
-  pass_through = por(is_zero, is_not_finite);
 
-  // Subnormals are rare, so only a packet that holds one pays for scaling it: a subnormal times
-  // 2^(kMantissaBits + 1) is normal.
-  const Packet is_subnormal = pandnot(pcmp_eq(biased_exponent, pzero(abs_x)), is_zero);
+  // If the exponent bits of |x| are zero, |x| = (s - 0.5) * 2^(2 - kExponentBias). Use s for these x: hardware can
+  // treat a subnormal operand as zero, as ARMv7 NEON always does.
+  const Packet has_zero_exponent = pcmp_eq(biased_exponent, pzero(abs_x));
+  const Packet is_zero = pand(has_zero_exponent, pcmp_eq(s, half));
+  is_special = por(is_zero, is_not_finite);
+
+  // Subnormals are rare, so only a packet that holds one pays for normalizing it.
+  const Packet is_subnormal = pandnot(has_zero_exponent, is_zero);
   if (predux_any(is_subnormal)) {
-    // The other lanes are scaled by 1, so that a large finite one does not overflow.
-    const Packet scale =
-        pselect(is_subnormal, pset1<Packet>(Scalar(ScalarUI(1) << (kMantissaBits + 1))), pset1<Packet>(Scalar(1)));
-    normalized = pmul(abs_x, scale);
+    const Packet normalized = pselect(is_subnormal, psub(s, half), abs_x);
+    s = por(pand(normalized, mantissa_mask), half);
     biased_exponent = pfrexp_generic_get_biased_exponent(normalized);
-    exponent_offset =
-        pselect(is_subnormal, pset1<Packet>(Scalar(1 - kExponentBias - (kMantissaBits + 1))), exponent_offset);
+    exponent_offset = pselect(is_subnormal, pset1<Packet>(Scalar(3 - 2 * kExponentBias)), exponent_offset);
   }
   const Packet e = padd(biased_exponent, exponent_offset);
-  const Packet mantissa_mask = pset1frombits<Packet>((ScalarUI(1) << kMantissaBits) - 1);
-  const Packet s = por(pand(normalized, mantissa_mask), pset1<Packet>(Scalar(0.5)));
 
-  // e = 3 * e_div3 + e_mod3 with e_mod3 in {-2, -1, 0}, and y = s * 2^e_mod3.
   constexpr Scalar kOneThird = Scalar(1) / 3;
   e_div3 = pceil(pmul(e, pset1<Packet>(kOneThird)));
-  const Packet e_mod3 = pnmadd(pset1<Packet>(Scalar(3)), e_div3, e);
-  return pldexp_fast(s, e_mod3);
+  e_mod3 = pnmadd(pset1<Packet>(Scalar(3)), e_div3, e);
+  return s;
 }
 
-// Returns abs_root with the sign of x, or x itself where pass_through, as set by cbrt_decompose, says so.
+// Returns abs_root with the sign of x, or x itself where is_special, as set by cbrt_decompose, says so.
 template <typename Packet>
 EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet cbrt_special_cases_and_sign(const Packet& x,
                                                                                        const Packet& abs_root,
-                                                                                       const Packet& pass_through) {
+                                                                                       const Packet& is_special) {
   const Packet root = por(pand(psignmask<Packet>(), x), abs_root);
-  return pselect(pass_through, x, root);
+  return pselect(is_special, x, root);
 }
 
 // Generic implementation of cbrt(x) for float.
@@ -145,8 +144,9 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_float(const Pac
   using Scalar = typename unpacket_traits<Packet>::type;
   static_assert(std::is_same<Scalar, float>::value, "Scalar type must be float");
 
-  Packet e_div3, pass_through;
-  const Packet y = cbrt_decompose(pabs(x), e_div3, pass_through);
+  Packet e_mod3, e_div3, is_special;
+  const Packet s = cbrt_decompose(pabs(x), e_mod3, e_div3, is_special);
+  const Packet y = pldexp_fast(s, e_mod3);
 
   // Initial approximation with relative error <= 1.87e-3, which one Halley step reduces to 0.07 ULP. Sollya 8.0:
   //   fpminimax(x^(1/3), 4, [|single...|], [1/8; 1], relative, floating);
@@ -159,7 +159,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_float(const Pac
 
   // Finally multiply by 2^(e_div3)
   r = pldexp_fast(r, e_div3);
-  return cbrt_special_cases_and_sign(x, r, pass_through);
+  return cbrt_special_cases_and_sign(x, r, is_special);
 }
 
 // Generic implementation of cbrt(x) for double.
@@ -174,8 +174,9 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_double(const Pa
   using Scalar = typename unpacket_traits<Packet>::type;
   static_assert(std::is_same<Scalar, double>::value, "Scalar type must be double");
 
-  Packet e_div3, pass_through;
-  const Packet y = cbrt_decompose(pabs(x), e_div3, pass_through);
+  Packet e_mod3, e_div3, is_special;
+  const Packet s = cbrt_decompose(pabs(x), e_mod3, e_div3, is_special);
+  const Packet y = pldexp_fast(s, e_mod3);
 
   // Initial approximation with relative error <= 5.22e-3, which two Halley steps reduce to 6e-22. Sollya 8.0:
   //   fpminimax(x^(1/3), 3, [|double...|], [1/8; 1], relative, floating);
@@ -190,7 +191,95 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_double(const Pa
 
   // Finally multiply by 2^(e_div3).
   r = pldexp_fast(r, e_div3);
-  return cbrt_special_cases_and_sign(x, r, pass_through);
+  return cbrt_special_cases_and_sign(x, r, is_special);
+}
+
+// Returns abs_root * 2^(-e_div3) with the sign of x, or where is_special says so, 1 / x for a zero or infinite x and
+// NaN for NaN. s, e_div3 and is_special come from cbrt_decompose.
+template <typename Packet>
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet rcbrt_scale_and_special_cases(
+    const Packet& x, const Packet& s, const Packet& abs_root, const Packet& e_div3, const Packet& is_special) {
+  using Scalar = typename unpacket_traits<Packet>::type;
+  const Packet scaled = pldexp_fast(abs_root, pnegate(e_div3));
+  // A special x other than zero is NaN if its significand bits, which s holds, are not all zero. Unlike pisnan, this
+  // compares finite values.
+  const Packet is_nan = pcmp_lt(pset1<Packet>(Scalar(0.5)), s);
+  Packet inf = pinf<Packet>();
+  EIGEN_FAST_MATH_CONSTANT_BARRIER(inf);
+  const Packet special = pselect(pcmp_eq(x, pzero(x)), inf, pand(is_nan, x));
+  return por(pand(psignmask<Packet>(), x), pselect(is_special, special, scaled));
+}
+
+// Returns x^(-1/3), given the coefficients of polynomials that approximate s^(-1/3) on [1/2, 1] (seed) and w below.
+//
+// |x|^(-1/3) = y^(-1/3) * 2^(-e_div3) for y = s * 2^e_mod3 in [1/8, 1), see cbrt_decompose. For an approximation r of
+// y^(-1/3), let h = 1 - y * r^3. Then
+//   y^(-1/3) = r * (1 - h)^(-1/3) = r + r * h * w(h),  w(h) = 1/3 + 2/9 h + 14/81 h^2 + 35/243 h^3 + ...,
+// so approximating w refines r without a division. The r that enters this step has only Bits significant bits, at most
+// a third of those of Scalar, so r^3 is exact. A fused pmadd then rounds h correctly; otherwise rounding y * r^3 adds
+// a relative error of at most u / 3 to the result, for the unit roundoff u.
+//
+// Largest error measured on [1/8, 1), over every float and 4e6 doubles: 0.54 and 0.501 ULP where pmadd is fused, 0.85
+// and 0.83 ULP elsewhere.
+template <int Bits, typename Packet, typename Scalar, std::size_t N>
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet rcbrt_impl(const Packet& x, const Scalar (&seed)[N],
+                                                                      const Scalar (&w)[3]) {
+  using ScalarUI = std::make_unsigned_t<typename make_integer<Scalar>::type>;
+  static constexpr int kDigits = numext::numeric_limits<Scalar>::digits;
+  static_assert(3 * Bits <= kDigits, "The cube of the truncated value must be exact");
+
+  Packet e_mod3, e_div3, is_special;
+  const Packet s = cbrt_decompose(pabs(x), e_mod3, e_div3, is_special);
+
+  // Interpolate 2^e_mod3 and 2^(-e_mod3/3) at e_mod3 = -2, -1, 0. The former is exact.
+  constexpr Scalar pow2[] = {Scalar(0.125), Scalar(0.625), Scalar(1)};
+  constexpr Scalar pow2_rcbrt[] = {Scalar(3.37794760892265733e-2), Scalar(-2.26141573805646581e-1), Scalar(1)};
+  const Packet y = pmul(s, ppolevl<Packet, 2>::run(e_mod3, pow2));
+
+  // The offset, half a unit in the last place kept, turns the truncation into a rounding to nearest.
+  constexpr Scalar offset = Scalar(1) / Scalar(ScalarUI(1) << Bits);
+  Packet r = pmadd(ppolevl<Packet, 2>::run(e_mod3, pow2_rcbrt), ppolevl<Packet, int(N) - 1>::run(s, seed),
+                   pset1<Packet>(offset));
+  r = pand(r, pset1frombits<Packet>(static_cast<ScalarUI>(~ScalarUI(0) << (kDigits - Bits))));
+
+  const Packet h = pnmadd(y, pmul(pmul(r, r), r), pset1<Packet>(Scalar(1)));
+  r = pmadd(pmul(r, h), ppolevl<Packet, 2>::run(h, w), r);
+  return rcbrt_scale_and_special_cases(x, s, r, e_div3, is_special);
+}
+
+// Generic implementation of rcbrt(x) = x^(-1/3) for float.
+template <typename Packet>
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prcbrt_float(const Packet& x) {
+  using Scalar = typename unpacket_traits<Packet>::type;
+  static_assert(std::is_same<Scalar, float>::value, "Scalar type must be float");
+
+  // Relative error <= 1.77e-3. Sollya 8.0:
+  //   fpminimax(x^(-1/3), 2, [|single...|], [1/2; 1], relative, floating);
+  constexpr float seed[] = {0.470695674419403076171875f, -1.21789586544036865234375f, 1.7489678859710693359375f};
+  // With g the Taylor polynomial of degree 6 of w: |h| <= 0.0173, |h * w(h) - ((1 - h)^(-1/3) - 1)| <= 3.3e-9.
+  //   fpminimax(g, 2, [|single...|], [-0.0173; 0.0173], absolute, floating);
+  constexpr float w[] = {0.17282950878143310546875f, 0.22225455939769744873046875f, 0.3333333432674407958984375f};
+  return rcbrt_impl<8>(x, seed, w);
+}
+
+// Generic implementation of rcbrt(x) = x^(-1/3) for double.
+template <typename Packet>
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prcbrt_double(const Packet& x) {
+  using Scalar = typename unpacket_traits<Packet>::type;
+  static_assert(std::is_same<Scalar, double>::value, "Scalar type must be double");
+
+  // Relative error <= 5.75e-6. Sollya 8.0, prec = 300:
+  //   fpminimax(x^(-1/3), 5, [|double...|], [1/2; 1], relative, floating);
+  constexpr double seed[] = {
+      -0.68616387645236975867391038264031521975994110107421875, 3.14620422945511624135406236746348440647125244140625,
+      -6.02617915316637464684390579350292682647705078125,       6.26828604573514081010898735257796943187713623046875,
+      -3.946145081492864026273537092492915689945220947265625,   2.24399208713664233272311321343295276165008544921875};
+  // With g the Taylor polynomial of degree 6 of w: |h| <= 4.2e-5, |h * w(h) - ((1 - h)^(-1/3) - 1)| <= 1.2e-19.
+  //   fpminimax(g, 2, [|double...|], [-4.2e-5; 4.2e-5], absolute, floating);
+  constexpr double w[] = {0.1728395203608688313057228924662922509014606475830078125,
+                          0.22222222241277778120860375565825961530208587646484375,
+                          0.333333333333333314829616256247390992939472198486328125};
+  return rcbrt_impl<17>(x, seed, w);
 }
 
 //----------------------------------------------------------------------

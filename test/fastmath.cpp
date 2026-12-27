@@ -372,6 +372,7 @@ void check_sign_dependent_functions() {
   const ArrayType asinh_result = w.asinh();
   const ArrayType atanh_result = w_unit.atanh();
   const ArrayType cbrt_result = w.cbrt();
+  const ArrayType rcbrt_result = w.rcbrt();
   for (Index i = 0; i < n; ++i) {
     VERIFY_IS_APPROX(atan_result[i], std::atan(w[i]));
     VERIFY_IS_APPROX(sinh_result[i], std::sinh(w[i]));
@@ -379,6 +380,7 @@ void check_sign_dependent_functions() {
     VERIFY_IS_APPROX(asinh_result[i], std::asinh(w[i]));
     VERIFY_IS_APPROX(atanh_result[i], std::atanh(w_unit[i]));
     VERIFY_IS_APPROX(cbrt_result[i], std::cbrt(w[i]));
+    VERIFY_IS_APPROX(rcbrt_result[i], Scalar(1) / std::cbrt(w[i]));
   }
 }
 
@@ -532,6 +534,45 @@ void check_logistic_bfloat16() {
   }
 }
 
+// prcbrt handles zero, infinite and NaN inputs under fast-math too. Fast-math folds isnan and compares as if a NaN or
+// an infinity never occurred, so compare bits.
+template <typename Scalar>
+void check_rcbrt_special_values() {
+  EIGEN_IF_CONSTEXPR (!internal::packet_traits<Scalar>::HasRcbrt) return;
+  using Bits = typename numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
+  constexpr int kMantissaBits = NumTraits<Scalar>::digits() - 1;
+  constexpr int kSignBit = int(8 * sizeof(Scalar)) - 1;
+  const Bits sign = static_cast<Bits>(Bits(1) << kSignBit);
+  const Bits inf = static_cast<Bits>(((Bits(1) << (kSignBit - kMantissaBits)) - 1) << kMantissaBits);
+  const Bits nan = static_cast<Bits>(inf | (Bits(1) << (kMantissaBits - 1)));
+  const Bits eight = numext::bit_cast<Bits>(Scalar(8));
+  const Bits half_bits = numext::bit_cast<Bits>(Scalar(0.5));
+  const Bits cases[][2] = {{0, inf},   {sign, inf | sign}, {inf, 0},           {inf | sign, sign},
+                           {nan, nan}, {nan | 1, nan | 1}, {eight, half_bits}, {eight | sign, half_bits | sign}};
+  // Whole packets for every packet size, so that no input takes the scalar path.
+  constexpr int kSize = 64;
+  Array<Scalar, kSize, 1> x;
+  for (int i = 0; i < kSize; ++i) {
+    const volatile Bits* bits = &cases[i % 8][0];
+    x[i] = numext::bit_cast<Scalar>(static_cast<Bits>(*bits));
+  }
+  const Array<Scalar, kSize, 1> y = x.rcbrt();
+  // A sign that the compiler knows lets it simplify the last operations of prcbrt further.
+  const Array<Scalar, kSize, 1> y_abs = x.abs().rcbrt();
+  for (int i = 0; i < kSize; ++i) {
+    const Bits actual = numext::bit_cast<Bits>(y[i]);
+    const Bits actual_abs = numext::bit_cast<Bits>(y_abs[i]);
+    const Bits expected = cases[i % 8][1];
+    if (expected > inf && expected < sign) {
+      VERIFY((actual & ~sign) > inf);
+      VERIFY((actual_abs & ~sign) > inf);
+    } else {
+      VERIFY_IS_EQUAL(actual, expected);
+      VERIFY_IS_EQUAL(actual_abs, static_cast<Bits>(expected & ~sign));
+    }
+  }
+}
+
 template <typename Scalar>
 void check_sqrt_rsqrt_finite() {
   using ArrayType = Array<Scalar, Dynamic, 1>;
@@ -665,6 +706,8 @@ EIGEN_DECLARE_TEST(fastmath) {
   CALL_SUBTEST_6(check_exp_family_accuracy<double>());
   CALL_SUBTEST_7(check_sqrt_rsqrt_finite<float>());
   CALL_SUBTEST_8(check_sqrt_rsqrt_finite<double>());
+  CALL_SUBTEST_7(check_rcbrt_special_values<float>());
+  CALL_SUBTEST_8(check_rcbrt_special_values<double>());
   CALL_SUBTEST_9(check_logistic_overflow<float>());
   CALL_SUBTEST_10(check_logistic_overflow<double>());
   CALL_SUBTEST_11(check_logistic_bfloat16());

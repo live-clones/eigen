@@ -1282,6 +1282,7 @@ void packetmath() {
   CHECK_CWISE1_IF(PacketTraits::HasSqrt, numext::sqrt, internal::psqrt);
   CHECK_CWISE1_IF(PacketTraits::HasRsqrt, numext::rsqrt, internal::prsqrt);
   CHECK_CWISE1_IF(PacketTraits::HasCbrt, numext::cbrt, internal::pcbrt);
+  CHECK_CWISE1_IF(PacketTraits::HasRcbrt, numext::rcbrt, internal::prcbrt);
 }
 
 // A part of a complex logarithm: NaN for NaN, the same infinity, a zero of the same sign, or within 8 eps.
@@ -1454,16 +1455,51 @@ void cbrt_reference_cases<double>(std::vector<double>& x, std::vector<double>& r
   }
 }
 
-// pcbrt stays within one ulp of the correctly rounded cube root. With a fused pmadd the last Halley step evaluates
-// its residual to working precision, and the double cases must then round correctly.
-template <typename Scalar, typename Packet>
-void packetmath_cbrt_accuracy() {
-  constexpr bool kHasCbrt = internal::packet_traits<Scalar>::HasCbrt;
-  EIGEN_IF_CONSTEXPR (kHasCbrt) {
-    const test::packet_helper<kHasCbrt, Packet> h;
-    std::vector<Scalar> x, root;
-    cbrt_reference_cases<Scalar>(x, root);
-    const uint64_t budget = (std::is_same<Scalar, double>::value && internal::is_fused_madd<Packet>::value) ? 0 : 1;
+// Positive inputs and their correctly rounded reciprocal cube roots, for the same scalar types.
+template <typename Scalar>
+void rcbrt_reference_cases(std::vector<Scalar>&, std::vector<Scalar>&) {}
+
+template <>
+void rcbrt_reference_cases<float>(std::vector<float>& x, std::vector<float>& root) {
+  cbrt_reference_cases<float>(x, root);
+  for (size_t i = 0; i < x.size(); ++i) root[i] = static_cast<float>(1.0 / std::cbrt(static_cast<double>(x[i])));
+}
+
+// MPFR 4.2.2, 256-bit precision, rounded to binary64. Each root is at least 0.1 ulp from a rounding tie, and each of
+// these returns another value: 1 / pcbrt(x), a last step of prcbrt that rounds r^3, and one that rounds y * r^3.
+template <>
+void rcbrt_reference_cases<double>(std::vector<double>& x, std::vector<double>& root) {
+  const double cases[][2] = {
+      {1.0173666755001385e-21, 9942772.3831028808},       {9.4859577068461802e-62, 2.1926683036593648e+20},
+      {3.9943950675569975e-304, 1.3578433230986979e+101}, {1.6542802873217289e-92, 3.9246141780523921e+30},
+      {8.1276784949597078e-237, 4.9736798638177991e+78},  {4.7176212314540343e+79, 2.7675298273664297e-27},
+  };
+  for (const auto& c : cases) {
+    x.push_back(c[0]);
+    root.push_back(c[1]);
+  }
+}
+
+struct pcbrt_functor {
+  template <typename Packet>
+  Packet operator()(const Packet& x) const {
+    return internal::pcbrt(x);
+  }
+};
+
+struct prcbrt_functor {
+  template <typename Packet>
+  Packet operator()(const Packet& x) const {
+    return internal::prcbrt(x);
+  }
+};
+
+// Verifies that the odd packet function fun maps each x to within budget ulps of root.
+template <typename Packet, bool Enabled, typename Scalar, typename Func>
+void check_root_accuracy(const Func& fun, const std::vector<Scalar>& x, const std::vector<Scalar>& root,
+                         uint64_t budget) {
+  EIGEN_IF_CONSTEXPR (Enabled) {
+    const test::packet_helper<Enabled, Packet> h;
     const int PacketSize = internal::unpacket_traits<Packet>::size;
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
     Scalar data1[static_cast<std::size_t>(PacketSize)];
@@ -1480,21 +1516,99 @@ void packetmath_cbrt_accuracy() {
         data1[i] = sign * x[k];
         ref[i] = sign * root[k];
       }
-      h.store(data2, internal::pcbrt(h.load(data1)));
-      VERIFY(test::areWithinUlps(ref, data2, PacketSize, budget) && "pcbrt");
+      h.store(data2, fun(h.load(data1)));
+      VERIFY(test::areWithinUlps(ref, data2, PacketSize, budget));
     }
   }
 }
 
-// pcbrt passes zero, infinite and NaN lanes through and scales subnormal lanes on a branch that the whole packet
-// takes. Each lane of a packet that mixes such lanes with regular ones, or with each other, must get its own cube
-// root. Every finite input is m^3 * 2^(3k), whose root m * 2^k is exact.
-template <typename Scalar, typename Packet, std::enable_if_t<!bool(internal::packet_traits<Scalar>::HasCbrt), int> = 0>
+// pcbrt and prcbrt stay within one ulp of the correctly rounded root. With a fused pmadd their last steps evaluate the
+// residual to working precision, and the double cases must then round correctly.
+template <typename Scalar, typename Packet>
+void packetmath_cbrt_accuracy() {
+  using PacketTraits = internal::packet_traits<Scalar>;
+  const uint64_t budget = (std::is_same<Scalar, double>::value && internal::is_fused_madd<Packet>::value) ? 0 : 1;
+  std::vector<Scalar> x, root;
+  cbrt_reference_cases<Scalar>(x, root);
+  check_root_accuracy<Packet, PacketTraits::HasCbrt>(pcbrt_functor(), x, root, budget);
+  x.clear();
+  root.clear();
+  rcbrt_reference_cases<Scalar>(x, root);
+  check_root_accuracy<Packet, PacketTraits::HasRcbrt>(prcbrt_functor(), x, root, budget);
+}
+
+// A distance of one ulp from the correctly rounded float hides an inexact last step of prcbrt, so bound the error
+// itself. Over every float in [1/8, 1) it is at most 0.536 ulp where pmadd is fused and 0.841 ulp elsewhere.
+template <
+    typename Scalar, typename Packet,
+    std::enable_if_t<!std::is_same<Scalar, float>::value || !bool(internal::packet_traits<Scalar>::HasRcbrt), int> = 0>
+void packetmath_rcbrt_float_error() {}
+
+template <
+    typename Scalar, typename Packet,
+    std::enable_if_t<std::is_same<Scalar, float>::value&& bool(internal::packet_traits<Scalar>::HasRcbrt), int> = 0>
+void packetmath_rcbrt_float_error() {
+  const test::packet_helper<true, Packet> h;
+  const int PacketSize = internal::unpacket_traits<Packet>::size;
+  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
+  float input[static_cast<std::size_t>(PacketSize)];
+  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
+  float output[static_cast<std::size_t>(PacketSize)];
+  // The roots are in (1, 2], where one ulp is epsilon.
+  const double bound = (internal::is_fused_madd<Packet>::value ? 0.54 : 0.85) * double(NumTraits<float>::epsilon());
+  const numext::uint32_t last = numext::bit_cast<numext::uint32_t>(1.0f);
+  numext::uint32_t bits = numext::bit_cast<numext::uint32_t>(0.125f);
+  while (bits < last) {
+    for (int i = 0; i < PacketSize; ++i, bits += 509) input[i] = numext::bit_cast<float>(bits);
+    h.store(output, internal::prcbrt(h.load(input)));
+    for (int i = 0; i < PacketSize; ++i) {
+      const double root = 1.0 / std::cbrt(static_cast<double>(input[i]));
+      VERIFY(std::abs(static_cast<double>(output[i]) - root) <= bound);
+    }
+  }
+}
+
+// prcbrt over every encoding of a 16-bit scalar, computed in float and rounded once.
+template <typename Scalar, typename Packet,
+          std::enable_if_t<sizeof(Scalar) != 2 || !bool(internal::packet_traits<Scalar>::HasRcbrt), int> = 0>
+void packetmath_rcbrt_exhaustive() {}
+
+template <typename Scalar, typename Packet,
+          std::enable_if_t<sizeof(Scalar) == 2 && bool(internal::packet_traits<Scalar>::HasRcbrt), int> = 0>
+void packetmath_rcbrt_exhaustive() {
+  const test::packet_helper<true, Packet> h;
+  const int PacketSize = internal::unpacket_traits<Packet>::size;
+  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
+  Scalar input[static_cast<std::size_t>(PacketSize)];
+  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
+  Scalar output[static_cast<std::size_t>(PacketSize)];
+  for (int first = 0; first < 65536; first += PacketSize) {
+    for (int i = 0; i < PacketSize; ++i) {
+      input[i] = numext::bit_cast<Scalar>(static_cast<numext::uint16_t>(first + i));
+    }
+    h.store(output, internal::prcbrt(h.load(input)));
+    for (int i = 0; i < PacketSize; ++i) {
+      if ((numext::isnan)(input[i])) {
+        VERIFY((numext::isnan)(output[i]));
+        continue;
+      }
+      const double root = 1.0 / std::cbrt(static_cast<double>(static_cast<float>(input[i])));
+      const Scalar expected = static_cast<Scalar>(static_cast<float>(root));
+      VERIFY_IS_EQUAL(numext::bit_cast<numext::uint16_t>(output[i]), numext::bit_cast<numext::uint16_t>(expected));
+    }
+  }
+}
+
+// pcbrt and prcbrt select the results of zero, infinite and NaN lanes and scale subnormal lanes on a branch that the
+// whole packet takes. Each lane of a packet that mixes such lanes with regular ones, or with each other, must get its
+// own root. Every finite input is m^3 * 2^(3k), whose cube root m * 2^k is exact.
+template <typename Scalar, typename Packet, bool Reciprocal, bool Enabled, std::enable_if_t<!Enabled, int> = 0>
 void packetmath_cbrt_mixed_lanes() {}
 
-template <typename Scalar, typename Packet, std::enable_if_t<bool(internal::packet_traits<Scalar>::HasCbrt), int> = 0>
+template <typename Scalar, typename Packet, bool Reciprocal, bool Enabled, std::enable_if_t<Enabled, int> = 0>
 void packetmath_cbrt_mixed_lanes() {
-  using Case = std::pair<Scalar, Scalar>;  // an input and its cube root
+  using Case = std::pair<Scalar, Scalar>;  // an input and its root
+  const std::conditional_t<Reciprocal, prcbrt_functor, pcbrt_functor> fun;
   const test::packet_helper<true, Packet> h;
   const int PacketSize = internal::unpacket_traits<Packet>::size;
   EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
@@ -1504,7 +1618,8 @@ void packetmath_cbrt_mixed_lanes() {
   EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment)
   Scalar ref[static_cast<std::size_t>(PacketSize)];
   const auto cube = [](int m, int k) {
-    return Case(std::ldexp(Scalar(m) * Scalar(m) * Scalar(m), 3 * k), std::ldexp(Scalar(m), k));
+    const Scalar root = std::ldexp(Scalar(m), k);
+    return Case(std::ldexp(Scalar(m) * Scalar(m) * Scalar(m), 3 * k), Reciprocal ? Scalar(1) / root : root);
   };
 
   std::vector<Case> regular;
@@ -1513,8 +1628,8 @@ void packetmath_cbrt_mixed_lanes() {
     regular.push_back((i % 2 == 0) ? c : Case(-c.first, -c.second));
   }
 
-  std::vector<Case> special{Case(Scalar(0), Scalar(0))};
-#if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
+  const Scalar inf = std::numeric_limits<Scalar>::infinity();
+  std::vector<Case> special{Case(Scalar(0), Reciprocal ? inf : Scalar(0))};
   EIGEN_IF_CONSTEXPR (std::numeric_limits<Scalar>::has_denorm == std::denorm_present) {
     // The smallest subnormal 2^(3k), and the largest subnormal m^3 * 2^(3k) for that k, which fills the significand.
     constexpr int kDigits = std::numeric_limits<Scalar>::digits;
@@ -1526,15 +1641,14 @@ void packetmath_cbrt_mixed_lanes() {
     special.push_back(cube(1, kMinK));
     special.push_back(cube(m, kMinK));
   }
-#endif
-  special.emplace_back(std::numeric_limits<Scalar>::infinity(), std::numeric_limits<Scalar>::infinity());
+  special.emplace_back(inf, Reciprocal ? Scalar(0) : inf);
   special.emplace_back(std::numeric_limits<Scalar>::quiet_NaN(), std::numeric_limits<Scalar>::quiet_NaN());
   for (size_t i = 0, count = special.size(); i < count; ++i) {
     special.emplace_back(-special[i].first, -special[i].second);
   }
 
   const auto check = [&]() {
-    h.store(data2, internal::pcbrt(h.load(data1)));
+    h.store(data2, fun(h.load(data1)));
     for (int i = 0; i < PacketSize; ++i) {
       if ((numext::isnan)(ref[i])) {
         VERIFY((numext::isnan)(data2[i]));
@@ -1543,7 +1657,7 @@ void packetmath_cbrt_mixed_lanes() {
         VERIFY(((numext::signbit)(data2[i]) == Scalar(0)) == ((numext::signbit)(ref[i]) == Scalar(0)));
       } else {
         // The budget of packetmath_cbrt_accuracy.
-        VERIFY(test::areWithinUlps(&ref[i], &data2[i], 1, 1) && "pcbrt");
+        VERIFY(test::areWithinUlps(&ref[i], &data2[i], 1, 1));
       }
     }
   };
@@ -1968,7 +2082,13 @@ void packetmath_real() {
   EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar ref[static_cast<std::size_t>(PacketSize * 4)] = {};
 
   if (g_first_pass) packetmath_cbrt_accuracy<Scalar, Packet>();
-  if (g_first_pass) packetmath_cbrt_mixed_lanes<Scalar, Packet>();
+  if (g_first_pass) packetmath_cbrt_mixed_lanes<Scalar, Packet, /*Reciprocal=*/false, PacketTraits::HasCbrt>();
+  if (g_first_pass) {
+    packetmath_cbrt_mixed_lanes<Scalar, Packet, /*Reciprocal=*/true,
+                                PacketTraits::HasRcbrt && std::is_floating_point<Scalar>::value>();
+  }
+  if (g_first_pass) packetmath_rcbrt_exhaustive<Scalar, Packet>();
+  if (g_first_pass) packetmath_rcbrt_float_error<Scalar, Packet>();
   if (g_first_pass) packetmath_expm1_accuracy<Scalar, Packet>();
   if (g_first_pass) packetmath_hyperbolic_accuracy<Scalar, Packet>();
   if (g_first_pass) {
@@ -2681,6 +2801,7 @@ std::enable_if_t<Cond, void> run_ieee_cases(const FunctorT& fun) {
 CREATE_TESTER(sqrt_fun, internal::psqrt, numext::sqrt);
 CREATE_TESTER(rsqrt_fun, internal::prsqrt, numext::rsqrt);
 CREATE_TESTER(cbrt_fun, internal::pcbrt, numext::cbrt);
+CREATE_TESTER(rcbrt_fun, internal::prcbrt, numext::rcbrt);
 CREATE_TESTER(exp_fun, internal::pexp, numext::exp);
 CREATE_TESTER(exp2_fun, internal::pexp2, numext::exp2);
 CREATE_TESTER(log_fun, internal::plog, numext::log);
@@ -2711,6 +2832,7 @@ std::enable_if_t<!NumTraits<Scalar>::IsComplex, void> packetmath_ieee_special_va
   run_ieee_cases<PacketTraits::HasRsqrt, Scalar, Packet,
                  !(EIGEN_ARCH_i386_OR_x86_64 && std::is_same<Scalar, float>::value)>(rsqrt_fun());
   run_ieee_cases<PacketTraits::HasCbrt, Scalar, Packet>(cbrt_fun());
+  run_ieee_cases<PacketTraits::HasRcbrt, Scalar, Packet>(rcbrt_fun());
   run_ieee_cases<PacketTraits::HasExp, Scalar, Packet>(exp_fun());
   run_ieee_cases<PacketTraits::HasExp, Scalar, Packet>(exp2_fun());
   run_ieee_cases<PacketTraits::HasLog, Scalar, Packet>(log_fun());
