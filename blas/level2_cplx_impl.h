@@ -244,7 +244,8 @@ EIGEN_BLAS_FUNC(hpr2)
 EIGEN_BLAS_FUNC(her)
 (char *uplo, EIGEN_BLAS_INT *n, RealScalar *palpha, RealScalar *px, EIGEN_BLAS_INT *incx, RealScalar *pa,
  EIGEN_BLAS_INT *lda) {
-  using functype = void (*)(Eigen::Index, Scalar *, Eigen::Index, const Scalar *, const Scalar *, const Scalar &);
+  using functype = void (*)(Eigen::Index, Scalar *, Eigen::Index, const Scalar *, const Scalar *,
+                            Eigen::internal::selfadjoint_rank1_alpha_t<Scalar>);
   static const functype func[2] = {
       // array index: UP
       (Eigen::selfadjoint_rank1_update<Scalar, Eigen::Index, Eigen::ColMajor, Eigen::Upper, false, Conj>::run),

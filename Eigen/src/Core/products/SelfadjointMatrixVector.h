@@ -88,10 +88,10 @@ selfadjoint_matrix_vector_product<Scalar, Index, StorageOrder, UpLo, ConjugateLh
       Scalar t1 = cjAlpha * rhs[j + 1];
       Scalar t2 = cjAlpha * rhs[j + 2];
       Scalar t3 = cjAlpha * rhs[j + 3];
-      Packet ptmp0 = pset1<Packet>(t0);
-      Packet ptmp1 = pset1<Packet>(t1);
-      Packet ptmp2 = pset1<Packet>(t2);
-      Packet ptmp3 = pset1<Packet>(t3);
+      Packet ptmp0 = pset1_computed<Packet>(t0);
+      Packet ptmp1 = pset1_computed<Packet>(t1);
+      Packet ptmp2 = pset1_computed<Packet>(t2);
+      Packet ptmp3 = pset1_computed<Packet>(t3);
 
       Scalar t4(0), t5(0), t6(0), t7(0);
       Packet ptmp4 = pzero(Packet{});
@@ -199,9 +199,9 @@ selfadjoint_matrix_vector_product<Scalar, Index, StorageOrder, UpLo, ConjugateLh
       const Scalar* EIGEN_RESTRICT A1 = lhs + (j + 1) * lhsStride;
 
       Scalar t0 = cjAlpha * rhs[j];
-      Packet ptmp0 = pset1<Packet>(t0);
+      Packet ptmp0 = pset1_computed<Packet>(t0);
       Scalar t1 = cjAlpha * rhs[j + 1];
-      Packet ptmp1 = pset1<Packet>(t1);
+      Packet ptmp1 = pset1_computed<Packet>(t1);
 
       Scalar t2(0);
       Packet ptmp2 = pzero(Packet{});
@@ -268,7 +268,7 @@ selfadjoint_matrix_vector_product<Scalar, Index, StorageOrder, UpLo, ConjugateLh
 
       Scalar t1 = cjAlpha * rhs[j];
       Scalar t2(0);
-      Packet ptmp1 = pset1<Packet>(t1);
+      Packet ptmp1 = pset1_computed<Packet>(t1);
       Packet ptmp2 = pzero(Packet{});
 
       res[j] += cjd.pmul(numext::real(A0[j]), t1);

@@ -60,5 +60,9 @@ BENCHMARK(BM_SYMV_Lower<float>) SYMV_SIZES ->Name("SYMV_Lower_float");
 BENCHMARK(BM_SYMV_Lower<double>) SYMV_SIZES ->Name("SYMV_Lower_double");
 BENCHMARK(BM_SYMV_Upper<float>) SYMV_SIZES ->Name("SYMV_Upper_float");
 BENCHMARK(BM_SYMV_Upper<double>) SYMV_SIZES ->Name("SYMV_Upper_double");
+BENCHMARK(BM_SYMV_Lower<std::complex<float>>) SYMV_SIZES ->Name("SYMV_Lower_complex_float");
+BENCHMARK(BM_SYMV_Lower<std::complex<double>>) SYMV_SIZES ->Name("SYMV_Lower_complex_double");
+BENCHMARK(BM_SYMV_Upper<std::complex<float>>) SYMV_SIZES ->Name("SYMV_Upper_complex_float");
+BENCHMARK(BM_SYMV_Upper<std::complex<double>>) SYMV_SIZES ->Name("SYMV_Upper_complex_double");
 #undef SYMV_SIZES
 // clang-format on

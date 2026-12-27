@@ -491,10 +491,10 @@ EIGEN_STRONG_INLINE void trsmKernelR<Scalar, Index, Mode, Conjugate, TriStorageO
         Scalar b1 = conj(rhs(col0 + 1, j));
         Scalar b2 = conj(rhs(col0 + 2, j));
         Scalar b3 = conj(rhs(col0 + 3, j));
-        Packet neg_pb0 = pset1<Packet>(-b0);
-        Packet neg_pb1 = pset1<Packet>(-b1);
-        Packet neg_pb2 = pset1<Packet>(-b2);
-        Packet neg_pb3 = pset1<Packet>(-b3);
+        Packet neg_pb0 = pset1_computed<Packet>(-b0);
+        Packet neg_pb1 = pset1_computed<Packet>(-b1);
+        Packet neg_pb2 = pset1_computed<Packet>(-b2);
+        Packet neg_pb3 = pset1_computed<Packet>(-b3);
         typename LhsMapper::LinearMapper a0 = lhs.getLinearMapper(0, col0);
         typename LhsMapper::LinearMapper a1 = lhs.getLinearMapper(0, col0 + 1);
         typename LhsMapper::LinearMapper a2 = lhs.getLinearMapper(0, col0 + 2);
@@ -516,7 +516,7 @@ EIGEN_STRONG_INLINE void trsmKernelR<Scalar, Index, Mode, Conjugate, TriStorageO
       for (; k3 < k; ++k3) {
         Scalar b = conj(rhs(IsLower ? j + 1 + k3 : k3, j));
         typename LhsMapper::LinearMapper a = lhs.getLinearMapper(0, IsLower ? j + 1 + k3 : k3);
-        Packet neg_pb = pset1<Packet>(-b);
+        Packet neg_pb = pset1_computed<Packet>(-b);
         Index i = 0;
         for (; i + PS <= otherSize; i += PS) {
           Packet pr = r.template loadPacket<Packet>(i);

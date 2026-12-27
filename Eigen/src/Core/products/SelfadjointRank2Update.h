@@ -42,10 +42,10 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Lower> {
       Scalar s1u = cAlpha * numext::conj(u[j + 1]);
       Scalar s1v = alpha * numext::conj(v[j + 1]);
 
-      Packet ps0u = pset1<Packet>(s0u);
-      Packet ps0v = pset1<Packet>(s0v);
-      Packet ps1u = pset1<Packet>(s1u);
-      Packet ps1v = pset1<Packet>(s1v);
+      Packet ps0u = pset1_computed<Packet>(s0u);
+      Packet ps0v = pset1_computed<Packet>(s0v);
+      Packet ps1u = pset1_computed<Packet>(s1u);
+      Packet ps1v = pset1_computed<Packet>(s1v);
 
       Scalar* EIGEN_RESTRICT col0 = mat + stride * j + j;
       Scalar* EIGEN_RESTRICT col1 = mat + stride * (j + 1) + (j + 1);
@@ -86,8 +86,8 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Lower> {
     if (j < size) {
       Scalar su = cAlpha * numext::conj(u[j]);
       Scalar sv = alpha * numext::conj(v[j]);
-      Packet psu = pset1<Packet>(su);
-      Packet psv = pset1<Packet>(sv);
+      Packet psu = pset1_computed<Packet>(su);
+      Packet psv = pset1_computed<Packet>(sv);
 
       Scalar* EIGEN_RESTRICT dst = mat + stride * j + j;
       const Scalar* EIGEN_RESTRICT up = u + j;
@@ -127,10 +127,10 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Upper> {
       Scalar s1u = cAlpha * numext::conj(u[j + 1]);
       Scalar s1v = alpha * numext::conj(v[j + 1]);
 
-      Packet ps0u = pset1<Packet>(s0u);
-      Packet ps0v = pset1<Packet>(s0v);
-      Packet ps1u = pset1<Packet>(s1u);
-      Packet ps1v = pset1<Packet>(s1v);
+      Packet ps0u = pset1_computed<Packet>(s0u);
+      Packet ps0v = pset1_computed<Packet>(s0v);
+      Packet ps1u = pset1_computed<Packet>(s1u);
+      Packet ps1v = pset1_computed<Packet>(s1v);
 
       Scalar* EIGEN_RESTRICT col0 = mat + stride * j;
       Scalar* EIGEN_RESTRICT col1 = mat + stride * (j + 1);
@@ -166,8 +166,8 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Upper> {
     if (j < size) {
       Scalar su = cAlpha * numext::conj(u[j]);
       Scalar sv = alpha * numext::conj(v[j]);
-      Packet psu = pset1<Packet>(su);
-      Packet psv = pset1<Packet>(sv);
+      Packet psu = pset1_computed<Packet>(su);
+      Packet psv = pset1_computed<Packet>(sv);
 
       Scalar* EIGEN_RESTRICT dst = mat + stride * j;
       Index len = j + 1;

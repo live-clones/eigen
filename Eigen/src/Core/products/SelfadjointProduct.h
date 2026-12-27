@@ -22,10 +22,16 @@
 
 namespace Eigen {
 
+namespace internal {
+// By value where a copy is trivial, so that the kernel does not read alpha again after each write to the matrix.
+template <typename Scalar>
+using selfadjoint_rank1_alpha_t = std::conditional_t<std::is_trivially_copyable<Scalar>::value, Scalar, const Scalar&>;
+}  // namespace internal
+
 template <typename Scalar, typename Index, int UpLo, bool ConjLhs, bool ConjRhs>
 struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs> {
   EIGEN_GCC15_NO_SLP static void run(Index size, Scalar* mat, Index stride, const Scalar* vecX, const Scalar* vecY,
-                                     const Scalar& alpha) {
+                                     internal::selfadjoint_rank1_alpha_t<Scalar> alpha) {
     using Packet = typename internal::packet_traits<Scalar>::type;
     const Index PacketSize = internal::unpacket_traits<Packet>::size;
 
@@ -38,8 +44,8 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
     for (; j + 1 < size; j += 2) {
       Scalar s0 = alpha * cjy(vecY[j]);
       Scalar s1 = alpha * cjy(vecY[j + 1]);
-      Packet ps0 = internal::pset1<Packet>(s0);
-      Packet ps1 = internal::pset1<Packet>(s1);
+      Packet ps0 = internal::pset1_computed<Packet>(s0);
+      Packet ps1 = internal::pset1_computed<Packet>(s1);
 
       EIGEN_IF_CONSTEXPR (UpLo == Lower) {
         Scalar* EIGEN_RESTRICT col0 = mat + stride * j + j;
@@ -107,7 +113,7 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
     // Handle last column if size is odd
     if (j < size) {
       Scalar s = alpha * cjy(vecY[j]);
-      Packet ps = internal::pset1<Packet>(s);
+      Packet ps = internal::pset1_computed<Packet>(s);
       Index start = UpLo == Lower ? j : 0;
       Index len = UpLo == Lower ? size - j : j + 1;
       Scalar* EIGEN_RESTRICT dst = mat + stride * j + start;
@@ -130,7 +136,8 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
 
 template <typename Scalar, typename Index, int UpLo, bool ConjLhs, bool ConjRhs>
 struct selfadjoint_rank1_update<Scalar, Index, RowMajor, UpLo, ConjLhs, ConjRhs> {
-  static void run(Index size, Scalar* mat, Index stride, const Scalar* vecX, const Scalar* vecY, const Scalar& alpha) {
+  static void run(Index size, Scalar* mat, Index stride, const Scalar* vecX, const Scalar* vecY,
+                  internal::selfadjoint_rank1_alpha_t<Scalar> alpha) {
     selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo == Lower ? Upper : Lower, ConjRhs, ConjLhs>::run(
         size, mat, stride, vecY, vecX, alpha);
   }

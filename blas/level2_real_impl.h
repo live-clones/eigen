@@ -65,7 +65,8 @@ EIGEN_BLAS_FUNC(symv)
 EIGEN_BLAS_FUNC(syr)
 (const char *uplo, const EIGEN_BLAS_INT *n, const RealScalar *palpha, const RealScalar *px, const EIGEN_BLAS_INT *incx,
  RealScalar *pc, const EIGEN_BLAS_INT *ldc) {
-  using functype = void (*)(Eigen::Index, Scalar *, Eigen::Index, const Scalar *, const Scalar *, const Scalar &);
+  using functype = void (*)(Eigen::Index, Scalar *, Eigen::Index, const Scalar *, const Scalar *,
+                            Eigen::internal::selfadjoint_rank1_alpha_t<Scalar>);
   using Eigen::ColMajor;
   using Eigen::Lower;
   using Eigen::Upper;

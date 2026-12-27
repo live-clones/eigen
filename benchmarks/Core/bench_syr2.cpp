@@ -59,5 +59,9 @@ BENCHMARK(BM_SYR2_Lower<float>) SYR2_SIZES ->Name("SYR2_Lower_float");
 BENCHMARK(BM_SYR2_Lower<double>) SYR2_SIZES ->Name("SYR2_Lower_double");
 BENCHMARK(BM_SYR2_Upper<float>) SYR2_SIZES ->Name("SYR2_Upper_float");
 BENCHMARK(BM_SYR2_Upper<double>) SYR2_SIZES ->Name("SYR2_Upper_double");
+BENCHMARK(BM_SYR2_Lower<std::complex<float>>) SYR2_SIZES ->Name("SYR2_Lower_complex_float");
+BENCHMARK(BM_SYR2_Lower<std::complex<double>>) SYR2_SIZES ->Name("SYR2_Lower_complex_double");
+BENCHMARK(BM_SYR2_Upper<std::complex<float>>) SYR2_SIZES ->Name("SYR2_Upper_complex_float");
+BENCHMARK(BM_SYR2_Upper<std::complex<double>>) SYR2_SIZES ->Name("SYR2_Upper_complex_double");
 #undef SYR2_SIZES
 // clang-format on
