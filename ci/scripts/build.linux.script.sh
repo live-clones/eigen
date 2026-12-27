@@ -178,7 +178,7 @@ if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
       exit 1
     fi
   done
-  if [[ $(cat "${selection_dir}/changes.json") != "[]" ]]; then
+  if ! grep -qxF '[]' "${selection_dir}/changes.json"; then
     mkdir -p .cmake/api/v1/query
     touch .cmake/api/v1/query/codemodel-v2
     selection_args=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
@@ -211,14 +211,15 @@ if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
   else
     cp "${selection_dir}/ctest_regex.txt" affected-regex.txt
   fi
+  # No xtrace from here until the targets are built: it would print the list,
+  # which can name more than 1000 targets, at every use.
+  { set +x; } 2>/dev/null
   requested=$(cat "${target_file}")
   if [[ "${requested}" == "NONE" ]]; then
     echo "No tests are affected by this merge request; nothing to build."
     cd ${rootdir}
-    set +x
     return 0 2>/dev/null || exit 0
   else
-    { set +x; } 2>/dev/null
     # The runner sources this script under `set -eo pipefail`, so every command
     # substitution below has to end in a success status: a failed ninja, or a
     # grep that legitimately counts zero lines, would otherwise abandon the job
@@ -244,11 +245,9 @@ if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
     if [[ -n "${unconfigured}" ]]; then
       echo "Not configured in this build: $(echo "${unconfigured}" | tr '\n' ' ')"
     fi
-    set -x
     if [[ -z "${selected_targets}" ]]; then
       echo "None of the affected tests exist in this configuration; nothing to build."
       cd ${rootdir}
-      set +x
       return 0 2>/dev/null || exit 0
     fi
     EIGEN_CI_BUILD_TARGET=$(echo "${selected_targets}" | tr '\n' ' ')
@@ -277,12 +276,32 @@ fallback_jobs="-j${EIGEN_CI_FALLBACK_JOBS:-2}"
 # "killed" about columns.  build.windows.script.ps1 uses the same one.
 memory_failure_pattern='Killed|signal 9|[Oo]ut of memory|[Mm]emory exhausted|[Mm]emory allocation failure|[Cc]annot allocate memory|out of heap space|paging file is too small|C1002|C1060|C1076|C3859|LNK1102'
 memory_exhausted=false
+# Shows every 100th progress line of ninja, the last one, and each one that
+# compiler output follows.  Not awk: mawk reads its input in large blocks, so
+# output would show late, and not at all in a job that is cancelled.
+thin_progress() {
+  { set +x; } 2>/dev/null
+  local line held="" n=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    if [[ "${line}" =~ ^\[[0-9]+/[0-9]+\]" " ]]; then
+      held=${line}
+      n=$((n + 1))
+      (( n % 100 == 1 )) || continue
+      printf '%s\n' "${line}"
+    else
+      [[ -z "${held}" ]] || printf '%s\n' "${held}"
+      printf '%s\n' "${line}"
+    fi
+    held=""
+  done
+  [[ -z "${held}" ]] || printf '%s\n' "${held}"
+}
 halving_build() {
   local j=${start_jobs} rc=1 log
   memory_exhausted=false
   log=$(mktemp)
   while (( j > 0 )); do
-    "$@" "${j}" 2>&1 | tee "${log}"
+    "$@" "${j}" 2>&1 | tee "${log}" | thin_progress
     rc=${PIPESTATUS[0]}
     (( rc == 0 )) && break
     grep -qE "${memory_failure_pattern}" "${log}" || break
@@ -396,7 +415,6 @@ expand_to_leaves() {
 
 deps=""
 if [[ -n "${selected_targets}" ]] && command -v ninja >/dev/null 2>&1; then
-  { set +x; } 2>/dev/null
   deps=$(expand_to_leaves "${selected_targets}")
 # The meta-target path below quotes EIGEN_CI_BUILD_TARGET into `ninja -t query`,
 # so a space-separated list (the SME cross-build's product_* targets) would go in

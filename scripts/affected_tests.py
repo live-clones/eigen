@@ -571,12 +571,8 @@ def main(argv=None):
     if selection.mode == "error":
         return 1
     if selection.mode == "targets":
-        print("  %d targets: %s" % (len(selection.targets),
-                                    " ".join(sorted(selection.targets))), file=sys.stderr)
-        if selection.ctest_names:
-            print("  %d CTest-only: %s" % (len(selection.ctest_names),
-                                           " ".join(sorted(selection.ctest_names))),
-                  file=sys.stderr)
+        print("  %d targets, %d CTest-only tests" % (len(selection.targets), len(selection.ctest_names)),
+              file=sys.stderr)
 
     if args.output_dir:
         os.makedirs(args.output_dir, exist_ok=True)

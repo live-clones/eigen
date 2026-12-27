@@ -330,9 +330,24 @@ try {
   # Same pattern as build.linux.script.sh.
   $memory_failure_pattern = 'Killed|signal 9|[Oo]ut of memory|[Mm]emory exhausted|[Mm]emory allocation failure|[Cc]annot allocate memory|out of heap space|paging file is too small|C1002|C1060|C1076|C3859|LNK1102'
   $build_log = New-TemporaryFile
+  # Shows every 100th progress line of ninja, the last one, and each one that
+  # compiler output follows.
+  function Select-Progress {
+    begin { $count = 0; $held = $null }
+    process {
+      if ("$_" -match '^\[\d+/\d+\] ') {
+        $held = $_
+        if ($count++ % 100 -eq 0) { $held; $held = $null }
+      } else {
+        if ($null -ne $held) { $held; $held = $null }
+        $_
+      }
+    }
+    end { if ($null -ne $held) { $held } }
+  }
   while ($jobs -gt 0) {
     # Write-Host, not the pipeline's output, which the runner holds back until the script ends.
-    cmake --build . ${target} -- -k0 "-j$jobs" 2>&1 | Tee-Object -FilePath $build_log | Write-Host
+    cmake --build . ${target} -- -k0 "-j$jobs" 2>&1 | Tee-Object -FilePath $build_log | Select-Progress | Write-Host
     $success = $LASTEXITCODE
     if ($success -eq 0) { break }
     if (-Not (Select-String -Path $build_log -Quiet -CaseSensitive -Pattern $memory_failure_pattern)) { break }

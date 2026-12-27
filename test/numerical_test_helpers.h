@@ -358,10 +358,52 @@ bool test_isCwiseApprox(const SparseMatrixBase<Derived1>& m1, const SparseMatrix
 }
 
 template <typename T, typename U>
+void print_operands(std::ostream& s, const T& actual, const U& expected, bool expect_equal) {
+  s << "\n    actual   = " << actual << "\n    expected " << (expect_equal ? "= " : "!=") << expected << "\n\n";
+}
+
+template <typename T, typename U>
+using are_dense = internal::bool_constant<std::is_base_of<DenseBase<T>, T>::value &&  //
+                                          std::is_base_of<DenseBase<U>, U>::value>;
+
+// Prints the operands of a failed test_is_equal. Dense operands with more than 8 rows or columns are cut to the 8 x 8
+// block around the first mismatch in column-major order: a CI log keeps the output of every failed test.
+template <typename T, typename U, std::enable_if_t<!are_dense<T, U>::value, int> = 0>
+void print_comparison(std::ostream& s, const T& actual, const U& expected, bool expect_equal) {
+  print_operands(s, actual, expected, expect_equal);
+}
+
+template <typename T, typename U, std::enable_if_t<are_dense<T, U>::value, int> = 0>
+void print_comparison(std::ostream& s, const T& actual, const U& expected, bool expect_equal) {
+  const Matrix<typename T::Scalar, Dynamic, Dynamic> a = actual.matrix();
+  const Matrix<typename U::Scalar, Dynamic, Dynamic> b = expected.matrix();
+  Index mismatches = 0, row = 0, col = 0;
+  for (Index j = 0; j < a.cols(); ++j) {
+    for (Index i = 0; i < a.rows(); ++i) {
+      if (numext::equal_strict(a(i, j), b(i, j))) continue;
+      if (mismatches++ == 0) {
+        row = i;
+        col = j;
+      }
+    }
+  }
+  const Index max_size = 8;
+  const Index rows = numext::mini(a.rows(), max_size), cols = numext::mini(a.cols(), max_size);
+  const Index first_row = numext::maxi(Index(0), numext::mini(row - max_size / 2, a.rows() - rows));
+  const Index first_col = numext::maxi(Index(0), numext::mini(col - max_size / 2, a.cols() - cols));
+  if (rows < a.rows() || cols < a.cols()) {
+    s << "\n    " << mismatches << " of " << a.size() << " coefficients differ";
+    if (mismatches > 0) s << ", the first at (" << row << ", " << col << ")";
+    s << ". Showing the " << rows << " x " << cols << " block at (" << first_row << ", " << first_col << ") of "
+      << a.rows() << " x " << a.cols() << ":";
+  }
+  print_operands(s, a.block(first_row, first_col, rows, cols), b.block(first_row, first_col, rows, cols), expect_equal);
+}
+
+template <typename T, typename U>
 bool test_is_equal(const T& actual, const U& expected, bool expect_equal) {
   if (numext::equal_strict(actual, expected) == expect_equal) return true;
-  // false:
-  std::cerr << "\n    actual   = " << actual << "\n    expected " << (expect_equal ? "= " : "!=") << expected << "\n\n";
+  print_comparison(std::cerr, actual, expected, expect_equal);
   return false;
 }
 

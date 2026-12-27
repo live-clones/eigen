@@ -26,7 +26,8 @@ export NPROC=`nproc`
 echo "arch=$ARCH, target=${EIGEN_CI_TARGET_ARCH}"
 echo "Processors: ${NPROC}"
 echo "CI Variables:"
-export | grep EIGEN | grep -v "CACHE_TOKEN"
+# Match the name only: the description of a merge request can mention EIGEN_ too.
+export | grep "^declare -x EIGEN" | grep -v "CACHE_TOKEN"
 
 # Set noninteractive, otherwise tzdata may be installed and prompt for a
 # geographical region.

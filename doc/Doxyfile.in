@@ -50,6 +50,7 @@ GENERATE_TESTLIST      = NO
 MAX_INITIALIZER_LINES  = 0
 SHOW_NAMESPACES        = NO
 LAYOUT_FILE            = ${Eigen_BINARY_DIR}/doc${EIGEN_DOXY_OUTPUT_DIRECTORY_SUFFIX}/eigendoxy_layout.xml
+QUIET                  = YES
 WARN_IF_UNDOCUMENTED   = NO
 INPUT                  = ${EIGEN_DOXY_INPUT}
 FILE_PATTERNS          = *

@@ -20,11 +20,13 @@ if [[ -n "${EIGEN_CI_CTEST_REGEX_FILE}" ]]; then
     echo "Refusing to guess a test filter." >&2
     exit 1
   fi
+  # No xtrace from here on: it would print the filter, which can name every test,
+  # at every use.
+  { set +x; } 2>/dev/null
   selection=$(cat "${regex_file}")
   case "${selection}" in
     NONE)
       echo "No tests are affected by this merge request; nothing to run."
-      set +x
       return 0 2>/dev/null || exit 0
       ;;
     ALL)
