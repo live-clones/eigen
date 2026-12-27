@@ -1330,6 +1330,30 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_exactly_zero_no_flush_impl(const S
   return is_zero_magnitude_bits<Scalar>(binary_floating_point_traits<Scalar>::magnitude(value));
 }
 
+// Classifies bits where it can: fast-math may assume that arithmetic results are finite.
+template <typename Real>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool is_finite_by_bits(Real value, true_type) {
+  using FloatTraits = binary_floating_point_traits<Real>;
+  EIGEN_FAST_MATH_CONSTANT_BARRIER(value);
+  return (FloatTraits::bits(value) & FloatTraits::kExponentMask) != FloatTraits::kExponentMask;
+}
+
+template <typename Real>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool is_finite_by_bits(const Real& value, false_type) {
+  return (isfinite_impl<Real>)(value);
+}
+
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool is_finite_by_bits(const Scalar& x) {
+  return is_finite_by_bits(x, has_iec559_binary_encoding<Scalar>());
+}
+
+template <typename T>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool is_finite_by_bits(const std::complex<T>& x) {
+  // Eagerly check both components so fast-math barriers do not force a branch between them.
+  return (int(is_finite_by_bits(numext::real(x))) & int(is_finite_by_bits(numext::imag(x)))) != 0;
+}
+
 // |x - y|, as the packet path computes it: abs keeps the +0 of (+0, -0) and the NaN of (inf, inf).
 template <typename T, bool IsInteger = NumTraits<T>::IsInteger,
           bool IsSignedIntegral = std::is_integral<T>::value && std::is_signed<T>::value>

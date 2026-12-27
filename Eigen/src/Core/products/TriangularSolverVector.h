@@ -69,30 +69,6 @@ struct trsv_panel_solve<Mode, Width, Width> {
   static EIGEN_ALWAYS_INLINE void run(const Tri&, Index, Scalar*, const diagonal_divider<Scalar>*) {}
 };
 
-// Classifies bits where it can: fast-math may assume that arithmetic results are finite.
-template <typename Real>
-EIGEN_ALWAYS_INLINE bool trsv_is_finite(Real value, true_type) {
-  using FloatTraits = binary_floating_point_traits<Real>;
-  EIGEN_FAST_MATH_CONSTANT_BARRIER(value);
-  return (FloatTraits::bits(value) & FloatTraits::kExponentMask) != FloatTraits::kExponentMask;
-}
-
-template <typename Real>
-EIGEN_ALWAYS_INLINE bool trsv_is_finite(const Real& value, false_type) {
-  return (numext::isfinite)(value);
-}
-
-template <typename Scalar>
-EIGEN_ALWAYS_INLINE bool trsv_is_finite(const Scalar& x) {
-  return trsv_is_finite(x, has_iec559_binary_encoding<Scalar>());
-}
-
-template <typename T>
-EIGEN_ALWAYS_INLINE bool trsv_is_finite(const std::complex<T>& x) {
-  // Eagerly check both components so fast-math barriers do not force a branch between them.
-  return (int(trsv_is_finite(numext::real(x))) & int(trsv_is_finite(numext::imag(x)))) != 0;
-}
-
 // Solves the panel in registers and returns true, unless a diagonal coefficient lacks a safe reciprocal or a
 // row-major panel overflows: then it returns false, leaving rhs untouched, and the caller solves the panel.
 template <int Mode, int Width, bool SafeDiagonal, typename Tri, typename Index, typename Scalar>
@@ -116,10 +92,10 @@ EIGEN_ALWAYS_INLINE bool trsv_solve_panel_in_registers(const Tri& tri, Index sta
   EIGEN_IF_CONSTEXPR (Tri::IsRowMajor) {
 #if (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || defined(_M_FP_FAST)
     bool finite = true;
-    for (int k = 0; k < Width; ++k) finite &= trsv_is_finite(x[k]);
+    for (int k = 0; k < Width; ++k) finite &= is_finite_by_bits(x[k]);
     if (!finite) return false;
 #else
-    if (!trsv_is_finite(x[(Mode & Lower) == Lower ? Width - 1 : 0])) return false;
+    if (!is_finite_by_bits(x[(Mode & Lower) == Lower ? Width - 1 : 0])) return false;
 #endif
   }
   for (int k = 0; k < Width; ++k) rhs[start + k] = x[k];

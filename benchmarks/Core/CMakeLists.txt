@@ -138,6 +138,7 @@ eigen_add_benchmark(bench_gemm_small_complex bench_gemm_small.cpp DEFINITIONS "S
 eigen_add_benchmark(bench_gemm_small_complex_double bench_gemm_small.cpp DEFINITIONS "SCALAR=std::complex<double>")
 eigen_add_benchmark(bench_symv bench_symv.cpp)
 eigen_add_benchmark(bench_trmv bench_trmv.cpp)
+eigen_add_benchmark(bench_one_column_product bench_one_column_product.cpp)
 eigen_add_benchmark(bench_syr bench_syr.cpp)
 eigen_add_benchmark(bench_syr2 bench_syr2.cpp)
 eigen_add_benchmark(bench_construction bench_construction.cpp)

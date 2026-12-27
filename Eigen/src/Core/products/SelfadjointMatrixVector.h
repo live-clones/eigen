@@ -325,14 +325,13 @@ struct selfadjoint_product_impl<Lhs, LhsMode, false, Rhs, 0, true> {
 
   using RhsBlasTraits = internal::blas_traits<Rhs>;
   using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
-  using ActualRhsTypeCleaned = internal::remove_all_t<ActualRhsType>;
 
   enum { LhsUpLo = LhsMode & (Upper | Lower) };
 
   // Verify that the Rhs is a vector in the correct orientation.
   // Otherwise, we break the assumption that we are multiplying
   // MxN * Nx1.
-  static_assert(Rhs::ColsAtCompileTime == 1, "The RHS must be a column vector.");
+  static_assert(Rhs::ColsAtCompileTime == 1 || Rhs::ColsAtCompileTime == Dynamic, "The RHS must have one column.");
 
   template <typename Dest>
   static EIGEN_DEVICE_FUNC void run(Dest& dest, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha) {
@@ -352,7 +351,9 @@ struct selfadjoint_product_impl<Lhs, LhsMode, false, Rhs, 0, true> {
     Scalar actualAlpha = combine_scalar_factors(alpha, a_lhs, a_rhs);
 
     add_const_on_value_type_t<ActualLhsType> lhs = LhsBlasTraits::extract(a_lhs);
-    add_const_on_value_type_t<ActualRhsType> rhs = RhsBlasTraits::extract(a_rhs);
+    add_const_on_value_type_t<ActualRhsType> actualRhs = RhsBlasTraits::extract(a_rhs);
+    const auto& rhs = as_vector<Vertical>(actualRhs);
+    using ActualRhsTypeCleaned = internal::remove_all_t<decltype(rhs)>;
 
     // Empty product, return early.  Otherwise, we get `nullptr` use errors below when we try to access
     // coeffRef(0,0).

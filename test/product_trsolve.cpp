@@ -944,25 +944,25 @@ void trsolve_is_finite_values() {
   const Real finite_vals[] = {Real(0), Real(1), -Real(1), (std::numeric_limits<Real>::min)(),
                               (std::numeric_limits<Real>::max)()};
   for (const Real v : finite_vals) {
-    VERIFY(internal::trsv_is_finite(v));
-    VERIFY(internal::trsv_is_finite(Complex(v, Real(1))));
-    VERIFY(internal::trsv_is_finite(Complex(Real(1), v)));
+    VERIFY(internal::is_finite_by_bits(v));
+    VERIFY(internal::is_finite_by_bits(Complex(v, Real(1))));
+    VERIFY(internal::is_finite_by_bits(Complex(Real(1), v)));
   }
 #if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
   EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_infinity) {
     const Real inf = (std::numeric_limits<Real>::infinity)();
-    VERIFY(!internal::trsv_is_finite(inf));
-    VERIFY(!internal::trsv_is_finite(-inf));
-    VERIFY(!internal::trsv_is_finite(Complex(inf, Real(0))));
-    VERIFY(!internal::trsv_is_finite(Complex(Real(0), inf)));
-    VERIFY(!internal::trsv_is_finite(Complex(inf, -inf)));
+    VERIFY(!internal::is_finite_by_bits(inf));
+    VERIFY(!internal::is_finite_by_bits(-inf));
+    VERIFY(!internal::is_finite_by_bits(Complex(inf, Real(0))));
+    VERIFY(!internal::is_finite_by_bits(Complex(Real(0), inf)));
+    VERIFY(!internal::is_finite_by_bits(Complex(inf, -inf)));
   }
   EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_quiet_NaN) {
     const Real nan = (std::numeric_limits<Real>::quiet_NaN)();
-    VERIFY(!internal::trsv_is_finite(nan));
-    VERIFY(!internal::trsv_is_finite(Complex(nan, Real(1))));
-    VERIFY(!internal::trsv_is_finite(Complex(Real(1), nan)));
-    VERIFY(!internal::trsv_is_finite(Complex(nan, nan)));
+    VERIFY(!internal::is_finite_by_bits(nan));
+    VERIFY(!internal::is_finite_by_bits(Complex(nan, Real(1))));
+    VERIFY(!internal::is_finite_by_bits(Complex(Real(1), nan)));
+    VERIFY(!internal::is_finite_by_bits(Complex(nan, nan)));
   }
 #endif
 }

@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "product_one_column_helpers.h"
 
 template <typename MatrixType>
 void product_selfadjoint(const MatrixType& m) {
@@ -287,6 +288,73 @@ void product_selfadjoint_boundary_complex() {
   }
 }
 
+// selfadjointView<UpLo>() of `m` written out coefficient by coefficient.
+template <int UpLo, typename Derived>
+Matrix<typename Derived::Scalar, Dynamic, Dynamic> densify_selfadjoint(const MatrixBase<Derived>& m) {
+  using Scalar = typename Derived::Scalar;
+  Matrix<Scalar, Dynamic, Dynamic> dense(m.rows(), m.cols());
+  for (Index j = 0; j < m.cols(); ++j)
+    for (Index i = 0; i < m.rows(); ++i) {
+      if (i == j)
+        dense(i, j) = Scalar(numext::real(Scalar(m.coeff(i, i))));
+      else if ((UpLo == Lower) == (i > j))
+        dense(i, j) = m.coeff(i, j);
+      else
+        dense(i, j) = numext::conj(Scalar(m.coeff(j, i)));
+    }
+  return dense;
+}
+
+template <int UpLo, typename MatrixType>
+void selfadjoint_one_column(const MatrixType& a) {
+  using Scalar = typename MatrixType::Scalar;
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar s = internal::random<Scalar>();
+  check_one_column_products(a.template selfadjointView<UpLo>(), densify_selfadjoint<UpLo>(a));
+  check_one_column_products(a.conjugate().template selfadjointView<UpLo>(), densify_selfadjoint<UpLo>(a.conjugate()));
+  check_one_column_products(a.adjoint().template selfadjointView<UpLo>(), densify_selfadjoint<UpLo>(a.adjoint()));
+  // The scalar factor applies to both triangles, not to the stored one and its conjugate.
+  check_one_column_products((s * a).template selfadjointView<UpLo>(), Dense(s * densify_selfadjoint<UpLo>(a)));
+  check_one_column_products((-a).template selfadjointView<UpLo>(), densify_selfadjoint<UpLo>(-a));
+}
+
+// One triangle per part, to bound the memory needed to compile each.
+template <typename Scalar, int UpLo>
+void selfadjoint_one_column_sizes() {
+  for (Index n : {0, 1, 2, 3, 7, 8, 9, 16, 17, 33, 129}) {
+    const Matrix<Scalar, Dynamic, Dynamic> a = Matrix<Scalar, Dynamic, Dynamic>::Random(n, n);
+    const Matrix<Scalar, Dynamic, Dynamic, RowMajor> b = a;
+    selfadjoint_one_column<UpLo>(a);
+    selfadjoint_one_column<UpLo>(b);
+  }
+}
+
+void selfadjoint_one_column_real_view_destination() {
+  for (Index size : {0, 40}) {
+    const MatrixXd a = MatrixXd::Random(size, size);
+    check_one_column_real_view(a.selfadjointView<Lower>(), densify_selfadjoint<Lower>(a));
+    check_one_column_real_view(a.selfadjointView<Upper>(), densify_selfadjoint<Upper>(a));
+  }
+}
+
+void selfadjoint_one_column_noncommutative() {
+  for (Index n : {16, 40}) {
+    NoncommutativeMatrix a = random_quaternions(n, n);
+    // A selfadjoint matrix has a real diagonal.
+    for (Index i = 0; i < n; ++i) a(i, i) = noncommutative_scalar::Quaternion(numext::real(a(i, i)));
+    check_one_column_noncommutative(a.selfadjointView<Lower>(), densify_selfadjoint<Lower>(a));
+    check_one_column_noncommutative(a.selfadjointView<Upper>(), densify_selfadjoint<Upper>(a));
+  }
+}
+
+void selfadjoint_one_column_extreme_factors() {
+  const auto lower = [](const auto& m) { return m.template selfadjointView<Lower>(); };
+  for (double alpha : {1e-200, 1e200}) {
+    const MatrixXd a = MatrixXd::Random(24, 24) / alpha;
+    check_one_column_extreme_factors(lower, a, densify_selfadjoint<Lower>(a), alpha);
+  }
+}
+
 EIGEN_DECLARE_TEST(product_selfadjoint) {
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
@@ -315,4 +383,13 @@ EIGEN_DECLARE_TEST(product_selfadjoint) {
   CALL_SUBTEST_8(product_selfadjoint_boundary<0>());
   CALL_SUBTEST_9(product_selfadjoint_boundary_complex<std::complex<float>>());
   CALL_SUBTEST_9(product_selfadjoint_boundary_complex<std::complex<double>>());
+  CALL_SUBTEST_10(selfadjoint_one_column_real_view_destination());
+  CALL_SUBTEST_10(selfadjoint_one_column_noncommutative());
+  CALL_SUBTEST_10(selfadjoint_one_column_extreme_factors());
+  CALL_SUBTEST_11((selfadjoint_one_column_sizes<float, Lower>()));
+  CALL_SUBTEST_12((selfadjoint_one_column_sizes<float, Upper>()));
+  CALL_SUBTEST_13((selfadjoint_one_column_sizes<double, Lower>()));
+  CALL_SUBTEST_14((selfadjoint_one_column_sizes<double, Upper>()));
+  CALL_SUBTEST_15((selfadjoint_one_column_sizes<std::complex<double>, Lower>()));
+  CALL_SUBTEST_16((selfadjoint_one_column_sizes<std::complex<double>, Upper>()));
 }
