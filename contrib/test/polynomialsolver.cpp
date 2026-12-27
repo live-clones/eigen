@@ -610,12 +610,12 @@ EIGEN_DECLARE_TEST(polynomialsolver) {
   }
   CALL_SUBTEST_15(polynomialsolver_complex_pair_kept<>());
   CALL_SUBTEST_15(polynomialsolver_tiny_root<>());
-  CALL_SUBTEST_15(polynomialsolver_zero_cluster<>());
-  CALL_SUBTEST_15(polynomialsolver_root_bound<>());
-  CALL_SUBTEST_15(polynomialsolver_separated_roots<>());
-  CALL_SUBTEST_15(polynomialsolver_multiple_roots<>());
-  CALL_SUBTEST_15(polynomialsolver_companion_failure<double>());
-  CALL_SUBTEST_15(polynomialsolver_companion_failure<std::complex<double>>());
+  CALL_SUBTEST_27(polynomialsolver_zero_cluster<>());
+  CALL_SUBTEST_27(polynomialsolver_root_bound<>());
+  CALL_SUBTEST_26(polynomialsolver_separated_roots<>());
+  CALL_SUBTEST_26(polynomialsolver_multiple_roots<>());
+  CALL_SUBTEST_26(polynomialsolver_companion_failure<double>());
+  CALL_SUBTEST_26(polynomialsolver_companion_failure<std::complex<double>>());
   CALL_SUBTEST_16(polynomialsolver_real_part_is_another_root<float>());
   CALL_SUBTEST_23(polynomialsolver_real_part_is_another_root<double>());
   CALL_SUBTEST_24(polynomialsolver_real_part_is_another_root<std::complex<double>>());

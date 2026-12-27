@@ -48,14 +48,14 @@ FIXTURE = {
     "test/multitu.cpp": '#include "main.h"\n',
     "test/multitu_main.cpp": '#include "main.h"\n',
     "test/gpu_common.h": '#include "main.h"\n',
-    "test/gpu_basic.cu": '#include "gpu_common.h"\n',
+    "test/gpu_products.cu": '#include "gpu_common.h"\n',
     "test/after_gpu.cpp": '#include "main.h"\n',
     "test/CMakeLists.txt": """ei_add_test(block)
 ei_add_test(bdcsvd)
 ei_add_test(dense)
 add_executable(multitu multitu.cpp multitu_main.cpp)
 set(EIGEN_ADD_TEST_FILENAME_EXTENSION  "cu")
-ei_add_test(gpu_basic)
+ei_add_test(gpu_products)
 unset(EIGEN_ADD_TEST_FILENAME_EXTENSION)
 ei_add_test(after_gpu)
 """,
@@ -101,7 +101,7 @@ def test_fixture_graph(root):
     graph = IncludeGraph(root)
     sources = sorted(test_registrations(graph).targets)
     check(sources == ["contrib/test/extra.cpp", "test/after_gpu.cpp", "test/bdcsvd.cpp",
-                      "test/block.cpp", "test/dense.cpp", "test/gpu_basic.cu",
+                      "test/block.cpp", "test/dense.cpp", "test/gpu_products.cu",
                       "test/multitu.cpp", "test/multitu_main.cpp"],
           "test sources discovered in both trees, got %s" % sources)
 
@@ -295,17 +295,17 @@ def test_cuda_registrations(root):
     """ei_add_test compiles .cu while EIGEN_ADD_TEST_FILENAME_EXTENSION is set."""
     graph = IncludeGraph(root)
     registered = test_registrations(graph)
-    check(registered.targets.get("test/gpu_basic.cu") == "gpu_basic",
+    check(registered.targets.get("test/gpu_products.cu") == "gpu_products",
           "a .cu test registers its own source, got %s"
-          % registered.targets.get("test/gpu_basic.cu"))
-    check("test/gpu_basic.cpp" not in registered.targets,
+          % registered.targets.get("test/gpu_products.cu"))
+    check("test/gpu_products.cpp" not in registered.targets,
           "the .cu registration does not synthesise a .cpp source")
     check(registered.targets.get("test/after_gpu.cpp") == "after_gpu",
           "unset restores the default extension, got %s"
           % registered.targets.get("test/after_gpu.cpp"))
 
-    sel = select(graph, ["test/gpu_basic.cu"])
-    check(sel.mode == "targets" and targets_of(sel) == ["gpu_basic"],
+    sel = select(graph, ["test/gpu_products.cu"])
+    check(sel.mode == "targets" and targets_of(sel) == ["gpu_products"],
           "a changed .cu source selects its target, got %s (%s)"
           % (targets_of(sel), sel.mode))
 
@@ -313,7 +313,7 @@ def test_cuda_registrations(root):
     # without CUDA reports the target as unconfigured, which is not the same as
     # reporting that no test is affected.
     sel = select(graph, ["test/gpu_common.h"])
-    check(sel.mode == "targets" and targets_of(sel) == ["gpu_basic"],
+    check(sel.mode == "targets" and targets_of(sel) == ["gpu_products"],
           "a GPU-only header selects the .cu test, got %s (%s)"
           % (targets_of(sel), sel.mode))
 
@@ -702,13 +702,13 @@ def test_real_tree():
     # The GPU tests are registered as .cu through EIGEN_ADD_TEST_FILENAME_EXTENSION.
     # Configurations without CUDA report them as unconfigured; dropping them from
     # the mapping instead would report that no test is affected at all.
-    if "test/gpu_basic.cu" in graph.files:
-        check(source_targets.get("test/gpu_basic.cu") == "gpu_basic",
-              "test/gpu_basic.cu maps to gpu_basic, got %s"
-              % source_targets.get("test/gpu_basic.cu"))
+    if "test/gpu_products.cu" in graph.files:
+        check(source_targets.get("test/gpu_products.cu") == "gpu_products",
+              "test/gpu_products.cu maps to gpu_products, got %s"
+              % source_targets.get("test/gpu_products.cu"))
         sel = select(graph, ["test/gpu_common.h"])
-        check(sel.mode == "targets" and "gpu_basic" in sel.targets,
-              "test/gpu_common.h reaches gpu_basic, got %s (%s)"
+        check(sel.mode == "targets" and "gpu_products" in sel.targets,
+              "test/gpu_common.h reaches gpu_products, got %s (%s)"
               % (sorted(sel.targets), sel.mode))
 
     # Every GPU module test is registered by a call the parser can see, so a

@@ -662,16 +662,16 @@ EIGEN_DECLARE_TEST(qr_rand_colpivoting) {
     // The panel factorization wraps a block of the stored matrix in a Ref, so it has to follow
     // MatrixType's storage order rather than the workspaces' column-major one.
     CALL_SUBTEST_1((rqr<Matrix<float, Dynamic, Dynamic, RowMajor>>()));
-    CALL_SUBTEST_2((rqr<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
+    CALL_SUBTEST_16((rqr<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
     CALL_SUBTEST_4((rqr_fixedsize<Matrix<float, 8, 10, RowMajor>, 4>()));
 
     CALL_SUBTEST_1(rcod<MatrixXf>());
-    CALL_SUBTEST_2(rcod<MatrixXd>());
+    CALL_SUBTEST_16(rcod<MatrixXd>());
     CALL_SUBTEST_3(rcod<MatrixXcd>());
     CALL_SUBTEST_10((rcod_fixedsize<Matrix<float, 8, 10>, 4>()));
     CALL_SUBTEST_5((rcod_fixedsize<Matrix<double, 12, 6>, 3>()));
 
-    CALL_SUBTEST_2((rcod<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
+    CALL_SUBTEST_18((rcod<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
     CALL_SUBTEST_11((rcod_fixedsize<Matrix<float, 8, 10, RowMajor>, 4>()));
   }
 
@@ -704,26 +704,26 @@ EIGEN_DECLARE_TEST(qr_rand_colpivoting) {
   CALL_SUBTEST_3(rqr_empty_input<MatrixXcd>());
 
   CALL_SUBTEST_1(rqr_kahan_matrix<MatrixXf>());
-  CALL_SUBTEST_2(rqr_kahan_matrix<MatrixXd>());
+  CALL_SUBTEST_17(rqr_kahan_matrix<MatrixXd>());
 
-  CALL_SUBTEST_2(rqr_blocked_path<MatrixXd>());
+  CALL_SUBTEST_17(rqr_blocked_path<MatrixXd>());
   CALL_SUBTEST_3(rqr_blocked_path<MatrixXcd>());
 
   CALL_SUBTEST_1(rqr_rank_in_late_block<MatrixXf>());
-  CALL_SUBTEST_2(rqr_rank_in_late_block<MatrixXd>());
+  CALL_SUBTEST_17(rqr_rank_in_late_block<MatrixXd>());
   CALL_SUBTEST_3(rqr_rank_in_late_block<MatrixXcd>());
 
   CALL_SUBTEST_1(rqr_rank_detection_stress<MatrixXf>());
-  CALL_SUBTEST_2(rqr_rank_detection_stress<MatrixXd>());
+  CALL_SUBTEST_17(rqr_rank_detection_stress<MatrixXd>());
 
   CALL_SUBTEST_1(rqr_threshold_efficiency<MatrixXf>());
-  CALL_SUBTEST_2(rqr_threshold_efficiency<MatrixXd>());
+  CALL_SUBTEST_17(rqr_threshold_efficiency<MatrixXd>());
 
   CALL_SUBTEST_1(rqr_rank_gap_test<MatrixXf>());
-  CALL_SUBTEST_2(rqr_rank_gap_test<MatrixXd>());
+  CALL_SUBTEST_17(rqr_rank_gap_test<MatrixXd>());
 
-  CALL_SUBTEST_2(rqr_sv_decay_classes<MatrixXd>());
+  CALL_SUBTEST_17(rqr_sv_decay_classes<MatrixXd>());
   CALL_SUBTEST_3(rqr_sv_decay_classes<MatrixXcd>());
 
-  CALL_SUBTEST_2(rqr_literature_matrices<MatrixXd>());
+  CALL_SUBTEST_17(rqr_literature_matrices<MatrixXd>());
 }

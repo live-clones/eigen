@@ -376,6 +376,7 @@ struct NumTraits<NonConstexprReal> : GenericNumTraits<NonConstexprReal> {
 };
 }  // namespace Eigen
 
+template <int>
 void ldexp_custom_scalar_test() {
   ArrayX<NonConstexprReal> x(5);
   for (Index i = 0; i < x.size(); ++i) x(i) = NonConstexprReal(double(i) + 0.5);
@@ -2050,6 +2051,7 @@ void modulus_test_impl() {
   }
 }
 
+template <int>
 void modulus_tests() {
   modulus_test_impl<int8_t>();
   modulus_test_impl<int16_t>();
@@ -2154,7 +2156,7 @@ EIGEN_DECLARE_TEST(array_cwise) {
     CALL_SUBTEST_37(ldexp_test<Eigen::bfloat16>());
     CALL_SUBTEST_36(log2_narrow_test<Eigen::half>());
     CALL_SUBTEST_37(log2_narrow_test<Eigen::bfloat16>());
-    CALL_SUBTEST_37(ldexp_custom_scalar_test());
+    CALL_SUBTEST_37(ldexp_custom_scalar_test<0>());
   }
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_23(typed_logicals_test(ArrayX<int>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
@@ -2172,7 +2174,7 @@ EIGEN_DECLARE_TEST(array_cwise) {
     CALL_SUBTEST_26(typed_logicals_test(ArrayX<std::complex<float>>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_27(typed_logicals_test(ArrayX<std::complex<double>>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_42(bool_logical_ops<>());
-    CALL_SUBTEST_43(modulus_tests());
+    CALL_SUBTEST_43(modulus_tests<0>());
     CALL_SUBTEST_43(absolute_difference_integer_test<int8_t>());
     CALL_SUBTEST_43(absolute_difference_integer_test<int16_t>());
     CALL_SUBTEST_43(absolute_difference_integer_test<int32_t>());

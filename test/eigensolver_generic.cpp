@@ -118,6 +118,7 @@ void eigensolver_verify_assert(const MatrixType& m) {
   VERIFY_RAISES_ASSERT(eig.pseudoEigenvectors());
 }
 
+template <int>
 void eigensolver_named_options() {
   Matrix2d a;
   a << 1, 2, 0, 3;
@@ -141,6 +142,7 @@ void eigensolver_named_options() {
 
 // After a failed compute(), eigenvectors() passed its assertions and indexed the eigenvalues of an earlier
 // decomposition by the columns of a U that had another size.
+template <int>
 void eigensolver_failed_compute() {
   const MatrixXd a = MatrixXd::Random(8, 8);
   MatrixXd nonfinite = MatrixXd::Identity(3, 3);
@@ -439,7 +441,7 @@ EIGEN_DECLARE_TEST(eigensolver_generic) {
   CALL_SUBTEST_2(eigensolver_verify_assert(MatrixXd(s, s)));
   CALL_SUBTEST_3(eigensolver_verify_assert(Matrix<double, 1, 1>()));
   CALL_SUBTEST_4(eigensolver_verify_assert(Matrix2d()));
-  CALL_SUBTEST_4(eigensolver_named_options());
+  CALL_SUBTEST_4(eigensolver_named_options<0>());
 
   // Test problem size constructors
   CALL_SUBTEST_5(EigenSolver<MatrixXf> tmp(s));
@@ -461,9 +463,9 @@ EIGEN_DECLARE_TEST(eigensolver_generic) {
     VERIFY_IS_EQUAL(A.eigenvalues().size(), 0);
   });
 
-  CALL_SUBTEST_2(eigensolver_generic_extra<0>());
+  CALL_SUBTEST_11(eigensolver_generic_extra<0>());
   CALL_SUBTEST_2(eigenvalues_of_failed_decomposition<0>());
-  CALL_SUBTEST_2(eigensolver_failed_compute());
+  CALL_SUBTEST_2(eigensolver_failed_compute<0>());
 
   CALL_SUBTEST_5(eigensolver_scale_sweep<float>());
   CALL_SUBTEST_5(eigensolver_scale_sweep<double>());

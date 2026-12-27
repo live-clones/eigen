@@ -104,6 +104,56 @@ void run_and_compare_to_gpu(const Kernel& ker, int n, const Input& in, Output& o
 #endif
 }
 
+template <typename Type1, typename Type2>
+bool verifyIsApproxWithInfsNans(const Type1& a, const Type2& b,
+                                typename Type1::Scalar* = 0)  // Enabled for Eigen's type only
+{
+  if (a.rows() != b.rows()) {
+    return false;
+  }
+  if (a.cols() != b.cols()) {
+    return false;
+  }
+  for (Index r = 0; r < a.rows(); ++r) {
+    for (Index c = 0; c < a.cols(); ++c) {
+      if (a(r, c) != b(r, c) && !((numext::isnan)(a(r, c)) && (numext::isnan)(b(r, c))) &&
+          !test_isApprox(a(r, c), b(r, c))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+template <typename Kernel, typename Input, typename Output>
+void test_with_infs_nans(const Kernel& ker, int n, const Input& in, Output& out) {
+  Output out_ref, out_gpu;
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  out_ref = out_gpu = out;
+#else
+  EIGEN_UNUSED_VARIABLE(in);
+  EIGEN_UNUSED_VARIABLE(out);
+#endif
+  run_on_cpu(ker, n, in, out_ref);
+  run_on_gpu(ker, n, in, out_gpu);
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  VERIFY(verifyIsApproxWithInfsNans(out_ref, out_gpu));
+#endif
+}
+
+// Fills in with random values and out with -1, for n calls of a kernel that each use up to 512 coefficients.
+template <typename VectorType>
+void init_gpu_buffers(int n, VectorType& in, VectorType& out) {
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  in.setRandom(n * 512);
+  out.setConstant(n * 512, typename VectorType::Scalar(-1));
+#else
+  EIGEN_UNUSED_VARIABLE(n);
+  EIGEN_UNUSED_VARIABLE(in);
+  EIGEN_UNUSED_VARIABLE(out);
+#endif
+}
+
 struct compile_time_device_info {
   EIGEN_DEVICE_FUNC void operator()(int i, const int* /*in*/, int* info) const {
     if (i == 0) {

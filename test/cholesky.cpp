@@ -1324,20 +1324,20 @@ EIGEN_DECLARE_TEST(cholesky) {
     TEST_SET_BUT_UNUSED_VARIABLE(s);
 
     s = internal::random<int>(2, EIGEN_TEST_MAX_SIZE / 8);
-    CALL_SUBTEST_6(cholesky_ldlt_rankupdate_info(MatrixXcd(s, s)));
+    CALL_SUBTEST_13(cholesky_ldlt_rankupdate_info(MatrixXcd(s, s)));
     TEST_SET_BUT_UNUSED_VARIABLE(s);
 
     // Quadratic in the size, since every position of the zero is tried in turn.
     s = internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 16);
     CALL_SUBTEST_2(cholesky_ldlt_rankupdate_zero_components(MatrixXd(s, s)));
-    CALL_SUBTEST_6(cholesky_ldlt_rankupdate_zero_components(MatrixXcd(s, s)));
+    CALL_SUBTEST_13(cholesky_ldlt_rankupdate_zero_components(MatrixXcd(s, s)));
     TEST_SET_BUT_UNUSED_VARIABLE(s);
 
     // Bounded so that the determinant itself, not just its logarithm, stays in range.
     s = internal::random<int>(1, 30);
     CALL_SUBTEST_2(cholesky_determinant<MatrixXd>(s));
     CALL_SUBTEST_8(cholesky_determinant<MatrixXf>(s));
-    CALL_SUBTEST_6(cholesky_determinant<MatrixXcd>(s));
+    CALL_SUBTEST_13(cholesky_determinant<MatrixXcd>(s));
     TEST_SET_BUT_UNUSED_VARIABLE(s);
   }
   // empty matrix, regression test for Bug 785:
@@ -1346,7 +1346,7 @@ EIGEN_DECLARE_TEST(cholesky) {
   CALL_SUBTEST_8(cholesky_determinant_overflow<MatrixXf>());
   CALL_SUBTEST_3(cholesky_determinant_failed_factorization<Matrix2d>(2));
   CALL_SUBTEST_2(cholesky_determinant_failed_factorization<MatrixXd>(internal::random<int>(2, 20)));
-  CALL_SUBTEST_6(cholesky_determinant_failed_factorization<MatrixXcd>(internal::random<int>(2, 20)));
+  CALL_SUBTEST_13(cholesky_determinant_failed_factorization<MatrixXcd>(internal::random<int>(2, 20)));
 
   // This does not work yet:
   // CALL_SUBTEST_2( cholesky(Matrix<double,0,0>()) );
@@ -1364,15 +1364,15 @@ EIGEN_DECLARE_TEST(cholesky) {
 
   CALL_SUBTEST_3(cholesky_ldlt_zero_pivots_last((Matrix3d() << 1, 1, 0, 1, 1, 0, 0, 0, 1).finished(), 2));
   CALL_SUBTEST_2(cholesky_ldlt_zero_pivots_last(MatrixXd((Matrix3d() << 1, 1, 0, 1, 1, 0, 0, 0, 1).finished()), 2));
-  CALL_SUBTEST_6(cholesky_ldlt_zero_pivots_last(
+  CALL_SUBTEST_14(cholesky_ldlt_zero_pivots_last(
       (Matrix3cd() << 1, std::complex<double>(0, 1), 0, std::complex<double>(0, -1), 1, 0, 0, 0, 1).finished(), 2));
   CALL_SUBTEST_2(cholesky_ldlt_zero_pivots_last_blocked<MatrixXd>());
-  CALL_SUBTEST_6(cholesky_ldlt_zero_pivots_last_blocked<MatrixXcd>());
+  CALL_SUBTEST_14(cholesky_ldlt_zero_pivots_last_blocked<MatrixXcd>());
 
   CALL_SUBTEST_2(cholesky_ldlt_blocked<MatrixXd>());
   CALL_SUBTEST_2((cholesky_ldlt_blocked<Matrix<double, Dynamic, Dynamic, RowMajor> >()));
   CALL_SUBTEST_4(cholesky_ldlt_blocked<MatrixXf>());
-  CALL_SUBTEST_6(cholesky_ldlt_blocked<MatrixXcd>());
+  CALL_SUBTEST_14(cholesky_ldlt_blocked<MatrixXcd>());
   CALL_SUBTEST_1(cholesky_ldlt_blocked_preallocated_no_malloc<double>());
   CALL_SUBTEST_1(cholesky_ldlt_blocked_preallocated_no_malloc<std::complex<double> >());
 
@@ -1383,19 +1383,19 @@ EIGEN_DECLARE_TEST(cholesky) {
       CALL_SUBTEST_2(cholesky_ldlt_semidefinite<MatrixXd>(n, 1));
       CALL_SUBTEST_2(cholesky_ldlt_semidefinite<MatrixXd>(n, n / 2));
       CALL_SUBTEST_4(cholesky_ldlt_semidefinite<MatrixXf>(n, n / 2));
-      CALL_SUBTEST_6(cholesky_ldlt_semidefinite<MatrixXcd>(n, n / 2));
+      CALL_SUBTEST_14(cholesky_ldlt_semidefinite<MatrixXcd>(n, n / 2));
       CALL_SUBTEST_2(cholesky_ldlt_graded<MatrixXd>(n, 80));
       CALL_SUBTEST_4(cholesky_ldlt_graded<MatrixXf>(n, 12));
-      CALL_SUBTEST_6(cholesky_ldlt_graded<MatrixXcd>(n, 80));
+      CALL_SUBTEST_14(cholesky_ldlt_graded<MatrixXcd>(n, 80));
       CALL_SUBTEST_2(cholesky_ldlt_nonfinite<MatrixXd>(n));
-      CALL_SUBTEST_6(cholesky_ldlt_nonfinite<MatrixXcd>(n));
+      CALL_SUBTEST_14(cholesky_ldlt_nonfinite<MatrixXcd>(n));
       CALL_SUBTEST_2(cholesky_llt_nonfinite<MatrixXd>(n));
-      CALL_SUBTEST_6(cholesky_llt_nonfinite<MatrixXcd>(n));
-      CALL_SUBTEST_6(cholesky_llt_imaginary_nan<MatrixXcd>(n));
+      CALL_SUBTEST_14(cholesky_llt_nonfinite<MatrixXcd>(n));
+      CALL_SUBTEST_14(cholesky_llt_imaginary_nan<MatrixXcd>(n));
       CALL_SUBTEST_2(cholesky_llt_huge_finite<MatrixXd>(n));
       CALL_SUBTEST_4(cholesky_llt_huge_finite<MatrixXf>(n));
       CALL_SUBTEST_2(cholesky_llt_downdate_nonfinite<MatrixXd>(n));
-      CALL_SUBTEST_6(cholesky_ldlt_imaginary_nan<MatrixXcd>(n));
+      CALL_SUBTEST_14(cholesky_ldlt_imaginary_nan<MatrixXcd>(n));
       TEST_SET_BUT_UNUSED_VARIABLE(n);
     }
     CALL_SUBTEST_2(cholesky_ldlt_nonfinite<MatrixXd>(1));
@@ -1408,7 +1408,7 @@ EIGEN_DECLARE_TEST(cholesky) {
     for (Index n : {Index(1), Index(10), 4 * nb + 1}) {
       CALL_SUBTEST_2(cholesky_ldlt_nonfinite_solve<MatrixXd>(n));
       CALL_SUBTEST_4(cholesky_ldlt_nonfinite_solve<MatrixXf>(n));
-      CALL_SUBTEST_6(cholesky_ldlt_nonfinite_solve<MatrixXcd>(n));
+      CALL_SUBTEST_14(cholesky_ldlt_nonfinite_solve<MatrixXcd>(n));
       TEST_SET_BUT_UNUSED_VARIABLE(n);
     }
   }
@@ -1416,7 +1416,7 @@ EIGEN_DECLARE_TEST(cholesky) {
   // Blocking and vectorization boundary tests (deterministic, outside g_repeat).
   CALL_SUBTEST_2(cholesky_blocking_boundary<double>());
   CALL_SUBTEST_8(cholesky_blocking_boundary<float>());
-  CALL_SUBTEST_6(cholesky_blocking_boundary<std::complex<double> >());
+  CALL_SUBTEST_14(cholesky_blocking_boundary<std::complex<double> >());
   CALL_SUBTEST_2(cholesky_rowmajor_boundary<double>());
   CALL_SUBTEST_8(cholesky_rowmajor_boundary<float>());
   CALL_SUBTEST_2(llt_inverse_threshold_boundary<double>());

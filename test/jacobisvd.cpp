@@ -682,7 +682,7 @@ EIGEN_DECLARE_TEST(jacobisvd) {
   CALL_SUBTEST_76((svd_overflow_status<Matrix<std::complex<float>, 3, 2>>(3, 2)));
   CALL_SUBTEST_76((svd_overflow_status<MatrixXf>(5, 9)));
   CALL_SUBTEST_76((svd_overflow_status<MatrixXcd>(6, 6)));
-  CALL_SUBTEST_56(jacobisvd_power_of_two_scaling<>());
+  CALL_SUBTEST_79(jacobisvd_power_of_two_scaling<>());
   CALL_SUBTEST_65((jacobisvd_flushed_subnormal_matrix<MatrixXf>(5, 4)));
   CALL_SUBTEST_65((jacobisvd_flushed_subnormal_matrix<MatrixXd>(4, 5)));
   CALL_SUBTEST_65((jacobisvd_flushed_subnormal_matrix<MatrixXcf>(4, 4)));

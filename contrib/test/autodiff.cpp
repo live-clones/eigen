@@ -371,6 +371,7 @@ double bug_1223() {
 }
 
 // regression test for some compilation issues with specializations of ScalarBinaryOpTraits
+template <int>
 void bug_1260() {
   Matrix4d A = Matrix4d::Ones();
   Vector4d v = Vector4d::Ones();
@@ -412,6 +413,7 @@ double bug_1281() {
 }
 
 // atan2 must pad the empty derivatives of a constant, as the arithmetic operators do.
+template <int>
 void test_autodiff_atan2_constant() {
   using AD = AutoDiffScalar<VectorXd>;
   const AD x(1.0, 2, 0), c(2.0);
@@ -420,6 +422,7 @@ void test_autodiff_atan2_constant() {
 }
 
 // The zero-padded derivatives of a sum must read column 0 of a non-plain derivative expression.
+template <int>
 void test_autodiff_padded_block_derivatives() {
   using ColMajorMatrixXd = Matrix<double, Dynamic, Dynamic, ColMajor>;
   ColMajorMatrixXd store(3, 2);
@@ -434,6 +437,7 @@ void test_autodiff_padded_block_derivatives() {
 // Compound assignment and `x = x op y` evaluate an expression that refers to the derivatives of x. When the
 // derivative vectors differ in length, x is resized before that expression is read unless it is evaluated first.
 // The values are only wrong by chance without a memory checker, which reports the read of the old storage.
+template <int>
 void test_autodiff_grow_derivatives_in_place() {
   using AD = AutoDiffScalar<VectorXd>;
   const int sizes[] = {0, 1, 3, 4, 8, 17};
@@ -473,6 +477,7 @@ void test_autodiff_grow_derivatives_in_place() {
 
 // LLT stores the 1-norm of its input for rcond(); the sum of AutoDiffScalars is an expression, so
 // the norm must materialize its column totals before comparing them.
+template <int>
 void test_autodiff_selfadjoint_l1norm() {
   using AD = AutoDiffScalar<Vector2d>;
   Matrix<AD, 8, 8> m = Matrix<AD, 8, 8>::Identity();
@@ -666,6 +671,7 @@ void test_autodiff_sparse_product_commutativity() {
   }
 }
 
+template <int>
 void test_autodiff_structured_zero_scale() {
   using AD = AutoDiffScalar<Vector2d>;
   using MatrixType = Matrix<AD, Dynamic, Dynamic>;
@@ -697,7 +703,7 @@ void test_autodiff_structured_zero_scale() {
 }
 
 EIGEN_DECLARE_TEST(autodiff) {
-  CALL_SUBTEST_5(test_autodiff_structured_zero_scale());
+  CALL_SUBTEST_5(test_autodiff_structured_zero_scale<0>());
   CALL_SUBTEST_8((test_autodiff_sparse_product_commutativity<Vector4d, ColMajor>()));
   CALL_SUBTEST_8((test_autodiff_sparse_product_commutativity<Vector4d, RowMajor>()));
   CALL_SUBTEST_8((test_autodiff_sparse_product_commutativity<VectorXd, ColMajor>()));
@@ -716,13 +722,13 @@ EIGEN_DECLARE_TEST(autodiff) {
 
   CALL_SUBTEST_5(bug_1222());
   CALL_SUBTEST_5(bug_1223());
-  CALL_SUBTEST_5(bug_1260());
+  CALL_SUBTEST_5(bug_1260<0>());
   CALL_SUBTEST_5(bug_1261());
   CALL_SUBTEST_5(bug_1281());
-  CALL_SUBTEST_5(test_autodiff_selfadjoint_l1norm());
-  CALL_SUBTEST_5(test_autodiff_padded_block_derivatives());
-  CALL_SUBTEST_5(test_autodiff_atan2_constant());
-  CALL_SUBTEST_5(test_autodiff_grow_derivatives_in_place());
+  CALL_SUBTEST_5(test_autodiff_selfadjoint_l1norm<0>());
+  CALL_SUBTEST_5(test_autodiff_padded_block_derivatives<0>());
+  CALL_SUBTEST_5(test_autodiff_atan2_constant<0>());
+  CALL_SUBTEST_5(test_autodiff_grow_derivatives_in_place<0>());
   CALL_SUBTEST_5(test_autodiff_hypot<Vector2d>());
   CALL_SUBTEST_5(test_autodiff_hypot<VectorXd>());
   CALL_SUBTEST_5(test_autodiff_geometry_atan2<Vector2d>());

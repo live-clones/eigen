@@ -249,12 +249,12 @@ EIGEN_DECLARE_TEST(idrs) {
   CALL_SUBTEST_2(test_idrs_true_residual<std::complex<double> >());
   CALL_SUBTEST_1(test_idrs_default_tolerance<double>());
   CALL_SUBTEST_2(test_idrs_default_tolerance<std::complex<double> >());
-  CALL_SUBTEST_1(test_idrs_small_rhs<>());
-  CALL_SUBTEST_1((check_unrepresentable_solution<IDRS<Matrix<double, 1, 1>, IdentityPreconditioner>>()));
-  CALL_SUBTEST_1((check_unrepresentable_solution<IDRS<Matrix<float, 1, 1>, IdentityPreconditioner>>()));
-  CALL_SUBTEST_1(test_idrs_stagnation<>());
-  CALL_SUBTEST_1(test_idrs_final_residual<>());
-  CALL_SUBTEST_1((check_sparse_default_accuracy<IDRS<SparseMatrix<float>, DiagonalPreconditioner<float>>>()));
-  CALL_SUBTEST_1(test_idrs_generic_rhs<>());
-  CALL_SUBTEST_1((check_matrix_free_accessors<IDRS<MatrixFreeOperator, IdentityPreconditioner>>()));
+  CALL_SUBTEST_3(test_idrs_small_rhs<>());
+  CALL_SUBTEST_3((check_unrepresentable_solution<IDRS<Matrix<double, 1, 1>, IdentityPreconditioner>>()));
+  CALL_SUBTEST_3((check_unrepresentable_solution<IDRS<Matrix<float, 1, 1>, IdentityPreconditioner>>()));
+  CALL_SUBTEST_3(test_idrs_stagnation<>());
+  CALL_SUBTEST_3(test_idrs_final_residual<>());
+  CALL_SUBTEST_4((check_sparse_default_accuracy<IDRS<SparseMatrix<float>, DiagonalPreconditioner<float>>>()));
+  CALL_SUBTEST_4(test_idrs_generic_rhs<>());
+  CALL_SUBTEST_4((check_matrix_free_accessors<IDRS<MatrixFreeOperator, IdentityPreconditioner>>()));
 }

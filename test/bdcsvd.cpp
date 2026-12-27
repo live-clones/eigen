@@ -241,7 +241,7 @@ void bdcsvd_switch_size() {
 }
 #endif
 
-#if defined(EIGEN_TEST_PART_58) || defined(EIGEN_TEST_PART_65) || defined(EIGEN_TEST_PART_81) || \
+#if defined(EIGEN_TEST_PART_58) || defined(EIGEN_TEST_PART_65) || defined(EIGEN_TEST_PART_99) || \
     defined(EIGEN_TEST_PART_ALL)
 // An input below the switch size goes to JacobiSVD, which computes a full unitary of the longer dimension in the
 // storage of the BDCSVD object. The input of the second compute() is an expression of that unitary.
@@ -1088,7 +1088,8 @@ EIGEN_DECLARE_TEST(bdcsvd) {
 
   CALL_SUBTEST_7((bdcsvd_thin_full_options<Matrix2cd>()));
   // The one fixed size whose every input is bidiagonalized and then handed to JacobiSVD without a division.
-  CALL_SUBTEST_7((bdcsvd_thin_full_options<Matrix4cd>()));
+  CALL_SUBTEST_96((svd_thin_full_option_checks<Matrix4cd, 0>(Matrix4cd())));
+  CALL_SUBTEST_97((svd_thin_full_option_checks<Matrix4cd, PreconditionSquareMatrix>(Matrix4cd())));
   CALL_SUBTEST_9((bdcsvd_thin_full_options<Matrix2d>()));
 
   for (int i = 0; i < g_repeat; i++) {
@@ -1165,12 +1166,12 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   // CALL_SUBTEST_9( svd_preallocate<void>() );
 
   CALL_SUBTEST_45(svd_underoverflow<void>());
-  CALL_SUBTEST_45((svd_overflowing_modulus<MatrixXcf>(6)));
-  CALL_SUBTEST_45((svd_overflowing_modulus<MatrixXcd>(20)));
+  CALL_SUBTEST_89((svd_overflowing_modulus<MatrixXcf>(6)));
+  CALL_SUBTEST_90((svd_overflowing_modulus<MatrixXcd>(20)));
   CALL_SUBTEST_86((svd_overflow_status<Matrix2d>(2, 2)));
   CALL_SUBTEST_86((svd_overflow_status<MatrixXf>(5, 9)));
   CALL_SUBTEST_87((svd_overflow_status<MatrixXd>(24, 24)));
-  CALL_SUBTEST_87((svd_overflow_status<MatrixXcf>(20, 80)));
+  CALL_SUBTEST_94((svd_overflow_status<MatrixXcf>(20, 80)));
   CALL_SUBTEST_88(bdcsvd_bidiagonal_overflow_status<float>(2));
   CALL_SUBTEST_88(bdcsvd_bidiagonal_overflow_status<double>(30));
   CALL_SUBTEST_70(bdcsvd_power_of_two_scaling<>());
@@ -1178,7 +1179,7 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_80((svd_zero_matrix_solvers<Matrix<float, 2, 5>>(2, 5)));
   CALL_SUBTEST_81((svd_zero_matrix_solvers<MatrixXcf>(5, 3)));
   CALL_SUBTEST_82(bdcsvd_empty_matrices<MatrixXd>());
-  CALL_SUBTEST_82(bdcsvd_empty_matrices<MatrixXcf>());
+  CALL_SUBTEST_95(bdcsvd_empty_matrices<MatrixXcf>());
 
   // With total deflation issues before, when it shouldn't be triggered.
   CALL_SUBTEST_48((compare_bdc_jacobi_instance<>(true, 3)));
@@ -1202,11 +1203,11 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_58((bdcsvd_qr_crossover<double, RowMajor>()));
   CALL_SUBTEST_59((bdcsvd_qr_crossover<std::complex<double>, ColMajor>()));
   CALL_SUBTEST_60((bdcsvd_flushed_subnormal_matrix<MatrixXf>(12, 10)));
-  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_matrix<MatrixXd>(10, 12)));
-  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_matrix<MatrixXcd>(10, 10)));
-  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<float>(12, 8)));
-  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<double>(16, 8)));
-  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<double>(6, 8)));
+  CALL_SUBTEST_100((bdcsvd_flushed_subnormal_matrix<MatrixXd>(10, 12)));
+  CALL_SUBTEST_93((bdcsvd_flushed_subnormal_matrix<MatrixXcd>(10, 10)));
+  CALL_SUBTEST_98((bdcsvd_flushed_subnormal_bidiagonal<float>(12, 8)));
+  CALL_SUBTEST_98((bdcsvd_flushed_subnormal_bidiagonal<double>(16, 8)));
+  CALL_SUBTEST_98((bdcsvd_flushed_subnormal_bidiagonal<double>(6, 8)));
   CALL_SUBTEST_65((bdcsvd_switch_size<>()));
   CALL_SUBTEST_57((bdcsvd_default_switch_sizes<float>()));
   CALL_SUBTEST_65((bdcsvd_default_switch_sizes<double>()));
@@ -1232,8 +1233,8 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_65((svd_allocation_failure<MatrixXd, ComputeFullU>(30, 4, 40, 4)));
   CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<MatrixXd, ComputeFullU | ComputeThinV>(40, 4)));
   CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<MatrixXd, ComputeThinU | ComputeFullV>(4, 40)));
-  CALL_SUBTEST_81((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(40, 4)));
-  CALL_SUBTEST_81((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(4, 40)));
+  CALL_SUBTEST_99((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(40, 4)));
+  CALL_SUBTEST_99((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(4, 40)));
   // A fixed number of rows below 3, which has its own allocate(), and a row-major U, which is not lent.
   CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<Matrix<double, 2, Dynamic>, ComputeThinU | ComputeFullV>(2, 40)));
   CALL_SUBTEST_58((
@@ -1251,9 +1252,9 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeThinV>(8, 5)));
   CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeFullU | ComputeThinV>(40, 4)));
   CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeFullV>(4, 40)));
-  CALL_SUBTEST_81((svd_moved_from_recompute<MatrixXcf, ComputeThinU | ComputeThinV>(40, 25)));
-  CALL_SUBTEST_81((svd_moved_from_recompute<Matrix<double, Dynamic, 20>, ComputeThinU | ComputeThinV>(50, 20)));
-  CALL_SUBTEST_81((svd_moved_from_recompute<Matrix4d, ComputeFullU | ComputeFullV>(4, 4)));
+  CALL_SUBTEST_91((svd_moved_from_recompute<MatrixXcf, ComputeThinU | ComputeThinV>(40, 25)));
+  CALL_SUBTEST_92((svd_moved_from_recompute<Matrix<double, Dynamic, 20>, ComputeThinU | ComputeThinV>(50, 20)));
+  CALL_SUBTEST_92((svd_moved_from_recompute<Matrix4d, ComputeFullU | ComputeFullV>(4, 4)));
   CALL_SUBTEST_65((bdcsvd_moved_from_bidiagonal<ComputeFullU | ComputeFullV>(40)));
   CALL_SUBTEST_65((bdcsvd_moved_from_bidiagonal<ComputeThinU | ComputeThinV>(8)));
   CALL_SUBTEST_65((bdcsvd_allocation_size_overflow<>()));

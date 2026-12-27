@@ -1983,6 +1983,7 @@ void selfadjoint_iterative_low_precision_coupling() {
 #endif
 
 // A 1 x 1 matrix has no Householder coefficient: the constructors allocated one that nothing computed.
+template <int>
 void tridiagonalization_1x1() {
   const MatrixXd A = MatrixXd::Constant(1, 1, 3.0);
   MatrixXd B = A;
@@ -2019,10 +2020,10 @@ EIGEN_DECLARE_TEST(eigensolver_selfadjoint) {
   CALL_SUBTEST_22((selfadjoint_iterative_scaling_blocks<double, RowMajor>()));
   CALL_SUBTEST_23((selfadjoint_iterative_scaling_blocks<std::complex<float>, RowMajor>()));
   CALL_SUBTEST_23((selfadjoint_iterative_scaling_blocks<std::complex<double>, ColMajor>()));
-  CALL_SUBTEST_23(selfadjointeigensolver_imaginary_diagonal<std::complex<float>>());
-  CALL_SUBTEST_23(selfadjointeigensolver_imaginary_diagonal<std::complex<double>>());
-  CALL_SUBTEST_23(generalizedselfadjointeigensolver_imaginary_diagonal<std::complex<float>>());
-  CALL_SUBTEST_23(generalizedselfadjointeigensolver_imaginary_diagonal<std::complex<double>>());
+  CALL_SUBTEST_30(selfadjointeigensolver_imaginary_diagonal<std::complex<float>>());
+  CALL_SUBTEST_30(selfadjointeigensolver_imaginary_diagonal<std::complex<double>>());
+  CALL_SUBTEST_31(generalizedselfadjointeigensolver_imaginary_diagonal<std::complex<float>>());
+  CALL_SUBTEST_33(generalizedselfadjointeigensolver_imaginary_diagonal<std::complex<double>>());
   CALL_SUBTEST_21((direct_selfadjoint_clustered_boundary<float, ColMajor>()));
   CALL_SUBTEST_21((direct_selfadjoint_rotated_boundary<float, ColMajor>()));
   CALL_SUBTEST_21((direct_selfadjoint_rotated_boundary<double, RowMajor>()));
@@ -2048,7 +2049,7 @@ EIGEN_DECLARE_TEST(eigensolver_selfadjoint) {
   CALL_SUBTEST_21((selfadjoint_iterative_low_precision_coupling<float>()));
   int s = 0;
   CALL_SUBTEST_4(generalizedselfadjointeigensolver_no_malloc<MatrixXd>());
-  CALL_SUBTEST_4(tridiagonalization_1x1());
+  CALL_SUBTEST_4(tridiagonalization_1x1<0>());
   // An empty matrix took the maximum of no coefficients.
   CALL_SUBTEST_4({
     MatrixXd A(0, 0);
@@ -2124,12 +2125,12 @@ EIGEN_DECLARE_TEST(eigensolver_selfadjoint) {
     CALL_SUBTEST_8(selfadjointeigensolver_tridiagonal_graded_all<float>());
     CALL_SUBTEST_8(selfadjointeigensolver_isolated_tiny_block_all<double>());
     CALL_SUBTEST_8(selfadjointeigensolver_isolated_tiny_block_all<float>());
-    CALL_SUBTEST_8(matrix_operator_norm_scale_sweep<float>());
-    CALL_SUBTEST_8(matrix_operator_norm_scale_sweep<double>());
-    CALL_SUBTEST_8(matrix_operator_norm_scale_sweep<std::complex<float>>());
-    CALL_SUBTEST_8(matrix_operator_norm_scale_sweep<std::complex<double>>());
-    CALL_SUBTEST_8(selfadjoint_view_operator_norm_unreferenced<std::complex<float>>());
-    CALL_SUBTEST_8(selfadjoint_view_operator_norm_unreferenced<std::complex<double>>());
+    CALL_SUBTEST_29(matrix_operator_norm_scale_sweep<float>());
+    CALL_SUBTEST_29(matrix_operator_norm_scale_sweep<double>());
+    CALL_SUBTEST_32(matrix_operator_norm_scale_sweep<std::complex<float>>());
+    CALL_SUBTEST_32(matrix_operator_norm_scale_sweep<std::complex<double>>());
+    CALL_SUBTEST_32(selfadjoint_view_operator_norm_unreferenced<std::complex<float>>());
+    CALL_SUBTEST_32(selfadjoint_view_operator_norm_unreferenced<std::complex<double>>());
 
     // diagonal matrices
     CALL_SUBTEST_17(selfadjointeigensolver_diagonal(Matrix3d()));

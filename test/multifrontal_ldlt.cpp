@@ -1316,7 +1316,7 @@ EIGEN_DECLARE_TEST(multifrontal_ldlt) {
 
   CALL_SUBTEST_23((test_failing_columns_before_pivots<float, int, ColMajor>()));
   CALL_SUBTEST_23((test_failing_columns_before_pivots<double, long int, RowMajor>()));
-  CALL_SUBTEST_23((test_failing_columns_before_pivots<std::complex<double>, int, ColMajor>()));
+  CALL_SUBTEST_27((test_failing_columns_before_pivots<std::complex<double>, int, ColMajor>()));
 
   CALL_SUBTEST_24((test_relaxed_fronts<float, int, ColMajor>()));
   CALL_SUBTEST_24((test_relaxed_fronts<double, long int, RowMajor>()));

@@ -1373,7 +1373,8 @@ struct NumTraits<householder_autodiff_test::Dual> : GenericNumTraits<householder
 };
 }  // namespace Eigen
 
-inline void householder_autodiff_zero_head() {
+template <int>
+void householder_autodiff_zero_head() {
   using Dual = householder_autodiff_test::Dual;
   const double eps = NumTraits<double>::epsilon();
 
@@ -2133,6 +2134,7 @@ void householder_sequence_left_blocking() {
 
 // Sequences of fewer than 48 reflectors go through block reflectors only where those were measured faster: with
 // packets of 32 bytes or more, and with NEON. long double has no packets.
+template <int>
 void block_householder_min_length() {
   VERIFY_IS_EQUAL(internal::block_householder_min_length_on_the_left<long double>(), Index(48));
 #if defined(EIGEN_VECTORIZE_AVX) || (defined(EIGEN_VECTORIZE_NEON) && EIGEN_ARCH_ARM64)
@@ -2279,27 +2281,27 @@ void block_householder_stack_buffer() {
 }
 
 EIGEN_DECLARE_TEST(householder) {
-  CALL_SUBTEST_29(block_householder_min_length());
+  CALL_SUBTEST_29(block_householder_min_length<0>());
   CALL_SUBTEST_29(householder_sequence_empty_destination<MatrixXd>());
   CALL_SUBTEST_29(block_householder_stack_buffer<float>());
   CALL_SUBTEST_29(block_householder_stack_buffer<double>());
   CALL_SUBTEST_29(block_householder_stack_buffer<std::complex<float>>());
   CALL_SUBTEST_29(block_householder_stack_buffer<std::complex<double>>());
-  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<float>());
-  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<double>());
-  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<std::complex<float>>());
-  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<std::complex<double>>());
+  CALL_SUBTEST_32(block_householder_triangular_factor_layouts<float>());
+  CALL_SUBTEST_32(block_householder_triangular_factor_layouts<double>());
+  CALL_SUBTEST_36(block_householder_triangular_factor_layouts<std::complex<float>>());
+  CALL_SUBTEST_36(block_householder_triangular_factor_layouts<std::complex<double>>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheLeft>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheRight>());
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<float>(7));
-  CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(7));
-  CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(200));
-  CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(1));
-  CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(3));
-  CALL_SUBTEST_26(householder_eval_into_vectors_leading_columns());
-  CALL_SUBTEST_26(householder_eval_into_vectors_sizes<double>());
-  CALL_SUBTEST_26(householder_eval_into_strided_vectors());
-  CALL_SUBTEST_26(householder_eval_into_vectors_sizes<std::complex<float>>());
+  CALL_SUBTEST_31(householder_real_sequence_complex_matrix<double>(7));
+  CALL_SUBTEST_31(householder_real_sequence_complex_matrix<double>(200));
+  CALL_SUBTEST_31(householder_real_sequence_complex_matrix<double>(1));
+  CALL_SUBTEST_31(householder_real_sequence_complex_matrix<double>(3));
+  CALL_SUBTEST_30(householder_eval_into_vectors_leading_columns());
+  CALL_SUBTEST_30(householder_eval_into_vectors_sizes<double>());
+  CALL_SUBTEST_34(householder_eval_into_strided_vectors());
+  CALL_SUBTEST_34(householder_eval_into_vectors_sizes<std::complex<float>>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(householder(Matrix<double, 2, 2>()));
     CALL_SUBTEST_2(householder(Matrix<float, 2, 3>()));
@@ -2344,7 +2346,7 @@ EIGEN_DECLARE_TEST(householder) {
   CALL_SUBTEST_27(householder_xlarfg_special_values_flushed<double>());
   CALL_SUBTEST_27(householder_xlarfg_special_values_flushed<std::complex<float>>());
   CALL_SUBTEST_27(householder_xlarfg_special_values_flushed<std::complex<double>>());
-  CALL_SUBTEST_27(householder_autodiff_zero_head());
+  CALL_SUBTEST_27(householder_autodiff_zero_head<0>());
   CALL_SUBTEST_28(householder_xlarfg_special_values<half>());
   CALL_SUBTEST_28(householder_xlarfg_special_values<bfloat16>());
   CALL_SUBTEST_28(householder_xlarfg_special_values<std::complex<half>>());
@@ -2382,8 +2384,8 @@ EIGEN_DECLARE_TEST(householder) {
     CALL_SUBTEST_25((householder_right_fixed_columns<std::complex<double>, RowMajor>()));
   }
   CALL_SUBTEST_23(householder_structured_products<double>(1));
-  CALL_SUBTEST_29(householder_sequence_left_blocking<float>());
-  CALL_SUBTEST_29(householder_sequence_left_blocking<double>());
-  CALL_SUBTEST_29(householder_sequence_left_blocking<std::complex<float>>());
-  CALL_SUBTEST_29(householder_sequence_left_blocking<std::complex<double>>());
+  CALL_SUBTEST_33(householder_sequence_left_blocking<float>());
+  CALL_SUBTEST_33(householder_sequence_left_blocking<double>());
+  CALL_SUBTEST_35(householder_sequence_left_blocking<std::complex<float>>());
+  CALL_SUBTEST_35(householder_sequence_left_blocking<std::complex<double>>());
 }

@@ -767,9 +767,12 @@ if(EIGEN_GPU_TEST_MODE MATCHES "^(cuda|hip)")
   set(EIGEN_ADD_TEST_FILENAME_EXTENSION "cu")
 
   ei_add_test(gpu_example)
-  ei_add_test(gpu_basic)
-  set_property(SOURCE gpu_basic.cu APPEND PROPERTY COMPILE_OPTIONS
-               "$<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:--fmad=false>")
+  foreach(gpu_test gpu_coeffwise gpu_complex gpu_decompositions gpu_eigenvalues
+                   gpu_half gpu_products gpu_selfadjoint gpu_triangular)
+    ei_add_test(${gpu_test})
+    set_property(SOURCE ${gpu_test}.cu APPEND PROPERTY COMPILE_OPTIONS
+                 "$<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:--fmad=false>")
+  endforeach()
   ei_add_test(gpu_no_debug)
   # Without the option, nvcc warns about every constexpr function that device code can reach (20013 and 20015).
   set(EIGEN_GPU_TEST_WITHOUT_RELAXED_CONSTEXPR ON)

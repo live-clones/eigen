@@ -62,6 +62,7 @@ std::enable_if_t<std::is_same<T1, T2>::value, bool> is_same_seq_type(const T1& a
 
 enum DummyEnum { XX = 0, YY = 1 };
 
+template <int>
 void check_indexed_view() {
   constexpr Index n = 10;
 
@@ -525,6 +526,7 @@ void check_indexed_view() {
   }
 }
 
+template <int>
 void check_tutorial_examples() {
   constexpr int kRows = 11;
   constexpr int kCols = 21;
@@ -775,8 +777,9 @@ void check_tutorial_examples() {
     VERIFY_IS_EQUAL(slice, block);
   }
   {
-    constexpr auto n = fix<4>;
-    constexpr auto stride = fix<3>;
+    // Static, because Clang 14 rejects automatic variables of class type as template arguments in a template.
+    static constexpr auto n = fix<4>;
+    static constexpr auto stride = fix<3>;
     auto slice = A(all, lastN(n, stride));
     auto block = Eigen::Map<Eigen::Matrix<double, kRows, n, ColMajor>, 0, OuterStride<stride * kRows>>(
         A.data() + (kCols - 1 - (n - 1) * stride) * kRows, A.rows(), n);
@@ -844,6 +847,7 @@ void check_tutorial_examples() {
 }
 
 // Regression test for bug #1943: IndexedView with temporary expression indices.
+template <int>
 void check_expression_indices() {
   MatrixXd m(3, 4);
   m << 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12;
@@ -925,6 +929,7 @@ struct check_direct_select_evaluator<
 };
 
 // Regression test for bug #3092: IndexedView nested in a comparison-based select expression.
+template <int>
 void check_indexed_view_select() {
   ArrayXXd values(3, 4);
   values << 0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8, 11;
@@ -1055,6 +1060,7 @@ void check_indexed_view_select() {
 // whatever the nested expression is. Inheriting the nested RowMajorBit on top of
 // that contradicted it: the plain object of a Dynamic-by-1 row-major expression
 // is an invalid Matrix/Array type, so forming one failed to compile.
+template <int>
 void check_indexed_view_storage_order() {
   Array<double, Dynamic, Dynamic, RowMajor> values(3, 4);
   values << 0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8, 11;
@@ -1115,6 +1121,7 @@ void check_indexed_view_strides() {
   VERIFY_IS_APPROX(N * A(seq(0, 5, 2), 3), N * VectorXd(A(seq(0, 5, 2), 3)));
 }
 
+template <int>
 void check_aliasing() {
   Eigen::Vector<float, 5> z = {0.0f, 1.1f, 2.2f, 3.3f, 4.4f};
   std::vector<int> left_indices = {0, 1, 3, 4};
@@ -1125,6 +1132,7 @@ void check_aliasing() {
 }
 
 // Vector-shaped views provide linear coeffRef(), like every other writable vector expression.
+template <int>
 void check_vector_coeffRef() {
   MatrixXd A = MatrixXd::Random(6, 5);
   const std::vector<int> rows = {4, 0, 2};
@@ -1152,6 +1160,7 @@ void check_vector_coeffRef() {
 }
 
 // The size of seq(first, last, incr) must not be computed through last - first + incr, which can overflow.
+template <int>
 void check_seq_size_overflow() {
   const Index highest = NumTraits<Index>::highest();
   const Index lowest = NumTraits<Index>::lowest();
@@ -1205,6 +1214,7 @@ void check_seq_size_overflow() {
 }
 
 // lastN(size, incr) computes its first index, last - (size - 1) * incr, in Index whatever the types of its arguments.
+template <int>
 void check_lastN_index_arithmetic() {
   EIGEN_IF_CONSTEXPR (std::numeric_limits<Index>::digits > std::numeric_limits<int>::digits) {
     // (count - 1) * step == 2^31 does not fit in an int.
@@ -1267,20 +1277,20 @@ void check_indexed_view_alignment() {
 
 EIGEN_DECLARE_TEST(indexed_view) {
   for (int i = 0; i < g_repeat; i++) {
-    CALL_SUBTEST_1(check_indexed_view());
+    CALL_SUBTEST_1(check_indexed_view<0>());
   }
-  CALL_SUBTEST_1(check_tutorial_examples());
-  CALL_SUBTEST_1(check_expression_indices());
-  CALL_SUBTEST_1(check_indexed_view_select());
-  CALL_SUBTEST_1(check_indexed_view_storage_order());
+  CALL_SUBTEST_1(check_tutorial_examples<0>());
+  CALL_SUBTEST_1(check_expression_indices<0>());
+  CALL_SUBTEST_1(check_indexed_view_select<0>());
+  CALL_SUBTEST_1(check_indexed_view_storage_order<0>());
   CALL_SUBTEST_1(check_indexed_view_strides<MatrixXd>());
   CALL_SUBTEST_1((check_indexed_view_strides<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
   CALL_SUBTEST_1((check_indexed_view_strides<Matrix<double, 6, 8>>()));
   CALL_SUBTEST_1((check_indexed_view_strides<Matrix<double, 6, 8, RowMajor>>()));
-  CALL_SUBTEST_1(check_aliasing());
-  CALL_SUBTEST_1(check_vector_coeffRef());
-  CALL_SUBTEST_1(check_seq_size_overflow());
-  CALL_SUBTEST_1(check_lastN_index_arithmetic());
+  CALL_SUBTEST_1(check_aliasing<0>());
+  CALL_SUBTEST_1(check_vector_coeffRef<0>());
+  CALL_SUBTEST_1(check_seq_size_overflow<0>());
+  CALL_SUBTEST_1(check_lastN_index_arithmetic<0>());
   CALL_SUBTEST_1(check_indexed_view_alignment<float>());
   CALL_SUBTEST_1(check_indexed_view_alignment<double>());
 

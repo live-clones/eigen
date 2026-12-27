@@ -308,6 +308,7 @@ void test_sparselu_narrow_index() {
 // arrays are sized in Index. The symmetric arrowhead matrix with a dense first row and column fills in completely in
 // natural order, about n^2 / 2 entries in L and in U, and 32767 is the largest position that short can store. The
 // positions wrapped, and the factorization then read and wrote outside the arrays.
+template <int>
 void test_sparselu_factor_entry_count() {
   using SpMat = SparseMatrix<double, ColMajor, short>;
   using Solver = SparseLU<SpMat, NaturalOrdering<short>>;
@@ -354,6 +355,7 @@ void test_sparselu_factor_entry_count() {
 // matrix has 32896 entries. Every column is its own supernode, so L has 2 n - 1 = 511 entries and U holds the 32640
 // above the diagonal in its sparse part, below the 32767 that short counts, while the 256 diagonal entries live in the
 // supernodes. The map of U was given the count of all entries, which StorageIndex cannot hold.
+template <int>
 void test_sparselu_unnumbered_u_entries() {
   using SpMat = SparseMatrix<double, ColMajor, short>;
   using Solver = SparseLU<SpMat, NaturalOrdering<short>>;
@@ -504,8 +506,8 @@ EIGEN_DECLARE_TEST(sparselu) {
   CALL_SUBTEST_10(test_sparselu_tiny_fill_estimate<double>());
   CALL_SUBTEST_10(test_sparselu_narrow_index<double>());
   CALL_SUBTEST_10(test_sparselu_failed_lsub_expansion());
-  CALL_SUBTEST_10(test_sparselu_factor_entry_count());
-  CALL_SUBTEST_10(test_sparselu_unnumbered_u_entries());
+  CALL_SUBTEST_10(test_sparselu_factor_entry_count<0>());
+  CALL_SUBTEST_10(test_sparselu_unnumbered_u_entries<0>());
   CALL_SUBTEST_10(test_sparselu_etree_index_limit<short>());
   // The scaled column leads a supernode (0) or lies inside one (1); COLAMD is free to move it.
   for (Index scaledColumn = 0; scaledColumn < 2; ++scaledColumn) {

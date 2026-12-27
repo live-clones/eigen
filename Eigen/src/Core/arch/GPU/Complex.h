@@ -41,7 +41,7 @@
 //  - Device code outside namespace Eigen that applies these operators to a
 //    dependent Scalar reaches them only through `EIGEN_USING_STD_COMPLEX_OPERATORS`,
 //    `using namespace Eigen;`, or using-declarations in scope (see
-//    test/gpu_basic.cu); ADL alone finds the host-only std:: operators.
+//    test/gpu_complex.cu); ADL alone finds the host-only std:: operators.
 
 #if defined(EIGEN_GPUCC) && defined(EIGEN_GPU_COMPILE_PHASE)
 

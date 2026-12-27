@@ -422,6 +422,7 @@ void product_extra(const MatrixType& m) {
 }
 
 // Regression test for bug reported at http://forum.kde.org/viewtopic.php?f=74&t=96947
+template <int>
 void mat_mat_scalar_scalar_product() {
   Eigen::Matrix2Xd dNdxy(2, 3);
   dNdxy << -0.5, 0.5, 0, -0.3, 0, 0.3;
@@ -1473,6 +1474,7 @@ void commutative_transposed_product_expression() {
                              Product<TransposeType, TransposeType, DefaultProduct>>::value));
 }
 
+template <int>
 void noncommutative_transposed_product_expression() {
   using QMatrix = Matrix<noncommutative_scalar::Quaternion, Dynamic, Dynamic>;
   using QProduct = Product<QMatrix, QMatrix, DefaultProduct>;
@@ -1481,6 +1483,7 @@ void noncommutative_transposed_product_expression() {
 
 // A scalar factor is folded into a structured lhs only when the view can represent it; a complex factor on a real
 // triangular view times a complex vector is evaluated through the unfolded product instead.
+template <int>
 void scaled_real_structured_complex_vector() {
   using Cf = std::complex<float>;
   const Index n = 7;
@@ -1658,12 +1661,12 @@ void constant_factor_shape() {
 }
 
 EIGEN_DECLARE_TEST(product_extra) {
-  CALL_SUBTEST_20(scaled_real_structured_complex_vector());
+  CALL_SUBTEST_20(scaled_real_structured_complex_vector<0>());
   CALL_SUBTEST_20((quaternion_transposed_product<noncommutative_scalar::Quaternion, ColMajor>()));
   CALL_SUBTEST_20((quaternion_transposed_product<noncommutative_scalar::Quaternion, RowMajor>()));
   CALL_SUBTEST_20(commutative_transposed_product_expression<double>());
   CALL_SUBTEST_20(commutative_transposed_product_expression<std::complex<double>>());
-  CALL_SUBTEST_20(noncommutative_transposed_product_expression());
+  CALL_SUBTEST_20(noncommutative_transposed_product_expression<0>());
   CALL_SUBTEST_20((ordered_gemv_stack_buffer_in_loop<ColMajor, false>()));
   CALL_SUBTEST_20((ordered_gemv_stack_buffer_in_loop<RowMajor, false>()));
   CALL_SUBTEST_20((ordered_gemv_stack_buffer_in_loop<ColMajor, true>()));
@@ -1722,7 +1725,7 @@ EIGEN_DECLARE_TEST(product_extra) {
         MatrixXf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_2(product_extra(
         MatrixXd(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
-    CALL_SUBTEST_2(mat_mat_scalar_scalar_product());
+    CALL_SUBTEST_2(mat_mat_scalar_scalar_product<0>());
     CALL_SUBTEST_3(product_extra(MatrixXcf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2),
                                            internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2))));
     CALL_SUBTEST_4(product_extra(MatrixXcd(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2),

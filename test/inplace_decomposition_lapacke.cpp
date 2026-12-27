@@ -121,6 +121,7 @@ EIGEN_PIVOTED_QR_PROBES(z, lapack_complex_double)
 #undef EIGEN_QR_PROBES
 #undef EIGEN_PIVOTED_QR_PROBES
 
+template <int>
 void colpiv_qr_lapacke_rejected_input() {
   const MatrixXd A = MatrixXd::Random(6, 4);
   const VectorXd b = A * VectorXd::Random(4);
@@ -287,6 +288,7 @@ void qr_lapacke_empty() {
 }
 
 // xLANHE takes the modulus of a coefficient, which can overflow for finite components.
+template <int>
 void selfadjoint_lapacke_overflow() {
   const double highest = NumTraits<double>::highest();
   MatrixXcd A = MatrixXcd::Zero(2, 2);
@@ -316,18 +318,18 @@ void selfadjoint_lapacke_overflow() {
 }
 
 EIGEN_DECLARE_TEST(inplace_decomposition_lapacke) {
-  selfadjoint_lapacke_overflow();
-  inplace_plain_lapacke_dispatch<ColMajor>();
-  inplace_plain_lapacke_dispatch<RowMajor>();
-  empty_lapacke_input<ColMajor>();
-  empty_lapacke_input<RowMajor>();
-  colpiv_qr_lapacke_rejected_input();
-  schur_lapacke_rejected_input<ColMajor>();
-  schur_lapacke_rejected_input<RowMajor>();
-  qr_lapacke_empty<float>();
-  qr_lapacke_empty<double>();
-  qr_lapacke_empty<std::complex<float>>();
-  qr_lapacke_empty<std::complex<double>>();
-  inplace_lapacke_inner_stride<ColMajor>();
-  inplace_lapacke_inner_stride<RowMajor>();
+  CALL_SUBTEST_1(selfadjoint_lapacke_overflow<0>());
+  CALL_SUBTEST_2(inplace_plain_lapacke_dispatch<ColMajor>());
+  CALL_SUBTEST_3(inplace_plain_lapacke_dispatch<RowMajor>());
+  CALL_SUBTEST_4(empty_lapacke_input<ColMajor>());
+  CALL_SUBTEST_12(empty_lapacke_input<RowMajor>());
+  CALL_SUBTEST_1(colpiv_qr_lapacke_rejected_input<0>());
+  CALL_SUBTEST_5(schur_lapacke_rejected_input<ColMajor>());
+  CALL_SUBTEST_11(schur_lapacke_rejected_input<RowMajor>());
+  CALL_SUBTEST_6(qr_lapacke_empty<float>());
+  CALL_SUBTEST_8(qr_lapacke_empty<double>());
+  CALL_SUBTEST_9(qr_lapacke_empty<std::complex<float>>());
+  CALL_SUBTEST_10(qr_lapacke_empty<std::complex<double>>());
+  CALL_SUBTEST_7(inplace_lapacke_inner_stride<ColMajor>());
+  CALL_SUBTEST_7(inplace_lapacke_inner_stride<RowMajor>());
 }

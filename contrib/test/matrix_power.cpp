@@ -350,7 +350,7 @@ EIGEN_DECLARE_TEST(matrix_power) {
   CALL_SUBTEST_12(testGeneral(Matrix3e(), 4096 * NumTraits<long double>::epsilon()));
 
   CALL_SUBTEST_2(testInPlace(Matrix2d(), 2048 * NumTraits<double>::epsilon()));
-  CALL_SUBTEST_7(testInPlace(Matrix3dRowMajor(), 4096 * NumTraits<double>::epsilon()));
+  CALL_SUBTEST_13(testInPlace(Matrix3dRowMajor(), 4096 * NumTraits<double>::epsilon()));
   CALL_SUBTEST_3(testInPlace(Matrix4cd(), 4096 * NumTraits<std::complex<double>>::epsilon()));
   CALL_SUBTEST_4(testInPlace(MatrixXd(8, 8), 16384 * NumTraits<double>::epsilon()));
   CALL_SUBTEST_1(testInPlace(Matrix2f(), 2048 * NumTraits<float>::epsilon()));
@@ -377,7 +377,7 @@ EIGEN_DECLARE_TEST(matrix_power) {
   CALL_SUBTEST_12(testSingular(Matrix3e(), 1024 * NumTraits<long double>::epsilon()));
 
   CALL_SUBTEST_2(testLogThenExp(Matrix2d(), 128 * NumTraits<double>::epsilon()));
-  CALL_SUBTEST_7(testLogThenExp(Matrix3dRowMajor(), 128 * NumTraits<double>::epsilon()));
+  CALL_SUBTEST_14(testLogThenExp(Matrix3dRowMajor(), 128 * NumTraits<double>::epsilon()));
   CALL_SUBTEST_3(testLogThenExp(Matrix4cd(), 8 * NumTraits<std::complex<double>>::epsilon()));
   CALL_SUBTEST_4(testLogThenExp(MatrixXd(8, 8), 64 * NumTraits<double>::epsilon()));
   CALL_SUBTEST_1(testLogThenExp(Matrix2f(), 64 * NumTraits<float>::epsilon()));

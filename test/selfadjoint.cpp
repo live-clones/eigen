@@ -287,6 +287,7 @@ void selfadjoint_nested_expression() {
   VERIFY_IS_EQUAL(b(0, 1), 1.0);
 }
 
+template <int>
 void bug_159() {
   Matrix3d m = Matrix3d::Random().selfadjointView<Lower>();
   EIGEN_UNUSED_VARIABLE(m);
@@ -402,6 +403,7 @@ void check_selfadjoint_l1norm_explicit_complex() {
   check_selfadjoint_l1norm_explicit_matrix_modes<Complex, HalfPacket>();
 }
 
+template <int>
 void selfadjoint_l1norm_packet_param_check() {
   STATIC_CHECK((
       !internal::packet_traits<float>::Vectorizable ||
@@ -467,7 +469,7 @@ EIGEN_DECLARE_TEST(selfadjoint) {
     TEST_SET_BUT_UNUSED_VARIABLE(s);
   }
 
-  CALL_SUBTEST_1(bug_159());
+  CALL_SUBTEST_1(bug_159<0>());
   CALL_SUBTEST_2(selfadjoint_copy_fixed<Matrix4d>());
   CALL_SUBTEST_2((selfadjoint_copy_fixed<Matrix<double, 4, 4, RowMajor> >()));
   CALL_SUBTEST_3(selfadjoint_copy_fixed<Matrix4cd>());
@@ -489,5 +491,5 @@ EIGEN_DECLARE_TEST(selfadjoint) {
   CALL_SUBTEST_6(selfadjoint_l1norm_zero_sized<std::complex<float> >());
   CALL_SUBTEST_7(selfadjoint_l1norm_lowprec<half>());
   CALL_SUBTEST_7(selfadjoint_l1norm_lowprec<bfloat16>());
-  CALL_SUBTEST_4(selfadjoint_l1norm_packet_param_check());
+  CALL_SUBTEST_4(selfadjoint_l1norm_packet_param_check<0>());
 }
