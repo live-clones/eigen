@@ -309,6 +309,26 @@ void partial_piv_lu_solve_no_malloc() {
   Eigen::internal::set_is_malloc_allowed(false);
 }
 
+// LDLT::rankUpdate() uses only the vector that LDLT holds, also where it reaches zero pivots.
+template <typename Scalar, int UpLo>
+void ldlt_rank_update_no_malloc() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  const Index n = 9;
+  Eigen::internal::set_is_malloc_allowed(true);
+  const Vec u = Vec::Random(n), v = Vec::Random(n), w = u + v;
+  LDLT<Mat, UpLo> ldlt(n);
+  ldlt.rankUpdate(u, RealScalar(1));
+  Eigen::internal::set_is_malloc_allowed(false);
+  ldlt.rankUpdate(v, RealScalar(1));
+  ldlt.rankUpdate(w, RealScalar(1));
+  Eigen::internal::set_is_malloc_allowed(true);
+  VERIFY_IS_EQUAL(ldlt.info(), Eigen::Success);
+  VERIFY_IS_APPROX(ldlt.reconstructedMatrix(), Mat(u * u.adjoint() + v * v.adjoint() + w * w.adjoint()));
+  Eigen::internal::set_is_malloc_allowed(false);
+}
+
 // A HouseholderSequence of up to 48 reflectors reaches a fixed-size matrix one reflector at a time, with a workspace
 // of fixed size, however large the matrix is.
 template <typename Scalar>
@@ -462,6 +482,8 @@ EIGEN_DECLARE_TEST(nomalloc) {
   CALL_SUBTEST_11(is_orthogonal_no_malloc<bfloat16>());
   CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<double>());
   CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<std::complex<float>>());
+  CALL_SUBTEST_15((ldlt_rank_update_no_malloc<double, Lower>()));
+  CALL_SUBTEST_15((ldlt_rank_update_no_malloc<std::complex<float>, Upper>()));
   CALL_SUBTEST_16(householder_sequence_preallocated_no_malloc<MatrixXd>());
   CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<double>());
   CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<std::complex<float>>());

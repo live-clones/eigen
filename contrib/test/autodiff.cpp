@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include <Eigen/Cholesky>
 #include <Eigen/Geometry>
 #include <Eigen/Jacobi>
 #include <Eigen/QR>
@@ -489,6 +490,28 @@ void test_autodiff_selfadjoint_l1norm() {
   VERIFY(llt.info() == Success);
 }
 
+// The diagonal of m depends on x and w on y; the updated factorization must reproduce m + w w^T and its derivatives.
+template <int Size>
+void test_autodiff_ldlt_rank_update() {
+  using AD = AutoDiffScalar<Vector2d>;
+  using Mat = Matrix<AD, Size, Size>;
+  Mat m = Mat::Constant(3, 3, AD(0.5));
+  Matrix<AD, Size, 1> w(3);
+  for (Index i = 0; i < 3; ++i) {
+    m(i, i) = AD(4.0 + double(i), Vector2d::UnitX());
+    w(i) = AD(0.3 * double(i + 1), Vector2d::UnitY());
+  }
+  LDLT<Mat> ldlt(m);
+  ldlt.rankUpdate(w, AD(1.0));
+  VERIFY_IS_EQUAL(ldlt.info(), Success);
+  const Mat actual = ldlt.reconstructedMatrix();
+  const Mat expected = m + w * w.transpose();
+  for (Index i = 0; i < expected.size(); ++i) {
+    VERIFY_IS_APPROX(actual(i).value(), expected(i).value());
+    VERIFY_IS_APPROX(actual(i).derivatives(), expected(i).derivatives());
+  }
+}
+
 template <typename Derivatives>
 void test_autodiff_makegivens() {
   using AD = AutoDiffScalar<Derivatives>;
@@ -733,6 +756,8 @@ EIGEN_DECLARE_TEST(autodiff) {
   CALL_SUBTEST_5(test_autodiff_hypot<VectorXd>());
   CALL_SUBTEST_5(test_autodiff_geometry_atan2<Vector2d>());
   CALL_SUBTEST_5(test_autodiff_geometry_atan2<VectorXd>());
+  CALL_SUBTEST_6(test_autodiff_ldlt_rank_update<3>());
+  CALL_SUBTEST_6(test_autodiff_ldlt_rank_update<Dynamic>());
   CALL_SUBTEST_6(test_autodiff_makegivens<Vector2d>());
   CALL_SUBTEST_6(test_autodiff_makegivens<VectorXd>());
   CALL_SUBTEST_7(test_autodiff_householder_qr<Vector4d>());
