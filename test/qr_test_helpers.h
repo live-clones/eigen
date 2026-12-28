@@ -120,7 +120,7 @@ void qr_subnormal_matrix() {
   const RealScalar s = std::ldexp((std::numeric_limits<RealScalar>::denorm_min)(), 14);
   const Index rows = internal::random<Index>(2, 20);
   const Index cols = internal::random<Index>(2, 20);
-  std::vector<Index> p(rows), q(cols);
+  Matrix<Index, Dynamic, 1> p(rows), q(cols);
   for (Index i = 0; i < rows; ++i) p[i] = i;
   for (Index j = 0; j < cols; ++j) q[j] = j;
   for (Index i = rows - 1; i > 0; --i) std::swap(p[i], p[internal::random<Index>(0, i)]);
