@@ -149,7 +149,7 @@ template <typename Scalar>
 void madd_rounding_test() {
   constexpr bool Vectorized = internal::packet_traits<Scalar>::Vectorizable && (ActualPacketAccessBit != 0u);
   constexpr bool Fused =
-      Vectorized ? packet_madd_is_fused<Scalar>::value : internal::scalar_madd_uses_fma<Scalar>::value;
+      std::conditional_t<Vectorized, packet_madd_is_fused<Scalar>, internal::scalar_madd_uses_fma<Scalar>>::value;
   // Without packets or explicit scalar FMA, a compiler without -ffp-contract=off may contract the scalar expression.
   EIGEN_IF_CONSTEXPR (!Vectorized && !Fused) return;
   const Scalar one(1), eps = NumTraits<Scalar>::epsilon();
@@ -185,7 +185,8 @@ void madd_rounding_test<bfloat16>() {
 
   // The product can overflow in float.
   constexpr bool Vectorized = internal::packet_traits<float>::Vectorizable && (ActualPacketAccessBit != 0u);
-  constexpr bool Fused = Vectorized ? packet_madd_is_fused<float>::value : internal::scalar_madd_uses_fma<float>::value;
+  constexpr bool Fused =
+      std::conditional_t<Vectorized, packet_madd_is_fused<float>, internal::scalar_madd_uses_fma<float>>::value;
   EIGEN_IF_CONSTEXPR (!Vectorized && !Fused) return;
   const float big = std::ldexp(1.f, 127);
   const MaddCase<bfloat16> overflow[] = {
