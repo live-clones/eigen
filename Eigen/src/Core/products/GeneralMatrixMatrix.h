@@ -946,6 +946,12 @@ struct gemm_operand_traits<
 template <typename Xpr>
 struct gemm_operand_traits<const Xpr> : gemm_operand_traits<Xpr> {};
 
+// The operand of a kernel that takes a matrix as a pointer and an outer stride, which requires a unit inner stride.
+// blas_traits also gives direct access to strided compile-time vectors; those are copied.
+template <typename Xpr, typename Access = typename blas_traits<Xpr>::DirectLinearAccessType>
+using outer_stride_access_t = std::conditional_t<inner_stride_at_compile_time<remove_all_t<Access>>::value == 1, Access,
+                                                 typename gemm_product_workspace<remove_all_t<Access>>::type>;
+
 template <typename Lhs, typename Rhs,
           bool Commutative = blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>::value>
 struct gemm_product_impl;

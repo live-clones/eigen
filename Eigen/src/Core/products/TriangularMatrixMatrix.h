@@ -441,10 +441,10 @@ struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
     using RhsScalar = typename Rhs::Scalar;
     using Scalar = typename Dest::Scalar;
     using LhsBlasTraits = internal::blas_traits<Lhs>;
-    using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhsType = outer_stride_access_t<Lhs>;
     using ActualLhsTypeCleaned = internal::remove_all_t<ActualLhsType>;
     using RhsBlasTraits = internal::blas_traits<Rhs>;
-    using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
+    using ActualRhsType = outer_stride_access_t<Rhs>;
     using ActualRhsTypeCleaned = internal::remove_all_t<ActualRhsType>;
 
     LhsScalar lhs_alpha = LhsBlasTraits::extractScalarFactor(a_lhs);

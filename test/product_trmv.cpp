@@ -117,6 +117,66 @@ void trmv_negative_stride_destination_all() {
   trmv_negative_stride_destination_shapes<Scalar, RowMajor>();
 }
 
+// The triangle is a view of a vector whose inner stride is not 1, so its coefficients are not contiguous.
+template <int Mode, typename Vector>
+void trmv_strided_triangle(const Vector& v) {
+  using Scalar = typename Vector::Scalar;
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  const typename Vector::PlainObject plain = v;
+  const Dense tri = plain.template triangularView<Mode>().toDenseMatrix();
+  const VectorX<Scalar> x = VectorX<Scalar>::Random(v.cols());
+  const RowVectorX<Scalar> y = RowVectorX<Scalar>::Random(v.rows());
+  const Scalar s = internal::random<Scalar>();
+
+  // The result can be a single inner product that cancels, so the error is not relative to it.
+  VERIFY(verifyProduct(VectorX<Scalar>(v.template triangularView<Mode>() * x), tri.lazyProduct(x), tri, x));
+  VERIFY(verifyProduct(RowVectorX<Scalar>(y * v.template triangularView<Mode>()), y.lazyProduct(tri), y, tri));
+
+  VectorX<Scalar> res = VectorX<Scalar>::Random(v.rows());
+  const VectorX<Scalar> initial = res, ref = res - s * tri.lazyProduct(x);
+  res.noalias() -= s * (v.template triangularView<Mode>() * x);
+  VERIFY(verifyProductUpdate(res, ref, -s, tri, x, initial));
+}
+
+template <typename Vector>
+void trmv_strided_triangle_modes(const Vector& v) {
+  trmv_strided_triangle<Lower>(v);
+  trmv_strided_triangle<Upper>(v);
+  trmv_strided_triangle<UnitLower>(v);
+  trmv_strided_triangle<UnitUpper>(v);
+  trmv_strided_triangle<StrictlyLower>(v);
+  trmv_strided_triangle<StrictlyUpper>(v);
+}
+
+template <typename Scalar>
+void trmv_strided_triangles() {
+  const Index n = internal::random<Index>(2, 100);
+  const Matrix<Scalar, Dynamic, Dynamic> colMajor = Matrix<Scalar, Dynamic, Dynamic>::Random(3, n);
+  const Matrix<Scalar, Dynamic, Dynamic, RowMajor> rowMajor = Matrix<Scalar, Dynamic, Dynamic, RowMajor>::Random(n, 3);
+  const Scalar s = internal::random<Scalar>();
+
+  trmv_strided_triangle_modes(colMajor.row(1));
+  trmv_strided_triangle_modes(colMajor.row(1).transpose());
+  trmv_strided_triangle_modes(rowMajor.col(1));
+  trmv_strided_triangle_modes(rowMajor.col(1).transpose());
+  trmv_strided_triangle_modes((s * colMajor.row(1)).conjugate());
+  trmv_strided_triangle_modes(
+      Map<const RowVectorX<Scalar>, 0, InnerStride<2>>(colMajor.data(), (colMajor.size() + 1) / 2));
+  trmv_strided_triangle_modes(
+      Map<const VectorX<Scalar>, 0, InnerStride<>>(colMajor.data() + 3 * (n - 1), n, InnerStride<>(-3)));
+}
+
+// The strided row's plain type is above EIGEN_STACK_ALLOCATION_LIMIT, so it cannot be copied to a fixed-size object.
+template <int Size>
+void trmv_oversized_strided_triangle() {
+  const MatrixXd storage = MatrixXd::Random(2, Size);
+  const Map<const Matrix<double, 2, Size>> big(storage.data());
+  const VectorXd x = VectorXd::Random(Size);
+  VectorXd res = VectorXd::Zero(1);
+  res.noalias() += big.row(1).template triangularView<Upper>() * x;
+  VERIFY_IS_APPROX(res(0), storage.row(1).transpose().dot(x));
+}
+
 // A real triangular matrix times a complex vector at a fixed size, through the column-major kernel (directly and as the
 // transpose of a row-vector product) and the row-major one. The unevaluated s * v.adjoint() reaches the kernel as a
 // conjugated vector and a scale factor, as in #3214. Without the workaround, GCC 15.2 at -O3 with AVX2 gets sizes 3 and
@@ -405,6 +465,12 @@ EIGEN_DECLARE_TEST(product_trmv) {
     CALL_SUBTEST_8(trmv_real_times_complex_fixed_size_all_modes<4>());
     CALL_SUBTEST_8(trmv_real_times_complex_fixed_size_all_modes<5>());
   }
+  for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_12(trmv_strided_triangles<float>());
+    CALL_SUBTEST_12(trmv_strided_triangles<double>());
+    CALL_SUBTEST_12(trmv_strided_triangles<std::complex<double>>());
+  }
+  CALL_SUBTEST_12(trmv_oversized_strided_triangle<EIGEN_STACK_ALLOCATION_LIMIT / sizeof(double) + 1>());
   CALL_SUBTEST_7((trmv_runtime_block_destination<ColMajor, Lower, Upper>(1.0)));
   CALL_SUBTEST_7((trmv_runtime_block_destination<RowMajor, Lower, Upper>(1.0)));
   CALL_SUBTEST_7((trmv_runtime_block_destination<ColMajor, UnitLower, UnitUpper>(2.0)));

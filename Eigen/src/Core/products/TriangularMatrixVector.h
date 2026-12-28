@@ -310,7 +310,7 @@ struct trmv_selector<Mode, ColMajor> {
     using ResScalar = typename Dest::Scalar;
 
     using LhsBlasTraits = internal::blas_traits<Lhs>;
-    using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhsType = outer_stride_access_t<Lhs>;
     using RhsBlasTraits = internal::blas_traits<Rhs>;
     using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
 
@@ -376,7 +376,7 @@ struct trmv_selector<Mode, RowMajor> {
     using ResScalar = typename Dest::Scalar;
 
     using LhsBlasTraits = internal::blas_traits<Lhs>;
-    using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhsType = outer_stride_access_t<Lhs>;
     using RhsBlasTraits = internal::blas_traits<Rhs>;
     using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
 

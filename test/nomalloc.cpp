@@ -275,9 +275,14 @@ void selfadjoint_direct_operands_no_malloc() {
   Matrix<Scalar, Dynamic, Dynamic, ColMajor> m = Matrix<Scalar, Dynamic, Dynamic, ColMajor>::Random(9, 9);
   Mat a = Mat::Random(9, 9);
   Vec u = Vec::Random(9), v = Vec::Random(9), y = Vec::Zero(9);
+  const Matrix<Scalar, Dynamic, Dynamic, ColMajor> colMajor = a;
+  const Matrix<Scalar, Dynamic, Dynamic, RowMajor> rowMajor = v;
   Eigen::internal::set_is_malloc_allowed(false);
   m.template selfadjointView<Lower>().rankUpdate(u, v, Scalar(0.5));
   m.template selfadjointView<Upper>().rankUpdate(u, v, Scalar(0.5));
+  // Vectors at run time only, but contiguous.
+  m.template selfadjointView<Lower>().rankUpdate(colMajor.leftCols(1), colMajor.middleCols(1, 1), Scalar(0.5));
+  m.template selfadjointView<Upper>().rankUpdate(colMajor.rightCols(1), rowMajor, Scalar(0.5));
   y.noalias() = a.template selfadjointView<Lower>() * u;
   y.noalias() += a.template selfadjointView<Upper>() * v;
 }

@@ -184,6 +184,21 @@ void symm_rowmajor_selfadjoint(Index size, Index othersize) {
 // Test symmetric products at blocking boundary sizes.
 // The existing test uses random sizes; these deterministic sizes exercise
 // transitions in GEBP blocking (early-return at 48, block size changes).
+// A 1x1 selfadjoint factor beside a vector whose inner stride is not 1, which the matrix kernel reads as a matrix.
+template <typename Scalar>
+void symm_strided_vector() {
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index n = internal::random<Index>(2, 100);
+  const Dense colMajor = Dense::Random(3, n);
+  const Matrix<Scalar, Dynamic, Dynamic, RowMajor> rowMajor = Matrix<Scalar, Dynamic, Dynamic, RowMajor>::Random(n, 3);
+  const Dense plainRow = colMajor.row(1), plainCol = rowMajor.col(1);
+  const Dense h = Dense::Random(1, 1);
+  const Dense full = h.template selfadjointView<Lower>();
+
+  VERIFY_IS_APPROX(Dense(h.template selfadjointView<Lower>() * colMajor.row(1)), Dense(full.lazyProduct(plainRow)));
+  VERIFY_IS_APPROX(Dense(rowMajor.col(1) * h.template selfadjointView<Lower>()), Dense(plainCol.lazyProduct(full)));
+}
+
 template <int>
 void product_symm_boundary() {
   const int sizes[] = {1, 2, 3, 4, 8, 16, 47, 48, 49, 64, 96, 128};
@@ -579,6 +594,9 @@ EIGEN_DECLARE_TEST(product_symm) {
   }
 
   // Deterministic blocking boundary tests (outside g_repeat).
+  CALL_SUBTEST_16(symm_strided_vector<float>());
+  CALL_SUBTEST_16(symm_strided_vector<double>());
+  CALL_SUBTEST_16(symm_strided_vector<std::complex<double>>());
   CALL_SUBTEST_9(product_symm_boundary<0>());
 
   // Packed-buffer contract checks and RowMajor selfadjoint operands.

@@ -103,6 +103,35 @@ void mmtr(int size) {
   }
 }
 
+// A 1x1 destination makes a vector with a non-unit inner stride a factor of the rank-k kernel.
+template <typename Scalar>
+void mmtr_strided_vector() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index n = internal::random<Index>(2, 100);
+  const Dense big = Dense::Random(3, n);
+  const auto row = big.row(1);
+  const Dense plainRow = row;
+  const Dense b = Dense::Random(n, 1), a = Dense::Random(1, n);
+  const Dense c = Dense::Random(1, 1);
+  // Two evaluations of c + x y, which can cancel: each has an error of at most about (n + 1) eps (|c| + |x| |y|).
+  const auto close = [&](const Dense& actual, const Dense& expected, const Dense& c0, const Dense& x, const Dense& y) {
+    const RealScalar bound =
+        2 * RealScalar(n + 1) * NumTraits<Scalar>::epsilon() * (numext::abs(c0(0, 0)) + x.norm() * y.norm());
+    return numext::abs(actual(0, 0) - expected(0, 0)) <= bound;
+  };
+
+  Dense res = c;
+  res.template triangularView<Lower>() = row * b;
+  VERIFY(close(res, plainRow.lazyProduct(b), Dense::Zero(1, 1), plainRow, b));
+  res = c;
+  res.template triangularView<Upper>() += a * row.transpose();
+  VERIFY(close(res, c + a.lazyProduct(plainRow.transpose()), c, a, plainRow));
+  res = c;
+  res.template triangularView<Lower>() -= row * row.adjoint();
+  VERIFY(close(res, c - plainRow.lazyProduct(plainRow.adjoint()), c, plainRow, plainRow));
+}
+
 template <typename MatrixType>
 void mmtr_empty_product(Index size) {
   using Scalar = typename MatrixType::Scalar;
@@ -193,6 +222,9 @@ EIGEN_DECLARE_TEST(product_mmtr) {
     CALL_SUBTEST_3((mmtr<std::complex<float> >(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2))));
     CALL_SUBTEST_4((mmtr<std::complex<double> >(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2))));
 
+    CALL_SUBTEST_8(mmtr_strided_vector<float>());
+    CALL_SUBTEST_8(mmtr_strided_vector<double>());
+    CALL_SUBTEST_8(mmtr_strided_vector<std::complex<double>>());
     CALL_SUBTEST_5((mmtr_empty_product<MatrixXd>(48)));
     CALL_SUBTEST_6((mmtr_empty_product<Matrix<double, Dynamic, Dynamic, RowMajor> >(48)));
   }

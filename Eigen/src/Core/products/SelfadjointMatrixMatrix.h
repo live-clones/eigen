@@ -407,9 +407,9 @@ struct selfadjoint_product_impl<Lhs, LhsMode, false, Rhs, RhsMode, false> {
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
 
   using LhsBlasTraits = internal::blas_traits<Lhs>;
-  using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+  using ActualLhsType = outer_stride_access_t<Lhs>;
   using RhsBlasTraits = internal::blas_traits<Rhs>;
-  using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
+  using ActualRhsType = outer_stride_access_t<Rhs>;
 
   enum {
     LhsIsUpper = (LhsMode & (Upper | Lower)) == Upper,

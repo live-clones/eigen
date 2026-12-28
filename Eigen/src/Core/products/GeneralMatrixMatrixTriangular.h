@@ -327,9 +327,9 @@ struct general_product_to_triangular_selector<MatrixType, ProductType, UpLo, fal
   template <typename Dest, std::enable_if_t<internal::has_direct_access<Dest>::value, bool> = true>
   static EIGEN_ALWAYS_INLINE void run_packed(Dest& mat, const ProductType& prod, const typename Dest::Scalar& alpha,
                                              bool beta) {
-    using ActualLhs = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhs = internal::outer_stride_access_t<Lhs>;
     using ActualLhs_ = internal::remove_all_t<ActualLhs>;
-    using ActualRhs = typename RhsBlasTraits::DirectLinearAccessType;
+    using ActualRhs = internal::outer_stride_access_t<Rhs>;
     using ActualRhs_ = internal::remove_all_t<ActualRhs>;
 
     typename ProductType::Scalar actualAlpha = alpha * LhsBlasTraits::extractScalarFactor(prod.lhs().derived()) *

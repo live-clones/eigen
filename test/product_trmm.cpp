@@ -329,6 +329,55 @@ void trmm_blocks_up_to_largest_index() {
 }
 #endif
 
+// A vector whose inner stride is not 1, as the triangle of a product and as the general factor beside one.
+template <typename Scalar, int Mode>
+void trmm_strided_vectors() {
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  using RowMat = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
+  // Large enough to reach the blocked kernel.
+  const Index n = internal::random<Index>(EIGEN_GEMM_TO_COEFFBASED_THRESHOLD, 80);
+  const Index k = internal::random<Index>(1, 40);
+  const Dense colMajor = Dense::Random(3, n);
+  const RowMat rowMajor = RowMat::Random(n, 3);
+  const auto row = colMajor.row(1);
+  const auto col = rowMajor.col(1);
+  const Dense plainRow = row, plainCol = col;
+  const Scalar s = internal::random<Scalar>();
+  const Dense b = Dense::Random(n, k), a = Dense::Random(k, n);
+
+  // Vector triangle. For k = 1 the first and the last product can be one inner product that cancels.
+  const Dense rowTri = plainRow.template triangularView<Mode>().toDenseMatrix();
+  const Dense colTri = plainCol.template triangularView<Mode>().toDenseMatrix();
+  VERIFY(verifyProduct(Dense(row.template triangularView<Mode>() * b), rowTri.lazyProduct(b), rowTri, b));
+  VERIFY_IS_APPROX(Dense(a.leftCols(1) * row.template triangularView<Mode>()),
+                   Dense(a.leftCols(1).lazyProduct(rowTri)));
+  VERIFY_IS_APPROX(Dense(col.template triangularView<Mode>() * b.topRows(1)), Dense(colTri.lazyProduct(b.topRows(1))));
+  VERIFY(verifyProduct(Dense(a * col.template triangularView<Mode>()), a.lazyProduct(colTri), a, colTri));
+  Dense res = Dense::Random(n, k);
+  const Dense ref = res + s * colTri.lazyProduct(b.topRows(1)).eval();
+  res.noalias() += s * (col.template triangularView<Mode>() * b.topRows(1));
+  VERIFY_IS_APPROX(res, ref);
+
+  // Vector as the general factor, beside a trapezoidal triangle.
+  const Dense tall = Dense::Random(k, 1), wide = Dense::Random(1, k);
+  const Dense tallTri = tall.template triangularView<Mode>().toDenseMatrix();
+  const Dense wideTri = wide.template triangularView<Mode>().toDenseMatrix();
+  VERIFY_IS_APPROX(Dense(tall.template triangularView<Mode>() * row), Dense(tallTri.lazyProduct(plainRow)));
+  VERIFY_IS_APPROX(Dense(col * wide.template triangularView<Mode>()), Dense(plainCol.lazyProduct(wideTri)));
+  VERIFY_IS_APPROX(Dense(tall.template triangularView<Mode>() * (s * row).conjugate()),
+                   Dense(tallTri.lazyProduct((s * plainRow).conjugate())));
+}
+
+template <typename Scalar>
+void trmm_strided_vectors_modes() {
+  trmm_strided_vectors<Scalar, Lower>();
+  trmm_strided_vectors<Scalar, Upper>();
+  trmm_strided_vectors<Scalar, UnitLower>();
+  trmm_strided_vectors<Scalar, UnitUpper>();
+  trmm_strided_vectors<Scalar, StrictlyLower>();
+  trmm_strided_vectors<Scalar, StrictlyUpper>();
+}
+
 #define CALL_ALL_ORDERS(NB, SCALAR, MODE)                                             \
   EIGEN_CAT(CALL_SUBTEST_, NB)((trmm<SCALAR, MODE, ColMajor, ColMajor, ColMajor>())); \
   EIGEN_CAT(CALL_SUBTEST_, NB)((trmm<SCALAR, MODE, ColMajor, ColMajor, RowMajor>())); \
@@ -475,6 +524,9 @@ EIGEN_DECLARE_TEST(product_trmm) {
   CALL_SUBTEST_22((trmm_wide_depth_blocks<double, UnitLower, ColMajor>()));
   CALL_SUBTEST_31((trmm_wide_depth_blocks<float, StrictlyLower, ColMajor>()));
   CALL_SUBTEST_32((trmm_wide_depth_blocks<double, StrictlyUpper, RowMajor>()));
+  CALL_SUBTEST_7(trmm_strided_vectors_modes<float>());
+  CALL_SUBTEST_7(trmm_strided_vectors_modes<double>());
+  CALL_SUBTEST_7(trmm_strided_vectors_modes<std::complex<double>>());
 #if defined(__linux__)
   CALL_SUBTEST_5(trmm_blocks_up_to_largest_index<signed char>());
 #endif

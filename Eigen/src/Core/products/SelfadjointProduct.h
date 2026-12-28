@@ -184,6 +184,12 @@ struct selfadjoint_product_selector<MatrixType, OtherType, UpLo, true> {
     // (s w) (s w)^* = s conj(s) w w^*
     const Scalar otherFactor = OtherBlasTraits::extractScalarFactor(other.derived());
     if (OtherBlasTraits::hasZeroScalarFactor(other.derived())) return;
+    // One coefficient x. |x|^2 or |otherFactor|^2 alone can overflow or underflow where alpha |x|^2 does not.
+    if (mat.rows() == 1 && other.size() == 1) {
+      const Scalar x = other.coeff(0, 0);
+      mat.coeffRef(0, 0) += (alpha * x) * numext::conj(x);
+      return;
+    }
     // A row vector u updates a 1x1 matrix by u u^*, and a larger matrix as the column u^T.
     if (OtherType::RowsAtCompileTime == 1 && mat.rows() == 1) {
       mat.coeffRef(0, 0) += alpha * Scalar(other.squaredNorm());
