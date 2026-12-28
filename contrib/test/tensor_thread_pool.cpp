@@ -341,7 +341,7 @@ void test_multithread_contraction() {
   }
 }
 
-// Issue #1648: lock the threaded dispatch of gemv-shape contractions
+// Issue #1648: lock the threaded dispatch of small gemv-shape contractions
 // (TensorContractionThreadPool forces num_threads = 1 for n == 1 and routes
 // through evalProductSequential, which now selects one of four direct GEMV
 // fast paths). Covers y = A^T * x where the LHS contracted dim is the
@@ -404,6 +404,113 @@ void test_multithread_gemv_const_and_output_kernel() {
   Eigen::ThreadPool tp(4);
   Eigen::ThreadPoolDevice device(&tp, 4);
   tensor_test::test_gemv_const_and_output_kernel<DataLayout, Scalar>(ThreadPoolAssign<Async>{device});
+}
+
+// Adds to each coefficient its position in the output vector, and counts its calls. With `fail`, all calls throw, and
+// the one for the first rows, which the calling thread evaluates, waits for one on another thread.
+struct PositionOutputKernel {
+  std::atomic<int>* calls;
+  bool fail;
+  template <typename Idx, typename ResScalar>
+  void operator()(const internal::blas_data_mapper<ResScalar, Idx, ColMajor>& output, const TensorContractionParams&,
+                  Idx i, Idx j, Idx num_rows, Idx num_cols) const {
+    ++*calls;
+    if (fail) {
+      while (i + j == 0 && *calls < 2) std::this_thread::yield();
+      EIGEN_THROW_X(std::runtime_error("PositionOutputKernel"));
+    }
+    for (Idx col = 0; col < num_cols; ++col) {
+      for (Idx row = 0; row < num_rows; ++row) output(row, col) += ResScalar(static_cast<float>(i + j + row + col));
+    }
+  }
+};
+
+// A large matrix-vector contraction is split into chunks of rows, without allocating on the device. The matrix is
+// either operand, in either layout, with two contracted and two free dimensions. All sums are exact.
+template <typename Scalar, int DataLayout>
+void test_parallel_gemv() {
+  using Matrix = Eigen::Matrix<Scalar, Dynamic, Dynamic, DataLayout>;
+  using Vector = Eigen::Matrix<Scalar, Dynamic, 1>;
+  using Dims = Eigen::array<Eigen::IndexPair<Index>, 2>;
+  const Index f0 = 33, f1 = 35, c0 = 17;
+  // A single column is split from 32 MB.
+  const Index c1 = (Index(1) << 25) / (f0 * f1 * c0 * static_cast<Index>(sizeof(Scalar))) + 1;
+  const auto small_integer = []() { return Scalar(static_cast<float>(internal::random<int>(-8, 8))); };
+  const Matrix free_rows = Matrix::NullaryExpr(f0 * f1, c0 * c1, small_integer);
+  const Matrix contracted_rows = free_rows.transpose();
+  const Vector x = Vector::NullaryExpr(c0 * c1, small_integer);
+  Vector expected = free_rows.lazyProduct(x);
+  for (Index i = 0; i < expected.size(); ++i) expected(i) += Scalar(static_cast<float>(i));
+  const TensorMap<Tensor<const Scalar, 4, DataLayout>> a(free_rows.data(), f0, f1, c0, c1);
+  const TensorMap<Tensor<const Scalar, 4, DataLayout>> b(contracted_rows.data(), c0, c1, f0, f1);
+  const TensorMap<Tensor<const Scalar, 2, DataLayout>> v(x.data(), c0, c1);
+
+  TestAllocator allocator;
+  PoolDevice pool(8, &allocator);
+  Tensor<Scalar, 2, DataLayout> result(f0, f1);
+  std::atomic<int> calls(0);
+  const PositionOutputKernel kernel{&calls, false};
+  const auto verify = [&](bool parallel) {
+#if !defined(EIGEN_USE_BLAS) && !defined(EIGEN_VECTORIZE_SME)
+    if (parallel) {
+      VERIFY(calls > 1);
+      VERIFY_IS_EQUAL(allocator.alloc_count(), 0);
+    }
+#endif
+    VERIFY_IS_EQUAL(Eigen::Map<const Vector>(result.data(), result.size()), expected);
+    calls = 0;
+    result.setZero();
+  };
+  result.device(pool.device) = a.contract(v, Dims{{{2, 0}, {3, 1}}}, kernel);
+  verify(true);
+  result.device(pool.device) = b.contract(v, Dims{{{0, 0}, {1, 1}}}, kernel);
+  verify(true);
+  result.device(pool.device) = v.contract(a, Dims{{{0, 2}, {1, 3}}}, kernel);
+  verify(true);
+  result.device(pool.device) = v.contract(b, Dims{{{0, 0}, {1, 1}}}, kernel);
+  verify(true);
+  // The kernel cannot read a vector whose dimensions are in another order.
+  const Tensor<Scalar, 2, DataLayout> reordered = v.shuffle(Eigen::array<Index, 2>{{1, 0}});
+  result.device(pool.device) = a.contract(reordered, Dims{{{2, 1}, {3, 0}}}, kernel);
+  verify(false);
+
+#if defined(EIGEN_EXCEPTIONS) && !defined(EIGEN_USE_BLAS) && !defined(EIGEN_VECTORIZE_SME)
+  bool threw = false;
+  try {
+    result.device(pool.device) = a.contract(v, Dims{{{2, 0}, {3, 1}}}, PositionOutputKernel{&calls, true});
+  } catch (const std::runtime_error&) {
+    threw = true;
+  }
+  VERIFY(threw);
+#endif
+}
+
+// Evaluates a contraction to a single row or column of `rows` coefficients on 8 threads. Returns the number of chunks,
+// which is the number of calls of the output kernel.
+template <int DataLayout>
+int gemv_chunks(bool single_row, Index rows, Index depth) {
+  // RowMajor contractions swap the operands, and with them a single row and a single column.
+  const bool vector_first = single_row == (DataLayout == ColMajor);
+  Tensor<float, 2, DataLayout> lhs(vector_first ? 1 : rows, depth), rhs(depth, vector_first ? rows : 1);
+  Tensor<float, 2, DataLayout> result(lhs.dimension(0), rhs.dimension(1));
+  lhs.setConstant(1.0f);
+  rhs.setConstant(2.0f);
+  PoolDevice pool(8);
+  std::atomic<int> calls(0);
+  const Eigen::array<Eigen::IndexPair<Index>, 1> dims{{Eigen::IndexPair<Index>(1, 0)}};
+  result.device(pool.device) = lhs.contract(rhs, dims, PositionOutputKernel{&calls, false});
+  for (Index i = 0; i < rows; ++i) VERIFY_IS_EQUAL(result.data()[i], static_cast<float>(2 * depth + i));
+  return calls;
+}
+
+template <int DataLayout>
+void test_gemv_chunks() {
+  // One thread is faster for a small single column. A small single row would be packed, so it is split.
+  VERIFY_IS_EQUAL(gemv_chunks<DataLayout>(/*single_row=*/false, 1024, 1024), 1);
+  VERIFY(gemv_chunks<DataLayout>(/*single_row=*/true, 1024, 1024) > 1);
+  // All threads take part from 32 MB, but a few coefficients are left to sharding by the inner dimension.
+  VERIFY_IS_EQUAL(gemv_chunks<DataLayout>(/*single_row=*/true, 32, 1 << 18), 8);
+  VERIFY_IS_EQUAL(gemv_chunks<DataLayout>(/*single_row=*/true, 4, 1 << 21), 1);
 }
 
 template <int DataLayout>
@@ -2154,6 +2261,14 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<RowMajor, false>()));
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<ColMajor, true>()));
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<RowMajor, true>()));
+  CALL_SUBTEST_14((test_parallel_gemv<float, ColMajor>()));
+  CALL_SUBTEST_14((test_parallel_gemv<float, RowMajor>()));
+  CALL_SUBTEST_14((test_parallel_gemv<std::complex<float>, ColMajor>()));
+  CALL_SUBTEST_14((test_parallel_gemv<double, RowMajor>()));
+#if !defined(EIGEN_USE_BLAS) && !defined(EIGEN_VECTORIZE_SME)
+  CALL_SUBTEST_14(test_gemv_chunks<ColMajor>());
+  CALL_SUBTEST_14(test_gemv_chunks<RowMajor>());
+#endif
 
   // Force CMake to split this test.
   // EIGEN_SUFFIXES;1;2;3;4;5;6;7;8;9;10;11;12;13;14

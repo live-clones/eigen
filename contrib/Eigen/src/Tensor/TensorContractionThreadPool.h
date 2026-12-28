@@ -166,6 +166,11 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           },
           this->m_lhs_inner_dim_contiguous, this->m_rhs_inner_dim_contiguous, this->m_rhs_inner_dim_reordered);
       if (handled) return;
+
+#if !defined(EIGEN_USE_BLAS) && !defined(EIGEN_VECTORIZE_SME)
+      // A BLAS can run threads of its own, and cores share SME units. The size check saves small products the call.
+      if ((m == 1 || n == 1) && m * n * k >= (1 << 14) && evalParallelGemv(buffer)) return;
+#endif
     }
 
     // Compute a set of algorithm parameters:
@@ -340,6 +345,67 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           }
         },
         this->m_lhs_inner_dim_contiguous, this->m_rhs_inner_dim_contiguous, this->m_rhs_inner_dim_reordered);
+  }
+
+  // Evaluates a matrix-vector contraction in parallel chunks of output rows. Returns false, without touching the
+  // output, if an operand has no direct view or the split does not pay.
+  bool evalParallelGemv(Scalar* buffer) const {
+    static constexpr bool types_match =
+        std::is_same<LhsScalar, Scalar>::value && std::is_same<RhsScalar, Scalar>::value;
+    const Index m = this->m_i_size;
+    const Index n = this->m_j_size;
+    const Index k = this->m_k_size;
+    const bool matrix_is_right = m == 1;
+    // From 32 MB, which few caches hold, memory limits one thread and waking all others pays. A smaller single column
+    // is faster on one thread, which runs the same kernel. A smaller single row would be packed instead, so it is split
+    // over the threads of the cost model.
+    const bool large = m * n * k >= (Index(1) << 25) / static_cast<Index>(sizeof(Scalar));
+    if (!large && !matrix_is_right) return false;
+    const bool col_major = matrix_is_right ? this->m_rhs_contracted_dims_trailing : this->m_lhs_inner_dim_contiguous;
+    const bool row_major = matrix_is_right ? this->m_rhs_inner_dim_contiguous : this->m_lhs_contracted_dims_leading;
+    // Chunks consist of blocks of rows: those that the column-major kernel processes together, or a whole row.
+    const Index rows = matrix_is_right ? n : m;
+    const Index block_rows = col_major ? 8 * internal::packet_traits<Scalar>::size : 1;
+    const Index num_blocks = rows / block_rows;
+    // The vector is read with unit stride, which needs the RHS contracted dims in LHS order.
+    if (!types_match || num_blocks < 2 || !(col_major || row_major) || this->m_rhs_inner_dim_reordered ||
+        this->m_leftImpl.data() == nullptr || this->m_rightImpl.data() == nullptr) {
+      return false;
+    }
+
+    int num_threads = this->m_device.numThreads();
+    if (!large) {
+      const TensorOpCost cost = contractionCost(m, n, m, n, k, /*shard_by_col=*/true, /*prepacked=*/false);
+      num_threads = TensorCostModel<ThreadPoolDevice>::numThreads(static_cast<double>(rows), cost, num_threads);
+    }
+    if (num_threads < 2) return false;
+    // Sharding by the inner dimension packs the operands, but can use all threads for a single row with few
+    // coefficients.
+    if (matrix_is_right && num_threads >= 2 * num_blocks) return false;
+
+    const Index chunk_rows = numext::div_ceil<Index>(num_blocks, num_threads) * block_rows;
+    const Index num_chunks = numext::div_ceil<Index>(num_blocks * block_rows, chunk_rows);
+    // parallel_blocks() terminates on a throw, so the first one is passed on after it.
+    std::atomic<bool> failed(false);
+    std::exception_ptr error;
+    internal::parallel_blocks(this->m_device.getPool(), num_chunks, num_threads, [&](Index i) {
+      const Index begin = i * chunk_rows;
+      const Index end = i + 1 < num_chunks ? begin + chunk_rows : rows;
+      EIGEN_TRY {
+        if (matrix_is_right) {
+          col_major ? internal::GemvDirectDispatcher<types_match, ColMajor, true>::run(this, buffer, begin, end)
+                    : internal::GemvDirectDispatcher<types_match, RowMajor, true>::run(this, buffer, begin, end);
+        } else {
+          col_major ? internal::GemvDirectDispatcher<types_match, ColMajor, false>::run(this, buffer, begin, end)
+                    : internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer, begin, end);
+        }
+      }
+      EIGEN_CATCH(...) {
+        if (!failed.exchange(true)) error = std::current_exception();
+      }
+    });
+    if (error) std::rethrow_exception(error);
+    return true;
   }
 
   // ------------------------------------------------------------------------ //

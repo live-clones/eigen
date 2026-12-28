@@ -32,24 +32,26 @@ using Eigen::Index;
 using Eigen::Tensor;
 using Eigen::ThreadPoolDevice;
 
-// Runs evaluate(device) on every thread of a pool at the same time. Ends the process if they do not finish, since the
-// pool could not be destroyed.
+// Runs evaluate(device) on every thread of a pool at the same time, or on every thread of two pools, each with the
+// device of the other. Ends the process if they do not finish, since the pool could not be destroyed.
 template <typename Evaluate>
-static void run_on_all_threads(const char* name, const Evaluate& evaluate) {
+static void run_on_all_threads(const char* name, const Evaluate& evaluate, bool two_pools = false) {
   for (int num_threads : {2, 4, 7}) {
-    Eigen::ThreadPool pool(num_threads);
-    const ThreadPoolDevice device(&pool, num_threads);
+    Eigen::ThreadPool pool(num_threads), other_pool(num_threads);
+    const ThreadPoolDevice device(&pool, num_threads), other_device(&other_pool, num_threads);
+    const int num_tasks = two_pools ? 2 * num_threads : num_threads;
     std::atomic<int> started(0), finished(0);
-    for (int i = 0; i < num_threads; ++i) {
-      pool.Schedule([&]() {
+    for (int i = 0; i < num_tasks; ++i) {
+      const bool swap = two_pools && i < num_threads;
+      (i < num_threads ? pool : other_pool).Schedule([&, swap]() {
         ++started;
-        while (started < num_threads) std::this_thread::yield();
-        evaluate(device);
+        while (started < num_tasks) std::this_thread::yield();
+        evaluate(swap ? other_device : device);
         ++finished;
       });
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
-    while (finished < num_threads) {
+    while (finished < num_tasks) {
       if (std::chrono::steady_clock::now() > deadline) {
         std::cerr << name << " deadlocked on " << num_threads << " threads" << std::endl;
         std::_Exit(EXIT_FAILURE);
@@ -401,6 +403,30 @@ static void test_contraction_sharded_by_outer_dim() {
   }
 }
 
+// A matrix-vector product is split into chunks of rows. Threads wait only for chunks that are already running, so those
+// of two pools can evaluate on each other's. With a BLAS or SME it is not split, and two pools can deadlock.
+static void test_matrix_vector_contraction() {
+#if defined(EIGEN_USE_BLAS) || defined(EIGEN_VECTORIZE_SME)
+  const int max_pools = 1;
+#else
+  const int max_pools = 2;
+#endif
+  Tensor<float, 2> x(1, 1024), a(1024, 4096);
+  a.setConstant(1.0f);
+  x.setConstant(2.0f);
+  const Eigen::array<Eigen::IndexPair<Index>, 1> dims{{Eigen::IndexPair<Index>(1, 0)}};
+  for (int pools = 1; pools <= max_pools; ++pools) {
+    run_on_all_threads(
+        "matrix-vector contraction",
+        [&](const ThreadPoolDevice& device) {
+          Tensor<float, 2> y(1, 4096);
+          y.device(device) = x.contract(a, dims);
+          for (Index i = 0; i < y.size(); ++i) VERIFY_IS_EQUAL(y.data()[i], 2048.0f);
+        },
+        pools == 2);
+  }
+}
+
 // A long inner dimension is split into slices that depend on each other.
 static void test_contraction_with_dependent_slices() {
   const Eigen::array<Eigen::IndexPair<Index>, 1> dims{{Eigen::IndexPair<Index>(1, 0)}};
@@ -589,6 +615,7 @@ EIGEN_DECLARE_TEST(tensor_thread_pool_nested) {
   CALL_SUBTEST(test_full_reduction());
   CALL_SUBTEST(test_contraction_sharded_by_inner_dim());
   CALL_SUBTEST(test_contraction_sharded_by_outer_dim());
+  CALL_SUBTEST(test_matrix_vector_contraction());
   CALL_SUBTEST(test_contraction_with_dependent_slices());
   CALL_SUBTEST(test_thread_local_packing());
   CALL_SUBTEST(test_pool_unused_after_contraction());

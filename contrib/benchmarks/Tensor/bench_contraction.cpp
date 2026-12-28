@@ -198,6 +198,13 @@ static void BM_ContractionTyped(benchmark::State& state) {
   ->Args({64, 64, 64, 0})->Args({256, 256, 256, 0})->Args({256, 256, 256, 4}) \
   ->Args({2, 10, 30000, 4})
 
+// Matrix-vector products with matrices below and above 32 MB, from which all threads take part, and with long and narrow
+// outputs.
+#define GEMV_SIZES \
+  ->ArgsProduct({{2048}, {1}, {512}, {1, 4, 8, 16, 32}})->ArgsProduct({{16384}, {1}, {1024}, {1, 4, 8, 16, 32}}) \
+  ->ArgsProduct({{1}, {2048}, {4096}, {1, 4, 8, 16, 32}})->Args({1024, 1, 400, 4}) \
+  ->ArgsProduct({{1}, {8, 32, 64}, {65536}, {1, 8, 16, 32}})->ArgsProduct({{1}, {32}, {16384}, {8, 32}})
+
 #define BATCH_SIZES \
   ->Args({1, 64, 64, 64})->Args({1, 256, 256, 256}) \
   ->Args({8, 64, 64, 64})->Args({8, 256, 256, 256}) \
@@ -210,6 +217,8 @@ BENCHMARK(BM_Contraction_ThreadPool) CONTRACTION_THREADPOOL_SIZES->UseRealTime()
 BENCHMARK(BM_BatchContraction) BATCH_SIZES;
 BENCHMARK_TEMPLATE(BM_ContractionTyped, float, ColMajor) TYPED_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, float, RowMajor) TYPED_SIZES->UseRealTime();
+BENCHMARK_TEMPLATE(BM_ContractionTyped, float, ColMajor) GEMV_SIZES->UseRealTime();
+BENCHMARK_TEMPLATE(BM_ContractionTyped, float, RowMajor) GEMV_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, ColMajor) TYPED_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, RowMajor) TYPED_SIZES->UseRealTime();
 

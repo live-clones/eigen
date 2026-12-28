@@ -476,8 +476,9 @@ namespace internal {
 template <bool TypesMatch, int StorageOrder, bool MatrixIsRight>
 struct GemvDirectDispatcher {
   template <typename Evaluator, typename Scalar>
-  static bool run(const Evaluator* self, Scalar* buffer) {
-    self->template evalGemvDirect<StorageOrder, MatrixIsRight>(buffer);
+  static bool run(const Evaluator* self, Scalar* buffer, typename Evaluator::Index begin,
+                  typename Evaluator::Index end) {
+    self->template evalGemvDirect<StorageOrder, MatrixIsRight>(buffer, begin, end);
     return true;
   }
 };
@@ -485,7 +486,7 @@ struct GemvDirectDispatcher {
 template <int StorageOrder, bool MatrixIsRight>
 struct GemvDirectDispatcher<false, StorageOrder, MatrixIsRight> {
   template <typename Evaluator, typename Scalar>
-  static bool run(const Evaluator*, Scalar*) {
+  static bool run(const Evaluator*, Scalar*, typename Evaluator::Index, typename Evaluator::Index) {
     return false;
   }
 };
@@ -821,13 +822,13 @@ struct TensorContractionEvaluatorBase {
         if (m_leftImpl.data() != nullptr && m_rightImpl.data() != nullptr) {
           EIGEN_IF_CONSTEXPR (lhs_inner_dim_contiguous) {
             if (m_i_size == 1) {
-              internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer);
+              internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer, 0, m_i_size);
             } else {
-              internal::GemvDirectDispatcher<types_match, ColMajor, false>::run(this, buffer);
+              internal::GemvDirectDispatcher<types_match, ColMajor, false>::run(this, buffer, 0, m_i_size);
             }
             return;
           } else if (m_lhs_contracted_dims_leading) {
-            internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer);
+            internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer, 0, m_i_size);
             return;
           }
         }
@@ -840,12 +841,12 @@ struct TensorContractionEvaluatorBase {
     } else if (this->m_i_size == 1 && m_leftImpl.data() != nullptr && m_rightImpl.data() != nullptr) {
       EIGEN_IF_CONSTEXPR (types_match) {
         if (m_rhs_inner_dim_contiguous) {
-          if (internal::GemvDirectDispatcher<types_match, RowMajor, true>::run(this, buffer)) {
+          if (internal::GemvDirectDispatcher<types_match, RowMajor, true>::run(this, buffer, 0, m_j_size)) {
             return;
           }
         }
         if (m_rhs_contracted_dims_trailing) {
-          if (internal::GemvDirectDispatcher<types_match, ColMajor, true>::run(this, buffer)) {
+          if (internal::GemvDirectDispatcher<types_match, ColMajor, true>::run(this, buffer, 0, m_j_size)) {
             return;
           }
         }
@@ -908,12 +909,15 @@ struct TensorContractionEvaluatorBase {
   // holds the vector — needed because the constructor swaps LHS/RHS for
   // RowMajor inputs (lines 431-434), so the gemv shape lives in m_rightImpl
   // there. Caller guarantees both impls expose direct memory.
+  //
+  // Evaluates rows [begin, end) of the product, and applies the output kernel
+  // to them.
   template <int StorageOrder, bool MatrixIsRight>
 #if !defined(EIGEN_HIPCC)
   EIGEN_DEVICE_FUNC
 #endif
       void
-      evalGemvDirect(Scalar* buffer) const {
+      evalGemvDirect(Scalar* buffer, Index begin, Index end) const {
     using MatScalar = std::remove_const_t<
         std::conditional_t<MatrixIsRight, typename EvalRightArgType::Scalar, typename EvalLeftArgType::Scalar>>;
     using VecScalar = std::remove_const_t<
@@ -933,17 +937,19 @@ struct TensorContractionEvaluatorBase {
     // Either order reads the vector with unit stride, but the BLAS and SME kernels match only the matrix's opposite.
     using RhsMapper =
         internal::const_blas_data_mapper<VecScalar, Index, (StorageOrder == RowMajor) ? ColMajor : RowMajor>;
-    LhsMapper lhs(mat_data, mat_stride);
+    LhsMapper lhs(mat_data + begin * (StorageOrder == RowMajor ? cols : 1), mat_stride);
     RhsMapper rhs(vec_data, /*stride=*/1);
 
-    m_device.fill(buffer, buffer + rows, Scalar(0));
+    m_device.fill(buffer + begin, buffer + end, Scalar(0));
 
+    const Index size = end - begin;
     internal::general_matrix_vector_product<Index, MatScalar, LhsMapper, StorageOrder, false, VecScalar, RhsMapper,
-                                            false>::run(rows, cols, lhs, rhs, buffer, /*resIncr=*/1, Scalar(1));
+                                            false>::run(size, cols, lhs, rhs, buffer + begin, /*resIncr=*/1, Scalar(1));
 
     using OutputMapper = internal::blas_data_mapper<Scalar, Index, ColMajor>;
-    m_output_kernel(OutputMapper(buffer, m_i_size), m_tensor_contraction_params, static_cast<Index>(0),
-                    static_cast<Index>(0), m_i_size, m_j_size);
+    m_output_kernel(OutputMapper(buffer + begin, m_i_size), m_tensor_contraction_params,
+                    MatrixIsRight ? Index(0) : begin, MatrixIsRight ? begin : Index(0), MatrixIsRight ? Index(1) : size,
+                    MatrixIsRight ? size : Index(1));
   }
 
   template <bool lhs_inner_dim_contiguous, bool rhs_inner_dim_contiguous, bool rhs_inner_dim_reordered, int Alignment>
