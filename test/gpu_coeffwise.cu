@@ -342,6 +342,27 @@ void test_reverse() {
 #endif
 }
 
+// CMake disables nvcc contraction, so only an explicit fma leaves the rounding error of the product.
+template <typename Scalar>
+struct madd_residual {
+  EIGEN_DEVICE_FUNC void operator()(int /*i*/, const Scalar* in, Scalar* out) const {
+    using Vec = Eigen::Array<Scalar, 4, 1>;
+    Eigen::Map<Vec> res(out);
+    res = Vec::Constant(in[0]).madd(Vec::Constant(in[1]), Vec::Constant(in[2]));
+  }
+};
+
+template <typename Scalar>
+void test_madd() {
+  const Scalar eps = NumTraits<Scalar>::epsilon();
+  const Eigen::Array<Scalar, 3, 1> in(1 + eps, 1 - eps, -1);
+  Eigen::Array<Scalar, 4, 1> out = Eigen::Array<Scalar, 4, 1>::Zero();
+  run_on_gpu(madd_residual<Scalar>(), 1, in, out);
+#if !defined(EIGEN_GPU_COMPILE_PHASE)
+  VERIFY((out == -eps * eps).all());
+#endif
+}
+
 EIGEN_DECLARE_TEST(gpu_coeffwise) {
   ei_test_init_gpu();
 
@@ -379,6 +400,8 @@ EIGEN_DECLARE_TEST(gpu_coeffwise) {
   CALL_SUBTEST(test_float_nan_minmax());
   CALL_SUBTEST(test_bit_count());
   CALL_SUBTEST(test_bit_cast());
+  CALL_SUBTEST(test_madd<float>());
+  CALL_SUBTEST(test_madd<double>());
 
   // `preverse` on every GPU packet type. 32 elements cover several packets of
   // each, including `Packet4h2`, the widest at 8.
