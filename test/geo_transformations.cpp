@@ -1116,14 +1116,14 @@ void transform_product_misaligned() {
   EIGEN_ALIGN_MAX Scalar lhs_storage[16 + 1];
   EIGEN_ALIGN_MAX Scalar rhs_storage[16 + 1];
   EIGEN_ALIGN_MAX Scalar res_storage[16 + 1];
-  TransformType* lhs = ::new (static_cast<void*>(lhs_storage + 1)) TransformType;
-  TransformType* rhs = ::new (static_cast<void*>(rhs_storage + 1)) TransformType;
+  TransformType* lhs = ::new (static_cast<void*>(&lhs_storage[1])) TransformType;
+  TransformType* rhs = ::new (static_cast<void*>(&rhs_storage[1])) TransformType;
   lhs->linear().setRandom();
   lhs->translation().setRandom();
   rhs->linear().setRandom();
   rhs->translation().setRandom();
   // The product is built in place where the compiler elides the copy.
-  TransformType* res = ::new (static_cast<void*>(res_storage + 1)) TransformType(*lhs * *rhs);
+  TransformType* res = ::new (static_cast<void*>(&res_storage[1])) TransformType(*lhs * *rhs);
   const Matrix<Scalar, 4, 4> expected = lhs->matrix() * rhs->matrix();
   verify_last_row_and_value(*res, expected, true);
   *res = *res * *rhs;

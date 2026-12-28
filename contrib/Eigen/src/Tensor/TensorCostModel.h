@@ -20,9 +20,6 @@ namespace Eigen {
 // estimated number of operand bytes loaded, bytes stored, and compute cycles.
 class TensorOpCost {
  public:
-  // TODO(rmlarsen): Fix the scalar op costs in Eigen proper. Even a simple
-  // model based on minimal reciprocal throughput numbers from Intel or
-  // Agner Fog's tables would be better than what is there now.
   template <typename ArgType>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE int MulCost() {
     return internal::functor_traits<internal::scalar_product_op<ArgType, ArgType> >::Cost;

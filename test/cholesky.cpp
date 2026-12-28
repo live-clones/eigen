@@ -1382,15 +1382,16 @@ void check_ldlt_rankupdate_rounded_cancellation() {
 
   // These cancellations need every operation to round to RealScalar.
 #if FLT_EVAL_METHOD == 0
-  // alpha = 3/4 after the first step. With u the smallest subnormal, d = 2u and |w_1|^2 = 2u give
-  // gamma = fl(3u/2) - 2u = 0, fused or not, and a new pivot 2u - fl(8u/3) = -u != 0. The diagonal is kept
-  // decreasing, so that compute() does not pivot.
+  // Keep d normal: ARMv7 NEON can flush a subnormal diagonal during compute(). With m the smallest normal
+  // and u = m eps, w_0 = 1 - eps/2 gives alpha = eps. Then d = 3m/2 and |w_1|^2 = 2u give gamma = 0
+  // (3u/2 rounds to 2u, or -u/2 to zero if fused), while the new pivot is -m/2 and the next alpha is nonzero.
   {
     const ScopedFlushToZero gradual(FlushToZeroMode::None);
     if (subnormalInputProbe<RealScalar>() != RealScalar(0) && underflowProbe<RealScalar>() != RealScalar(0)) {
-      A(1, 1) = Scalar(RealScalar(2) * u);
+      A(1, 1) = Scalar(RealScalar(1.5) * (std::numeric_limits<RealScalar>::min)());
       A(2, 2) = Scalar(0);
-      w << Scalar(RealScalar(0.5)), Scalar(numext::sqrt(RealScalar(2) * u)), Scalar(1);
+      w << Scalar(RealScalar(1) - std::numeric_limits<RealScalar>::epsilon() / RealScalar(2)),
+          Scalar(numext::sqrt(RealScalar(2) * u)), Scalar(1);
       check_ldlt_rankupdate_breakdown<MatrixType, UpLo>(A, w, 1);
 
       // With d = |w_0|^2 = 2^(-2p), subnormal, L(2, 0) is about |w_2| / (2 |w_0|) = 2^(max_exponent + 3), and D is

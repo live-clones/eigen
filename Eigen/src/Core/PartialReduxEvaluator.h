@@ -45,9 +45,10 @@ template <typename Func, typename Evaluator>
 struct packetwise_redux_traits {
   static constexpr int OuterSize =
       int(Evaluator::IsRowMajor) ? Evaluator::RowsAtCompileTime : Evaluator::ColsAtCompileTime;
-  static constexpr int Cost = OuterSize == Dynamic
-                                  ? HugeCost
-                                  : OuterSize * Evaluator::CoeffReadCost + (OuterSize - 1) * functor_traits<Func>::Cost;
+  static constexpr numext::int64_t Cost = OuterSize == Dynamic
+                                              ? HugeCost
+                                              : numext::int64_t(OuterSize) * int(Evaluator::CoeffReadCost) +
+                                                    (numext::int64_t(OuterSize) - 1) * int(functor_traits<Func>::Cost);
   // A user-set EIGEN_UNROLLING_LIMIT can reach HugeCost, which therefore does not rule out a runtime size.
   static constexpr int Unrolling =
       (OuterSize != Dynamic && Cost <= EIGEN_UNROLLING_LIMIT) ? CompleteUnrolling : NoUnrolling;
@@ -187,7 +188,8 @@ struct evaluator<PartialReduxExpr<ArgType, MemberOp, Direction> >
     CoeffReadCost = TraversalSize == Dynamic ? HugeCost
                     : TraversalSize == 0
                         ? 1
-                        : int(TraversalSize) * int(evaluator<ArgType>::CoeffReadCost) + int(CostOpType::value),
+                        : saturated_cost(numext::int64_t(TraversalSize) * int(evaluator<ArgType>::CoeffReadCost) +
+                                         int(CostOpType::value)),
 
     ArgFlags_ = evaluator<ArgType>::Flags,
 

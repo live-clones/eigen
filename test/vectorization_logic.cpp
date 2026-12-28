@@ -470,14 +470,14 @@ struct vectorization_logic_half<Scalar, false> {
 
 // The compilers and architectures that kScalarsForPacketAndScalar was measured on.
 #if EIGEN_COMP_GNUC_STRICT && EIGEN_ARCH_x86_64
-STATIC_CHECK(internal::kScalarsForPacketAndScalar);
-STATIC_CHECK(internal::kScalarsForPacketAndScalarProducts);
+static_assert(internal::kScalarsForPacketAndScalar, "kScalarsForPacketAndScalar must be true here");
+static_assert(internal::kScalarsForPacketAndScalarProducts, "kScalarsForPacketAndScalarProducts must be true here");
 #elif EIGEN_COMP_GNUC_STRICT && EIGEN_ARCH_ARM_OR_ARM64
-STATIC_CHECK(internal::kScalarsForPacketAndScalar);
-STATIC_CHECK(!internal::kScalarsForPacketAndScalarProducts);
+static_assert(internal::kScalarsForPacketAndScalar, "kScalarsForPacketAndScalar must be true here");
+static_assert(!internal::kScalarsForPacketAndScalarProducts, "kScalarsForPacketAndScalarProducts must be false here");
 #elif EIGEN_COMP_CLANG || EIGEN_COMP_MSVC || (EIGEN_COMP_GNUC_STRICT && EIGEN_ARCH_i386)
-STATIC_CHECK(!internal::kScalarsForPacketAndScalar);
-STATIC_CHECK(!internal::kScalarsForPacketAndScalarProducts);
+static_assert(!internal::kScalarsForPacketAndScalar, "kScalarsForPacketAndScalar must be false here");
+static_assert(!internal::kScalarsForPacketAndScalarProducts, "kScalarsForPacketAndScalarProducts must be false here");
 #endif
 
 // Where kScalarsForPacketAndScalar holds, a small fixed object of three real coefficients is not assigned, reduced or

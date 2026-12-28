@@ -427,10 +427,9 @@ struct scalar_pow_op : binary_op_base<Scalar, Exponent> {
 
 template <typename Scalar, typename Exponent>
 struct functor_traits<scalar_pow_op<Scalar, Exponent>> {
-  enum {
-    Cost = 5 * NumTraits<Scalar>::MulCost,
-    PacketAccess = (!NumTraits<Scalar>::IsComplex && !NumTraits<Scalar>::IsInteger && packet_traits<Scalar>::HasPow)
-  };
+  static constexpr bool PacketAccess =
+      !NumTraits<Scalar>::IsComplex && !NumTraits<Scalar>::IsInteger && packet_traits<Scalar>::HasPow;
+  static constexpr int Cost = math_function_cost<Scalar>({30, 57, 2}, {46, 51, 1});
 };
 
 //---------- non associative binary functors ----------
@@ -816,11 +815,10 @@ struct scalar_atan2_op {
 template <typename LhsScalar, typename RhsScalar>
 struct functor_traits<scalar_atan2_op<LhsScalar, RhsScalar>> {
   using Scalar = LhsScalar;
-  enum {
-    PacketAccess = std::is_same<LhsScalar, RhsScalar>::value && packet_traits<Scalar>::HasATan &&
-                   packet_traits<Scalar>::HasDiv && !NumTraits<Scalar>::IsInteger && !NumTraits<Scalar>::IsComplex,
-    Cost = int(scalar_div_cost<Scalar, PacketAccess>::value) + int(functor_traits<scalar_atan_op<Scalar>>::Cost)
-  };
+  static constexpr bool PacketAccess = std::is_same<LhsScalar, RhsScalar>::value && packet_traits<Scalar>::HasATan &&
+                                       packet_traits<Scalar>::HasDiv && !NumTraits<Scalar>::IsInteger &&
+                                       !NumTraits<Scalar>::IsComplex;
+  static constexpr int Cost = math_function_cost<Scalar>({7, 28, 2}, {12, 27, 3});
 };
 
 //---------- binary functors bound to a constant, thus appearing as a unary functor ----------

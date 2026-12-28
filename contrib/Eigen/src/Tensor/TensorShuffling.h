@@ -146,6 +146,8 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
         }
       }
     }
+#else
+    EIGEN_UNUSED_VARIABLE(data);
 #endif
     return true;
   }

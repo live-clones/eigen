@@ -396,7 +396,8 @@ struct visit_impl {
   static constexpr int TotalOps = VectorOps + ScalarOps;
 
   static constexpr int UnrollCost = int(Evaluator::CoeffReadCost) + int(functor_traits<Visitor>::Cost);
-  static constexpr bool Unroll = (SizeAtCompileTime != Dynamic) && ((TotalOps * UnrollCost) <= EIGEN_UNROLLING_LIMIT);
+  static constexpr bool Unroll =
+      (SizeAtCompileTime != Dynamic) && (numext::int64_t(TotalOps) * UnrollCost <= EIGEN_UNROLLING_LIMIT);
   static constexpr int UnrollCount = Unroll ? int(SizeAtCompileTime) : Dynamic;
 
   using impl = visitor_impl<Visitor, Evaluator, UnrollCount, Vectorize, LinearAccess, ShortCircuitEvaluation>;

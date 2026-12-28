@@ -233,7 +233,7 @@ void replicate_broadcasts(Index rows, Index cols) {
 template <typename Packet, typename Scalar, typename LoadPacket, typename LoadSegment>
 void check_packets(const Scalar* ref, Index size, const LoadPacket& load, const LoadSegment& load_segment) {
   constexpr Index PacketSize = internal::unpacket_traits<Packet>::size;
-  Scalar lanes[PacketSize];
+  Scalar lanes[static_cast<std::size_t>(PacketSize)];
   for (Index base = 1 - PacketSize; base < size; ++base) {
     if (base >= 0 && base + PacketSize <= size) {
       internal::pstoreu(lanes, load(base));
@@ -299,9 +299,9 @@ void replicate_signed_zero_nan() {
   Array<Scalar, Dynamic, 1> rep = vals.replicate(11, 1);
   for (Index i = 0; i < rep.size(); i += 3) {
     VERIFY_IS_EQUAL(rep(i), Scalar(0));
-    VERIFY((numext::signbit)(rep(i)));
+    VERIFY((numext::signbit)(rep(i)) != Scalar(0));
     VERIFY_IS_EQUAL(rep(i + 1), Scalar(0));
-    VERIFY(!(numext::signbit)(rep(i + 1)));
+    VERIFY((numext::signbit)(rep(i + 1)) == Scalar(0));
     VERIFY((numext::isnan)(rep(i + 2)));
   }
 }
@@ -390,11 +390,10 @@ void replicate_fixed_vector_expressions() {
   verify_replicated(aliased, expected);
 
   const Vec3 tile(Scalar(1), Scalar(2), Scalar(3));
-  std::vector<int> idx(12);
-  for (int i = 0; i < 12; ++i) idx[i] = 11 - i;
+  const std::vector<int> idx{11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
   Vec indexed = Vec::Zero(12);
   indexed(idx) = tile.replicate(4, 1);
-  for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(indexed(idx[i]), tile(i % 3));
+  for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(indexed(11 - i), tile(i % 3));
   Vec strided = Vec::Zero(24);
   strided(seq(0, 22, fix<2>)) = tile.replicate(4, 1);
   for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(strided(2 * i), tile(i % 3));

@@ -99,6 +99,163 @@ long get_cost(const XprType&) {
   return Eigen::internal::evaluator<XprType>::CoeffReadCost;
 }
 
+// These functions cost more than a few additions and multiplications, with or without a packet version.
+template <typename Scalar>
+void test_math_function_costs() {
+  const Array<Scalar, 4, 1> x = Array<Scalar, 4, 1>::Constant(Scalar(0.5f));
+  const long arithmetic = get_cost((x * x + x) * x + x);
+  VERIFY(get_cost(x.exp()) > arithmetic);
+  VERIFY(get_cost(x.expm1()) > arithmetic);
+  VERIFY(get_cost(x.log()) > arithmetic);
+  VERIFY(get_cost(x.log1p()) > arithmetic);
+  VERIFY(get_cost(x.log2()) > arithmetic);
+  VERIFY(get_cost(x.log10()) > arithmetic);
+  VERIFY(get_cost(x.sin()) > arithmetic);
+  VERIFY(get_cost(x.cos()) > arithmetic);
+  VERIFY(get_cost(x.tan()) > arithmetic);
+  VERIFY(get_cost(x.asin()) > arithmetic);
+  VERIFY(get_cost(x.acos()) > arithmetic);
+  VERIFY(get_cost(x.atan()) > arithmetic);
+  VERIFY(get_cost(x.sinh()) > arithmetic);
+  VERIFY(get_cost(x.cosh()) > arithmetic);
+  VERIFY(get_cost(x.tanh()) > arithmetic);
+  VERIFY(get_cost(x.asinh()) > arithmetic);
+  VERIFY(get_cost(x.acosh()) > arithmetic);
+  VERIFY(get_cost(x.atanh()) > arithmetic);
+  VERIFY(get_cost(x.cbrt()) > arithmetic);
+  VERIFY(get_cost(x.rcbrt()) > arithmetic);
+  VERIFY(get_cost(x.pow(x)) > arithmetic);
+  VERIFY(get_cost(x.pow(Scalar(0.5f))) > arithmetic);
+}
+
+// The identity, with the cost of an expensive function. Counts its scalar evaluations.
+template <typename Scalar, int Cost = 1000>
+struct expensive_identity_op {
+  static int& scalar_evaluations() {
+    static int count = 0;
+    return count;
+  }
+  Scalar operator()(const Scalar& a) const {
+    ++scalar_evaluations();
+    return a;
+  }
+  template <typename Packet>
+  Packet packetOp(const Packet& a) const {
+    return a;
+  }
+};
+namespace Eigen {
+namespace internal {
+template <typename Scalar, int Cost_>
+struct functor_traits<expensive_identity_op<Scalar, Cost_>> {
+  static constexpr int Cost = Cost_;
+  static constexpr bool PacketAccess = packet_traits<Scalar>::Vectorizable;
+};
+}  // namespace internal
+}  // namespace Eigen
+
+// At most the remainder of the size by the packet size is evaluated in scalars, wherever the destination starts.
+template <typename Scalar, int Size>
+void test_expensive_source_is_not_peeled() {
+  using Plain = Array<Scalar, Size, 1>;
+  using Functor = expensive_identity_op<Scalar>;
+  using Source = CwiseUnaryOp<Functor, const Plain>;
+  using Traits = internal::copy_using_evaluator_traits<internal::evaluator<Map<Plain>>, internal::evaluator<Source>,
+                                                       internal::assign_op<Scalar, Scalar>>;
+  constexpr int PacketSize = internal::unpacket_traits<typename Traits::PacketType>::size;
+  const Plain src = Plain::Random();
+  Array<Scalar, Size + PacketSize, 1> buffer;
+  for (int offset = 0; offset < PacketSize; ++offset) {
+    Map<Plain> dst(buffer.data() + offset);
+    Functor::scalar_evaluations() = 0;
+    dst = src.unaryExpr(Functor());
+    VERIFY_IS_CWISE_EQUAL(dst, src);
+    if (EIGEN_UNALIGNED_VECTORIZE && Traits::Vectorized) VERIFY(Functor::scalar_evaluations() <= Size % PacketSize);
+  }
+}
+
+// The same for the columns of a matrix, whose outer stride keeps them all at one offset from an aligned address.
+template <typename Scalar, int Rows, int Cols>
+void test_expensive_source_is_not_peeled_in_slices() {
+  constexpr int Stride = 32;
+  using Plain = Array<Scalar, Rows, Cols, ColMajor>;
+  using Destination = Map<Plain, 0, OuterStride<Stride>>;
+  using Functor = expensive_identity_op<Scalar>;
+  using Source = CwiseUnaryOp<Functor, const Plain>;
+  using Traits = internal::copy_using_evaluator_traits<internal::evaluator<Destination>, internal::evaluator<Source>,
+                                                       internal::assign_op<Scalar, Scalar>>;
+  constexpr int PacketSize = internal::unpacket_traits<typename Traits::PacketType>::size;
+  const Plain src = Plain::Random();
+  Array<Scalar, Stride * Cols + PacketSize, 1> buffer;
+  for (int offset = 0; offset < PacketSize; ++offset) {
+    Destination dst(buffer.data() + offset);
+    Functor::scalar_evaluations() = 0;
+    dst = src.unaryExpr(Functor());
+    VERIFY_IS_CWISE_EQUAL(dst, src);
+    if (EIGEN_UNALIGNED_VECTORIZE && Traits::Vectorized)
+      VERIFY(Functor::scalar_evaluations() <= Cols * (Rows % PacketSize));
+  }
+}
+
+// The products of a size and a cost that select unrolling and temporaries exceed the range of int here.
+void test_large_fixed_size_costs() {
+  using Functor = expensive_identity_op<float>;
+  {
+    // 1 GiB: a 32-bit target rejects types of 2 GiB.
+    using Plain = Array<float, 16384, 16384>;
+    using Destination = Map<Plain>;
+    using Source = CwiseUnaryOp<Functor, const Map<const Plain>>;
+    using SourceEvaluator = internal::evaluator<Source>;
+    using Assignment = internal::copy_using_evaluator_traits<internal::evaluator<Destination>, SourceEvaluator,
+                                                             internal::assign_op<float, float>>;
+    STATIC_CHECK(!Assignment::MayUnrollCompletely);
+    STATIC_CHECK(int(Assignment::Unrolling) == int(NoUnrolling));
+    using Reduction = internal::redux_traits<internal::scalar_sum_op<float>, internal::redux_evaluator<Source>>;
+    STATIC_CHECK(int(Reduction::Unrolling) == int(NoUnrolling));
+    STATIC_CHECK((!internal::visit_impl<Source, internal::count_visitor<float>, false>::Unroll));
+    STATIC_CHECK((!internal::triangular_assignment_unrolls<internal::evaluator<Destination>, SourceEvaluator>::value));
+  }
+  {
+    // The inner or the outer size alone.
+    constexpr int Size = 1 << 22;
+    using Plain = Array<float, Size, Dynamic>;
+    using Source = CwiseUnaryOp<Functor, const Map<const Plain>>;
+    using Assignment =
+        internal::copy_using_evaluator_traits<internal::evaluator<Map<Plain>>, internal::evaluator<Source>,
+                                              internal::assign_op<float, float>>;
+    STATIC_CHECK(int(Assignment::Unrolling) == int(NoUnrolling));
+    using Wide = CwiseUnaryOp<Functor, const Map<const Array<float, Dynamic, Size>>>;
+    using Panel = Block<const Wide, 4, Size>;
+    using PanelReduction =
+        internal::packetwise_redux_traits<internal::scalar_sum_op<float>, internal::redux_evaluator<Panel>>;
+    STATIC_CHECK(int(PanelReduction::Unrolling) == int(NoUnrolling));
+  }
+  {
+    using Source = CwiseUnaryOp<expensive_identity_op<float, 300000>, const ArrayXXf>;
+    STATIC_CHECK((internal::nested_eval<Source, Dynamic>::Evaluate));
+  }
+
+  // A column of 2^20 coefficients costs more than an evaluator may report, and 3 * colwise().sum() reports more still.
+  constexpr int Rows = 1 << 20;
+  using Plain = Array<float, Rows, 2>;
+  using Column = Matrix<float, Rows, 1>;
+  using RowVector = Array<float, 1, 2>;
+  const ArrayXXf data = ArrayXXf::Constant(Rows, 2, 0.5f);
+  const Map<const Plain> x(data.data());
+  const Map<const Column> column(data.data());
+  STATIC_CHECK(internal::evaluator<decltype(x.unaryExpr(Functor()).colwise().sum())>::CoeffReadCost == HugeCost);
+  const RowVector sums = 3 * x.unaryExpr(Functor()).colwise().sum();
+  VERIFY_IS_CWISE_EQUAL(sums, RowVector::Constant(1.5f * Rows));
+  const Matrix<float, 1, 1> product = column.unaryExpr(Functor()).transpose().lazyProduct(column);
+  VERIFY_IS_EQUAL(product.value(), 0.25f * Rows);
+
+  ArrayXXf result = ArrayXXf::Zero(Rows, 2);
+  Map<Plain> y(result.data());
+  y = x.unaryExpr(Functor());
+  VERIFY_IS_CWISE_EQUAL(result, data);
+  VERIFY_IS_EQUAL(x.unaryExpr(Functor()).count(), Index(2 * Rows));
+}
+
 using namespace std;
 
 #define VERIFY_IS_APPROX_EVALUATOR(DEST, EXPR) VERIFY_IS_APPROX(copy_using_evaluator(DEST, (EXPR)), (EXPR).eval());
@@ -516,7 +673,24 @@ EIGEN_DECLARE_TEST(evaluators) {
     VERIFY_IS_EQUAL(get_cost(a.lazyProduct(a * b)), 15);
     VERIFY_IS_EQUAL(get_cost(a * (a + b)), 1);
     VERIFY_IS_EQUAL(get_cost(a.lazyProduct(a + b)), 15);
+
+    test_math_function_costs<float>();
+    test_math_function_costs<double>();
+    test_math_function_costs<half>();
+    test_math_function_costs<bfloat16>();
+    // |z| is a hypot.
+    const Array4cf z = Array4cf::Zero();
+    VERIFY(get_cost(z.abs()) > get_cost(z + z));
   }
+
+  test_expensive_source_is_not_peeled<float, 9>();
+  test_expensive_source_is_not_peeled<float, 17>();
+  test_expensive_source_is_not_peeled<double, 5>();
+  test_expensive_source_is_not_peeled<double, 9>();
+  test_expensive_source_is_not_peeled_in_slices<float, 5, 2>();
+  test_expensive_source_is_not_peeled_in_slices<float, 17, 2>();
+  test_expensive_source_is_not_peeled_in_slices<double, 9, 2>();
+  test_large_fixed_size_costs();
 
   // regression test for PR 544 and bug 1622 (introduced in #71609c4)
   {

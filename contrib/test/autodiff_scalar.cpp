@@ -8,6 +8,7 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+#define EIGEN_RUNTIME_NO_MALLOC
 #include "main.h"
 #include "fp_control.h"
 #ifndef small
@@ -44,6 +45,32 @@ void check_atan2() {
   res = atan2(r * s + 0, r * c + 0);
   VERIFY_IS_APPROX(res.value(), x.value());
   VERIFY_IS_APPROX(res.derivatives(), x.derivatives());
+}
+
+// Regression for issue #3435: atan2 must keep fixed-size derivatives and not allocate.
+template <typename Scalar>
+void check_atan2_fixed_size() {
+  using Deriv2 = Matrix<Scalar, 2, 1>;
+  using AD = AutoDiffScalar<Deriv2>;
+  const AD y(Scalar(1), Deriv2::UnitX()), x(Scalar(2), Deriv2::UnitY());
+  STATIC_CHECK((std::is_same<decltype(atan2(y, x)), AD>::value));
+
+  internal::set_is_malloc_allowed(false);
+  const AD res = atan2(y, x);
+  const AD from_expressions = atan2(y + y, x + x);
+  internal::set_is_malloc_allowed(true);
+
+  // d atan2(y, x) = (x dy - y dx) / (x^2 + y^2)
+  const Deriv2 expected(Scalar(2) / Scalar(5), Scalar(-1) / Scalar(5));
+  VERIFY_IS_APPROX(res.value(), numext::atan2(Scalar(1), Scalar(2)));
+  VERIFY_IS_APPROX(res.derivatives(), expected);
+  VERIFY_IS_APPROX(from_expressions.derivatives(), expected);
+
+  // Dynamic-size derivatives still work, including a constant whose derivative vector is empty.
+  using ADX = AutoDiffScalar<Matrix<Scalar, Dynamic, 1>>;
+  const ADX dynamic_y(Scalar(1), Deriv2::UnitX());
+  const ADX with_constant = atan2(dynamic_y, ADX(Scalar(2)));
+  VERIFY_IS_APPROX(with_constant.derivatives(), Deriv2(Scalar(2) / Scalar(5), Scalar(0)));
 }
 
 template <typename Scalar>
@@ -470,7 +497,9 @@ EIGEN_DECLARE_TEST(autodiff_scalar) {
   CALL_SUBTEST_1(check_complex_derivative_scaling());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(check_atan2<float>());
+    CALL_SUBTEST_1(check_atan2_fixed_size<float>());
     CALL_SUBTEST_2(check_atan2<double>());
+    CALL_SUBTEST_2(check_atan2_fixed_size<double>());
     CALL_SUBTEST_3(check_hyperbolic_functions<float>());
     CALL_SUBTEST_4(check_hyperbolic_functions<double>());
     CALL_SUBTEST_5(check_limits_specialization<double>());

@@ -99,13 +99,13 @@ struct redux_traits {
   };
 
  public:
-  enum {
-    Cost = Evaluator::SizeAtCompileTime == Dynamic
-               ? HugeCost
-               : int(Evaluator::SizeAtCompileTime) * int(Evaluator::CoeffReadCost) +
-                     (Evaluator::SizeAtCompileTime - 1) * functor_traits<Func>::Cost,
-    UnrollingLimit = EIGEN_UNROLLING_LIMIT * (int(Traversal) == int(DefaultTraversal) ? 1 : int(PacketSize))
-  };
+  static constexpr numext::int64_t Cost =
+      Evaluator::SizeAtCompileTime == Dynamic
+          ? HugeCost
+          : numext::int64_t(Evaluator::SizeAtCompileTime) * int(Evaluator::CoeffReadCost) +
+                (numext::int64_t(Evaluator::SizeAtCompileTime) - 1) * int(functor_traits<Func>::Cost);
+  static constexpr int UnrollingLimit =
+      EIGEN_UNROLLING_LIMIT * (int(Traversal) == int(DefaultTraversal) ? 1 : int(PacketSize));
 
  public:
   // UnrollingLimit grows with the packet size and by default reaches HugeCost from 91 scalars per packet on, so the

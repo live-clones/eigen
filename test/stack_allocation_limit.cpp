@@ -139,12 +139,48 @@ void check_strided_realview_products(Index n) {
   verify_no_copy([&empty](auto& dst) { dst.noalias() = empty * empty.transpose(); });
 }
 
+// A product into a fixed-size vector without direct access is buffered: on the heap when its size exceeds the limit.
+template <int StorageOrder>
+void check_fixed_size_gemv_destination() {
+  using Mat = Matrix<double, Dynamic, Dynamic, StorageOrder>;
+  const Mat a = Mat::Random(8, 3), at = a.transpose();
+  const VectorXd x = VectorXd::Random(3), product = a * x;
+  VectorXd y = VectorXd::Random(8);
+  Map<Matrix<double, 8, 1>> column(y.data());
+  Map<Matrix<double, 1, 8>> row(y.data());
+  column.reverse().noalias() = a * x;
+  VERIFY_IS_APPROX(y.reverse(), product);
+  column.reverse().noalias() += a * x;
+  VERIFY_IS_APPROX(y.reverse(), 2 * product);
+  // The matrix has a fixed number of rows here, so that the product has a fixed size too.
+  column.reverse().noalias() = product + a.template topRows<8>() * x;
+  VERIFY_IS_APPROX(y.reverse(), 2 * product);
+  row.reverse().noalias() = x.transpose() * at;
+  VERIFY_IS_APPROX(y.reverse(), product);
+  row.reverse().noalias() += x.transpose() * at;
+  VERIFY_IS_APPROX(y.reverse(), 2 * product);
+}
+
+// A run-time check can exclude a product whose compile-time sizes never match: at most 4 rows here, and exactly 8. The
+// product must still compile.
+void check_mismatched_gemv_destination() {
+  const MatrixXd a = MatrixXd::Random(8, 3);
+  const VectorXd x = VectorXd::Random(3);
+  VectorXd y = VectorXd::Ones(8);
+  Map<Matrix<double, Dynamic, 1, ColMajor, 4, 1>> bounded(y.data(), 4);
+  if (bounded.rows() == a.rows()) bounded.reverse().noalias() = a.topRows<8>() * x;
+  VERIFY_IS_CWISE_EQUAL(y, VectorXd::Ones(8));
+}
+
 EIGEN_DECLARE_TEST(stack_allocation_limit) {
   CALL_SUBTEST(check_stack_allocation_is_disabled());
   CALL_SUBTEST(check_approx_comparison_temporaries());
   CALL_SUBTEST(check_triangular_product_scratch<float>());
   CALL_SUBTEST(check_triangular_product_scratch<double>());
   CALL_SUBTEST(check_triangular_product_scratch<std::complex<double>>());
+  CALL_SUBTEST(check_fixed_size_gemv_destination<ColMajor>());
+  CALL_SUBTEST(check_fixed_size_gemv_destination<RowMajor>());
+  CALL_SUBTEST(check_mismatched_gemv_destination());
   for (Index n : {4, 40}) {
     CALL_SUBTEST(check_strided_realview_products<float>(n));
     CALL_SUBTEST(check_strided_realview_products<double>(n));

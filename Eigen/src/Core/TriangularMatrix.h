@@ -1213,7 +1213,8 @@ struct triangular_assignment_unrolls {
   static constexpr int Size = DstEvaluatorType::XprType::SizeAtCompileTime;
   static constexpr bool value =
       Size != Dynamic && SrcEvaluatorType::CoeffReadCost < HugeCost &&
-      Size * (int(DstEvaluatorType::CoeffReadCost) + int(SrcEvaluatorType::CoeffReadCost)) / 2 <= EIGEN_UNROLLING_LIMIT;
+      numext::int64_t(Size) * (int(DstEvaluatorType::CoeffReadCost) + int(SrcEvaluatorType::CoeffReadCost)) / 2 <=
+          EIGEN_UNROLLING_LIMIT;
 };
 
 /** \internal Specialization of the dense assignment kernel for triangular matrices.

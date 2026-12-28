@@ -1521,7 +1521,7 @@ void selfadjoint_overflow_status(Index size) {
   // (d, e) / highest().
   const double entries[][2] = {{0.45, 0.225}, {0.9, 0.45}, {0.38, 0.38}, {0.9, 0.2}, {0.1, 0.6}};
   for (const auto& entry : entries) {
-    const bool overflows = entry[0] + 2 * entry[1] * std::cos(EIGEN_PI / double(size + 1)) > 1;
+    const bool overflows = entry[0] + 2 * entry[1] * std::cos(double(EIGEN_PI) / double(size + 1)) > 1;
     const RealScalar e = RealScalar(entry[1]) * NumTraits<RealScalar>::highest();
     MatrixType T = MatrixType::Zero(size, size);
     T.diagonal().setConstant(RealScalar(entry[0]) * NumTraits<RealScalar>::highest());
@@ -1582,7 +1582,7 @@ void selfadjoint_tiny_block_next_to_huge_block() {
             else
               eig.computeFromTridiagonal(diag, subdiag);
             const ScopedFlushToZero gradual(FlushToZeroMode::None);
-            VERIFY_IS_EQUAL(eig.info(), b * 1.5 > 1 ? NumericalIssue : Success);
+            VERIFY_IS_EQUAL(eig.info(), b * RealScalar(1.5) > RealScalar(1) ? NumericalIssue : Success);
             const VectorType& lambda = eig.eigenvalues();
             const RealScalar tolerance = RealScalar(16) * eps;
             // Eigenvalues of B: b / 2 and 3 b / 2.

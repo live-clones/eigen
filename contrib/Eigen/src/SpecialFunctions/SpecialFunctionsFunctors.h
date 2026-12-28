@@ -36,11 +36,8 @@ struct scalar_igamma_op : binary_op_base<Scalar, Scalar> {
 };
 template <typename Scalar>
 struct functor_traits<scalar_igamma_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 20 * NumTraits<Scalar>::MulCost + 10 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasIGamma
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasIGamma;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 240, 0}, {0, 530, 0});
 };
 
 /** \internal
@@ -61,11 +58,8 @@ struct scalar_igamma_der_a_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_igamma_der_a_op<Scalar> > {
-  enum {
-    // 2x the cost of igamma
-    Cost = 40 * NumTraits<Scalar>::MulCost + 20 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasIGammaDerA
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasIGammaDerA;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 360, 0}, {0, 740, 0});
 };
 
 /** \internal
@@ -87,11 +81,8 @@ struct scalar_gamma_sample_der_alpha_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_gamma_sample_der_alpha_op<Scalar> > {
-  enum {
-    // 2x the cost of igamma, minus the lgamma cost (the lgamma cancels out)
-    Cost = 30 * NumTraits<Scalar>::MulCost + 15 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasGammaSampleDerAlpha
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasGammaSampleDerAlpha;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 360, 0}, {0, 740, 0});
 };
 
 /** \internal
@@ -111,11 +102,8 @@ struct scalar_igammac_op : binary_op_base<Scalar, Scalar> {
 };
 template <typename Scalar>
 struct functor_traits<scalar_igammac_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 20 * NumTraits<Scalar>::MulCost + 10 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasIGammac
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasIGammac;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 240, 0}, {0, 530, 0});
 };
 
 /** \internal
@@ -135,11 +123,8 @@ struct scalar_betainc_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_betainc_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 400 * NumTraits<Scalar>::MulCost + 400 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasBetaInc
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasBetaInc;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 560, 0}, {0, 1100, 0});
 };
 
 /** \internal
@@ -157,11 +142,8 @@ struct scalar_lgamma_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_lgamma_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 10 * NumTraits<Scalar>::MulCost + 5 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasLGamma
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasLGamma;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 60, 0}, {0, 120, 0});
 };
 
 /** \internal
@@ -178,11 +160,8 @@ struct scalar_digamma_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_digamma_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 10 * NumTraits<Scalar>::MulCost + 5 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasDiGamma
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasDiGamma;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 80, 0}, {0, 90, 0});
 };
 
 /** \internal
@@ -201,11 +180,8 @@ struct scalar_zeta_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_zeta_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 10 * NumTraits<Scalar>::MulCost + 5 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasZeta
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasZeta;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 700, 0}, {0, 1300, 0});
 };
 
 /** \internal
@@ -224,11 +200,8 @@ struct scalar_polygamma_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_polygamma_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 10 * NumTraits<Scalar>::MulCost + 5 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasPolygamma
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasPolygamma;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 750, 0}, {0, 1500, 0});
 };
 
 /** \internal
@@ -245,22 +218,8 @@ struct scalar_erf_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_erf_op<Scalar> > {
-  enum {
-    PacketAccess = packet_traits<Scalar>::HasErf,
-    Cost = (PacketAccess
-#ifdef EIGEN_VECTORIZE_FMA
-                // TODO(rmlarsen): Move the FMA cost model to a central location.
-                // Haswell can issue 2 add/mul/madd per cycle.
-                // 10 pmadd, 2 pmul, 1 div, 2 other
-                ? (2 * NumTraits<Scalar>::AddCost + 7 * NumTraits<Scalar>::MulCost +
-                   scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value)
-#else
-                ? (12 * NumTraits<Scalar>::AddCost + 12 * NumTraits<Scalar>::MulCost +
-                   scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value)
-#endif
-                // Assume for simplicity that this is as expensive as an exp().
-                : (functor_traits<scalar_exp_op<Scalar> >::Cost))
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasErf;
+  static constexpr int Cost = math_function_cost<Scalar>({10, 14, 1}, {37, 40, 4});
 };
 
 /** \internal
@@ -278,11 +237,8 @@ struct scalar_erfc_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_erfc_op<Scalar> > {
-  enum {
-    // Guesstimate
-    Cost = 10 * NumTraits<Scalar>::MulCost + 5 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasErfc
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasErfc;
+  static constexpr int Cost = math_function_cost<Scalar>({25, 38, 1}, {38, 38, 4});
 };
 
 /** \internal
@@ -300,13 +256,8 @@ struct scalar_ndtri_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_ndtri_op<Scalar> > {
-  enum {
-    // On average, we are evaluating rational functions with degree N=9 in the
-    // numerator and denominator. This results in 2*N additions and 2*N
-    // multiplications.
-    Cost = 18 * NumTraits<Scalar>::MulCost + 18 * NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasNdtri
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasNdtri;
+  static constexpr int Cost = math_function_cost<Scalar>({66, 51, 5}, {68, 70, 8});
 };
 
 }  // end namespace internal

@@ -56,7 +56,11 @@ struct scalar_abs_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_abs_op<Scalar>> {
-  enum { Cost = NumTraits<Scalar>::AddCost, PacketAccess = packet_traits<Scalar>::HasAbs };
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasAbs;
+  static constexpr int Cost = NumTraits<Scalar>::IsComplex
+                                  ? int(functor_traits<scalar_hypot_op<RealScalar, RealScalar>>::Cost)
+                                  : int(NumTraits<Scalar>::AddCost);
 };
 
 /** \internal
@@ -160,10 +164,11 @@ struct scalar_arg_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_arg_op<Scalar>> {
-  enum {
-    Cost = NumTraits<Scalar>::IsComplex ? 5 * NumTraits<Scalar>::MulCost : NumTraits<Scalar>::AddCost,
-    PacketAccess = packet_traits<Scalar>::HasArg
-  };
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasArg;
+  static constexpr int Cost = NumTraits<Scalar>::IsComplex
+                                  ? int(functor_traits<scalar_atan2_op<RealScalar, RealScalar>>::Cost)
+                                  : int(NumTraits<Scalar>::AddCost);
 };
 
 /** \internal
@@ -409,26 +414,8 @@ struct scalar_exp_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_exp_op<Scalar>> {
-  enum {
-    PacketAccess = packet_traits<Scalar>::HasExp,
-  // The following numbers are based on the AVX implementation.
-#ifdef EIGEN_VECTORIZE_FMA
-    // Haswell can issue 2 add/mul/madd per cycle.
-    Cost = (sizeof(Scalar) == 4
-                // float: 8 pmadd, 4 pmul, 2 padd/psub, 6 other
-                ? (8 * NumTraits<Scalar>::AddCost + 6 * NumTraits<Scalar>::MulCost)
-                // double: 7 pmadd, 5 pmul, 3 padd/psub, 1 div,  13 other
-                : (14 * NumTraits<Scalar>::AddCost + 6 * NumTraits<Scalar>::MulCost +
-                   scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value))
-#else
-    Cost = (sizeof(Scalar) == 4
-                // float: 7 pmadd, 6 pmul, 4 padd/psub, 10 other
-                ? (21 * NumTraits<Scalar>::AddCost + 13 * NumTraits<Scalar>::MulCost)
-                // double: 7 pmadd, 5 pmul, 3 padd/psub, 1 div,  13 other
-                : (23 * NumTraits<Scalar>::AddCost + 12 * NumTraits<Scalar>::MulCost +
-                   scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value))
-#endif
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasExp;
+  static constexpr int Cost = math_function_cost<Scalar>({7, 15, 0}, {8, 19, 1});
 };
 
 template <typename Scalar>
@@ -441,11 +428,9 @@ struct scalar_exp2_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_exp2_op<Scalar>> {
-  enum {
-    // There is no complex pexp2; complex arguments take numext::exp2.
-    PacketAccess = packet_traits<Scalar>::HasExp && !NumTraits<Scalar>::IsComplex,
-    Cost = functor_traits<scalar_exp_op<Scalar>>::Cost  // TODO: measure cost of exp2
-  };
+  // There is no complex pexp2; complex arguments take numext::exp2.
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasExp && !NumTraits<Scalar>::IsComplex;
+  static constexpr int Cost = math_function_cost<Scalar>({8, 16, 0}, {9, 20, 1});
 };
 
 /** \internal
@@ -487,11 +472,9 @@ struct scalar_ldexp_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_ldexp_op<Scalar>> {
-  enum {
-    // HasExp packets already require a tested pldexp implementation.
-    PacketAccess = packet_traits<Scalar>::HasExp,
-    Cost = 4 * NumTraits<Scalar>::MulCost
-  };
+  // HasExp packets already require a tested pldexp implementation.
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasExp;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 6, 0}, {0, 20, 0});
 };
 
 /** \internal
@@ -510,10 +493,8 @@ struct scalar_expm1_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_expm1_op<Scalar>> {
-  enum {
-    PacketAccess = packet_traits<Scalar>::HasExpm1,
-    Cost = functor_traits<scalar_exp_op<Scalar>>::Cost  // TODO: measure cost of expm1
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasExpm1;
+  static constexpr int Cost = math_function_cost<Scalar>({8, 26, 0}, {13, 30, 0});
 };
 
 /** \internal
@@ -532,20 +513,8 @@ struct scalar_log_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_log_op<Scalar>> {
-  enum {
-    PacketAccess = packet_traits<Scalar>::HasLog,
-    Cost = (PacketAccess
-  // The following numbers are based on the AVX implementation.
-#ifdef EIGEN_VECTORIZE_FMA
-                // 8 pmadd, 6 pmul, 8 padd/psub, 16 other, can issue 2 add/mul/madd per cycle.
-                ? (20 * NumTraits<Scalar>::AddCost + 7 * NumTraits<Scalar>::MulCost)
-#else
-                // 8 pmadd, 6 pmul, 8 padd/psub, 20 other
-                ? (36 * NumTraits<Scalar>::AddCost + 14 * NumTraits<Scalar>::MulCost)
-#endif
-                // Measured cost of std::log.
-                : sizeof(Scalar) == 4 ? 40 : 85)
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasLog;
+  static constexpr int Cost = math_function_cost<Scalar>({9, 14, 0}, {11, 25, 1});
 };
 
 /** \internal
@@ -564,10 +533,8 @@ struct scalar_log1p_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_log1p_op<Scalar>> {
-  enum {
-    PacketAccess = packet_traits<Scalar>::HasLog1p,
-    Cost = functor_traits<scalar_log_op<Scalar>>::Cost  // TODO: measure cost of log1p
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasLog1p;
+  static constexpr int Cost = math_function_cost<Scalar>({9, 20, 1}, {11, 31, 2});
 };
 
 /** \internal
@@ -586,7 +553,8 @@ struct scalar_log10_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_log10_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasLog10 };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasLog10;
+  static constexpr int Cost = math_function_cost<Scalar>({10, 20, 0}, {11, 26, 1});
 };
 
 /** \internal
@@ -628,7 +596,8 @@ struct scalar_log2_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_log2_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasLog };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasLog;
+  static constexpr int Cost = math_function_cost<Scalar>({9, 14, 0}, {11, 25, 1});
 };
 
 /** \internal
@@ -645,18 +614,8 @@ struct scalar_sqrt_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_sqrt_op<Scalar>> {
-  enum {
-#if EIGEN_FAST_MATH
-    // The following numbers are based on the AVX implementation.
-    Cost = (sizeof(Scalar) == 8 ? 28
-                                // 4 pmul, 1 pmadd, 3 other
-                                : (3 * NumTraits<Scalar>::AddCost + 5 * NumTraits<Scalar>::MulCost)),
-#else
-    // The following numbers are based on min VSQRT throughput on Haswell.
-    Cost = (sizeof(Scalar) == 8 ? 28 : 14),
-#endif
-    PacketAccess = packet_traits<Scalar>::HasSqrt
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasSqrt;
+  static constexpr int Cost = math_function_cost<Scalar>({0, 0, 1}, {0, 0, 1});
 };
 
 // Boolean specialization to eliminate -Wimplicit-conversion-floating-point-to-bool warnings.
@@ -705,7 +664,8 @@ struct scalar_cbrt_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_cbrt_op<Scalar>> {
-  enum { Cost = 20 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasCbrt };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasCbrt;
+  static constexpr int Cost = math_function_cost<Scalar>({10, 33, 1}, {15, 38, 0});
 };
 
 /** \internal
@@ -723,7 +683,8 @@ struct scalar_rsqrt_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_rsqrt_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasRsqrt };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasRsqrt;
+  static constexpr int Cost = math_function_cost<Scalar>({2, 7, 0}, {0, 0, 2});
 };
 
 /** \internal
@@ -747,8 +708,8 @@ struct scalar_rcbrt_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_rcbrt_op<Scalar>> {
-  static constexpr int Cost = 20 * NumTraits<Scalar>::MulCost;
   static constexpr bool PacketAccess = packet_traits<Scalar>::HasRcbrt;
+  static constexpr int Cost = math_function_cost<Scalar>({12, 35, 0}, {15, 39, 0});
 };
 
 /** \internal
@@ -765,7 +726,8 @@ struct scalar_cos_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_cos_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasCos };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasCos;
+  static constexpr int Cost = math_function_cost<Scalar>({11, 15, 0}, {16, 37, 0});
 };
 
 /** \internal
@@ -782,7 +744,8 @@ struct scalar_sin_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_sin_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasSin };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasSin;
+  static constexpr int Cost = math_function_cost<Scalar>({11, 15, 0}, {16, 37, 0});
 };
 
 /** \internal
@@ -799,7 +762,8 @@ struct scalar_tan_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_tan_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasTan };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasTan;
+  static constexpr int Cost = math_function_cost<Scalar>({11, 20, 1}, {16, 41, 1});
 };
 
 /** \internal
@@ -816,7 +780,8 @@ struct scalar_acos_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_acos_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasACos };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasACos;
+  static constexpr int Cost = math_function_cost<Scalar>({6, 7, 1}, {12, 12, 2});
 };
 
 /** \internal
@@ -833,7 +798,8 @@ struct scalar_asin_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_asin_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasASin };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasASin;
+  static constexpr int Cost = math_function_cost<Scalar>({7, 10, 1}, {12, 12, 2});
 };
 
 /** \internal
@@ -850,7 +816,8 @@ struct scalar_atan_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_atan_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasATan };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasATan;
+  static constexpr int Cost = math_function_cost<Scalar>({7, 13, 1}, {12, 12, 2});
 };
 
 /** \internal
@@ -868,24 +835,8 @@ struct scalar_tanh_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_tanh_op<Scalar>> {
-  enum {
-    PacketAccess = packet_traits<Scalar>::HasTanh,
-    Cost = ((EIGEN_FAST_MATH && std::is_same<Scalar, float>::value)
-// The following numbers are based on the AVX implementation,
-#ifdef EIGEN_VECTORIZE_FMA
-                // Haswell can issue 2 add/mul/madd per cycle.
-                // 9 pmadd, 2 pmul, 1 div, 2 other
-                ? (2 * NumTraits<Scalar>::AddCost + 6 * NumTraits<Scalar>::MulCost +
-                   scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value)
-#else
-                ? (11 * NumTraits<Scalar>::AddCost + 11 * NumTraits<Scalar>::MulCost +
-                   scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value)
-#endif
-                // This number assumes a naive implementation of tanh
-                : (6 * NumTraits<Scalar>::AddCost + 3 * NumTraits<Scalar>::MulCost +
-                   2 * scalar_div_cost<Scalar, packet_traits<Scalar>::HasDiv>::value +
-                   functor_traits<scalar_exp_op<Scalar>>::Cost))
-  };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasTanh;
+  static constexpr int Cost = math_function_cost<Scalar>({8, 4, 1}, {18, 4, 1});
 };
 
 /** \internal
@@ -903,7 +854,8 @@ struct scalar_atanh_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_atanh_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasATanh };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasATanh;
+  static constexpr int Cost = math_function_cost<Scalar>({14, 28, 1}, {20, 37, 3});
 };
 
 /** \internal
@@ -920,7 +872,8 @@ struct scalar_sinh_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_sinh_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasSinh };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasSinh;
+  static constexpr int Cost = math_function_cost<Scalar>({11, 24, 1}, {17, 28, 2});
 };
 
 /** \internal
@@ -938,7 +891,8 @@ struct scalar_asinh_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_asinh_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasASinh };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasASinh;
+  static constexpr int Cost = math_function_cost<Scalar>({9, 36, 3}, {11, 47, 4});
 };
 
 /** \internal
@@ -955,7 +909,8 @@ struct scalar_cosh_op {
 };
 template <typename Scalar>
 struct functor_traits<scalar_cosh_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasCosh };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasCosh;
+  static constexpr int Cost = math_function_cost<Scalar>({7, 18, 1}, {8, 22, 2});
 };
 
 /** \internal
@@ -973,7 +928,8 @@ struct scalar_acosh_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_acosh_op<Scalar>> {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = packet_traits<Scalar>::HasACosh };
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasACosh;
+  static constexpr int Cost = math_function_cost<Scalar>({9, 32, 2}, {11, 43, 3});
 };
 
 /** \internal
@@ -1079,7 +1035,7 @@ struct scalar_round_op {
 template <typename Scalar>
 struct functor_traits<scalar_round_op<Scalar>> {
   enum {
-    Cost = NumTraits<Scalar>::MulCost,
+    Cost = 4 * NumTraits<Scalar>::AddCost,
     PacketAccess = packet_traits<Scalar>::HasRound || NumTraits<Scalar>::IsInteger
   };
 };
@@ -1359,8 +1315,7 @@ struct scalar_sign_op {
 template <typename Scalar>
 struct functor_traits<scalar_sign_op<Scalar>> {
   enum {
-    Cost = NumTraits<Scalar>::IsComplex ? (8 * NumTraits<Scalar>::MulCost)  // roughly
-                                        : (3 * NumTraits<Scalar>::AddCost),
+    Cost = 8 * int(NumTraits<Scalar>::IsComplex ? NumTraits<Scalar>::MulCost : NumTraits<Scalar>::AddCost),
     PacketAccess = packet_traits<Scalar>::HasSign && packet_traits<Scalar>::Vectorizable
   };
 };
@@ -1500,19 +1455,12 @@ struct scalar_logistic_op<float> {
 
 template <typename T>
 struct functor_traits<scalar_logistic_op<T>> {
-  enum {
-    // The cost estimate for float here is for the common(?) case where
-    // all arguments are greater than -9.
-    Cost = scalar_div_cost<T, packet_traits<T>::HasDiv>::value +
-           (std::is_same<T, float>::value ? NumTraits<T>::AddCost * 15 + NumTraits<T>::MulCost * 11
-                                          : NumTraits<T>::AddCost * 2 + functor_traits<scalar_exp_op<T>>::Cost),
-    // Both packet paths branch with pcmp_*/pselect.
-    PacketAccess = !NumTraits<T>::IsComplex && packet_traits<T>::HasAdd && packet_traits<T>::HasDiv &&
-                   packet_traits<T>::HasCmp &&
-                   (std::is_same<T, float>::value
-                        ? packet_traits<T>::HasMul && packet_traits<T>::HasMax && packet_traits<T>::HasMin
-                        : packet_traits<T>::HasNegate && packet_traits<T>::HasExp)
-  };
+  // Both packet paths branch with pcmp_*/pselect.
+  static constexpr bool PacketAccess =
+      !NumTraits<T>::IsComplex && packet_traits<T>::HasAdd && packet_traits<T>::HasDiv && packet_traits<T>::HasCmp &&
+      (std::is_same<T, float>::value ? packet_traits<T>::HasMul && packet_traits<T>::HasMax && packet_traits<T>::HasMin
+                                     : packet_traits<T>::HasNegate && packet_traits<T>::HasExp);
+  static constexpr int Cost = math_function_cost<T>({7, 15, 1}, {8, 22, 2});
 };
 
 template <typename Scalar, typename ExponentScalar, bool IsBaseInteger = NumTraits<Scalar>::IsInteger,
@@ -1630,7 +1578,9 @@ struct functor_traits<scalar_unary_pow_op<Scalar, ExponentScalar>> {
         packet_traits<typename NumTraits<Scalar>::Real>::HasCmp &&
         (!NumTraits<Scalar>::IsComplex || unary_pow::use_double_word<typename packet_traits<Scalar>::type>::value),
     PacketAccess = NumTraits<ExponentScalar>::IsInteger ? IntPacketAccess : (IntPacketAccess && GenPacketAccess),
-    Cost = functor_traits<scalar_pow_op<Scalar, ExponentScalar>>::Cost
+    // Typical of a small integer exponent: x^3 takes 18 packet operations, x^-7 takes 40 and a division.
+    Cost = NumTraits<ExponentScalar>::IsInteger ? math_function_cost<Scalar>({6, 12, 0}, {6, 12, 0})
+                                                : functor_traits<scalar_pow_op<Scalar, ExponentScalar>>::Cost
   };
 };
 
