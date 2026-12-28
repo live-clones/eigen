@@ -424,12 +424,25 @@ struct gemm_product_workspace {
              Fits ? Xpr::MaxRowsAtCompileTime : Dynamic, Fits ? Xpr::MaxColsAtCompileTime : Dynamic>;
 };
 
+// Whether the buffer of gemv_static_vector_if<Scalar, ., MaxSize> stays within the stack limit. Without static
+// alignment, that buffer holds EIGEN_MAX_ALIGN_BYTES more coefficients, to align it by hand.
+template <typename Scalar, int MaxSize>
+struct fits_gemv_static_vector {
+  static constexpr std::size_t Padding = EIGEN_MAX_STATIC_ALIGN_BYTES == 0 ? EIGEN_MAX_ALIGN_BYTES : 0;
+  static constexpr bool value =
+      MaxSize == Dynamic || EIGEN_STACK_ALLOCATION_LIMIT == 0 ||
+      (std::size_t(MaxSize) + Padding) * sizeof(Scalar) <= std::size_t(EIGEN_STACK_ALLOCATION_LIMIT);
+};
+
 // Storage for a plain copy of Xpr inside the object if the size is bounded and fits on the stack; otherwise data() is
 // null, and the caller allocates.
 template <typename Xpr>
 using plain_copy_buffer =
     gemv_static_vector_if<typename Xpr::Scalar, Xpr::SizeAtCompileTime,
-                          gemm_product_workspace<Xpr>::Fits ? int(Xpr::MaxSizeAtCompileTime) : int(Dynamic), true>;
+                          fits_gemv_static_vector<typename Xpr::Scalar, Xpr::MaxSizeAtCompileTime>::value
+                              ? int(Xpr::MaxSizeAtCompileTime)
+                              : int(Dynamic),
+                          true>;
 
 // The product kernels write through a destination's data() and strides. Without direct access these do not address its
 // coefficients, as in the RealView of a strided complex expression, or do not exist, as in a column of that view. Run
@@ -531,7 +544,7 @@ EIGEN_DONT_INLINE void gemv_run_buffered_dest(std::true_type, Index rows, Index 
   if (rows == 0 || cols == 0 || is_identically_zero(alpha)) return;
   using ResScalar = typename Dest::Scalar;
   using ActualDest = std::conditional_t<Dest::IsVectorAtCompileTime, Dest, typename Dest::ColXpr>;
-  gemv_static_vector_if<ResScalar, ActualDest::SizeAtCompileTime, ActualDest::MaxSizeAtCompileTime, true> static_dest;
+  plain_copy_buffer<ActualDest> static_dest;
   ei_declare_aligned_stack_constructed_variable(ResScalar, tempDestPtr, dest.size(), static_dest.data());
   // dest can map several coefficients to one address (a repeated index, a zero inner stride). Adding a separate product
   // keeps every contribution there; accumulating into a copy of dest would keep only the last one.
@@ -582,12 +595,7 @@ EIGEN_DONT_INLINE void gemv_run_buffered_rhs(std::false_type, Index rows, Index 
 
 template <>
 struct gemv_dense_selector<OnTheRight, ColMajor, true> {
-  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
-  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
-    run_on_plain_copy(dest, [&](auto& plain) { run(lhs, rhs, plain, alpha); });
-  }
-
-  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
+  template <typename Lhs, typename Rhs, typename Dest>
   static inline void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     using LhsScalar = typename Lhs::Scalar;
     using RhsScalar = typename Rhs::Scalar;
@@ -643,12 +651,7 @@ struct gemv_dense_selector<OnTheRight, ColMajor, true> {
 
 template <>
 struct gemv_dense_selector<OnTheRight, RowMajor, true> {
-  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
-  static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
-    run_on_plain_copy(dest, [&](auto& plain) { run(lhs, rhs, plain, alpha); });
-  }
-
-  template <typename Lhs, typename Rhs, typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
+  template <typename Lhs, typename Rhs, typename Dest>
   static void run(const Lhs& lhs, const Rhs& rhs, Dest& dest, const typename Dest::Scalar& alpha) {
     using LhsScalar = typename Lhs::Scalar;
     using RhsScalar = typename Rhs::Scalar;

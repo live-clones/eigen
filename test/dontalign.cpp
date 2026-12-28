@@ -58,10 +58,27 @@ void dontalign(const MatrixType& m) {
   for (Index i = 0; i < 4 * rows; ++i) VERIFY_IS_EQUAL(static_rep(i), static_v(i % rows));
 }
 
+// A product into a destination without direct access is buffered. Without static alignment, the buffer has extra
+// coefficients to align it by hand, which count toward the stack limit.
+void buffered_product_at_stack_limit() {
+#if EIGEN_STACK_ALLOCATION_LIMIT
+  constexpr int Size = EIGEN_STACK_ALLOCATION_LIMIT / sizeof(double);
+  const MatrixXd a = MatrixXd::Random(Size, 2);
+  const VectorXd x = VectorXd::Random(2), product = a * x;
+  VectorXd y = VectorXd::Random(Size);
+  Map<Matrix<double, Size, 1>> fixed(y.data());
+  fixed.reverse().noalias() = a * x;
+  VERIFY_IS_APPROX(y.reverse(), product);
+  fixed.reverse().noalias() += a * x;
+  VERIFY_IS_APPROX(y.reverse(), 2 * product);
+#endif
+}
+
 EIGEN_DECLARE_TEST(dontalign) {
 #if defined EIGEN_TEST_PART_1 || defined EIGEN_TEST_PART_5
   dontalign(Matrix3d());
   dontalign(Matrix4f());
+  buffered_product_at_stack_limit();
 #elif defined EIGEN_TEST_PART_2 || defined EIGEN_TEST_PART_6
   dontalign(Matrix3cd());
   dontalign(Matrix4cf());
