@@ -167,7 +167,8 @@ struct linspaced_op;
 template <typename Scalar>
 struct functor_traits<linspaced_op<Scalar>> {
   enum {
-    Cost = 1,
+    // The index, a multiply-add, and a compare and select that make both end points exact.
+    Cost = 4 * NumTraits<Scalar>::AddCost + NumTraits<Scalar>::MulCost,
     PacketAccess = (!NumTraits<Scalar>::IsInteger) && packet_traits<Scalar>::HasSetLinear,
     /*&& ((!NumTraits<Scalar>::IsInteger) || packet_traits<Scalar>::HasDiv),*/  // <- vectorization for integer is
                                                                                 // currently disabled

@@ -25,7 +25,10 @@ struct scalar_random_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_random_op<Scalar> > {
-  enum { Cost = 5 * NumTraits<Scalar>::MulCost, PacketAccess = false, IsRepeatable = false };
+  // std::rand(), called once for a float and twice for a double where RAND_MAX is 2^31 - 1.
+  static constexpr int Cost = 40 * NumTraits<Scalar>::AddCost;
+  static constexpr bool PacketAccess = false;
+  static constexpr bool IsRepeatable = false;
 };
 
 }  // end namespace internal

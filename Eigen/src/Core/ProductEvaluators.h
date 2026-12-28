@@ -1233,14 +1233,15 @@ struct coeff_based_product_evaluator : evaluator_base<Product<Lhs, Rhs, LazyProd
 
   static constexpr int LhsCoeffReadCost = LhsEtorType::CoeffReadCost;
   static constexpr int RhsCoeffReadCost = RhsEtorType::CoeffReadCost;
-  static constexpr int CoeffReadCost =
-      InnerSize == 0 ? NumTraits<Scalar>::ReadCost
+  static constexpr numext::int64_t InnerProductCost =
+      InnerSize == 0 ? int(NumTraits<Scalar>::ReadCost)
       : InnerSize == Dynamic
           ? HugeCost
-          : InnerSize * (NumTraits<Scalar>::MulCost + int(LhsCoeffReadCost) + int(RhsCoeffReadCost)) +
-                (InnerSize - 1) * NumTraits<Scalar>::AddCost;
+          : numext::int64_t(InnerSize) * (NumTraits<Scalar>::MulCost + int(LhsCoeffReadCost) + int(RhsCoeffReadCost)) +
+                (numext::int64_t(InnerSize) - 1) * NumTraits<Scalar>::AddCost;
+  static constexpr int CoeffReadCost = saturated_cost(InnerProductCost);
 
-  static constexpr bool Unroll = CoeffReadCost <= EIGEN_UNROLLING_LIMIT;
+  static constexpr bool Unroll = InnerProductCost <= EIGEN_UNROLLING_LIMIT;
 
   static constexpr int LhsFlags = LhsEtorType::Flags;
   static constexpr int RhsFlags = RhsEtorType::Flags;

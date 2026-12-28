@@ -184,14 +184,14 @@ struct copy_using_evaluator_traits {
   static constexpr int ActualPacketSize = Vectorized ? unpacket_traits<PacketType>::size : 1;
   static constexpr int UnrollingLimit = EIGEN_UNROLLING_LIMIT * ActualPacketSize;
   static constexpr int CoeffReadCost = int(DstEvaluator::CoeffReadCost) + int(SrcEvaluator::CoeffReadCost);
-  static constexpr bool MayUnrollInner =
-      (InnerSizeAtCompileTime != Dynamic) && (InnerSizeAtCompileTime * CoeffReadCost <= UnrollingLimit);
+  static constexpr bool MayUnrollInner = (InnerSizeAtCompileTime != Dynamic) &&
+                                         (numext::int64_t(InnerSizeAtCompileTime) * CoeffReadCost <= UnrollingLimit);
 
  public:
   // True when the whole assignment is a fixed-size kernel cheap enough to emit as straight-line
   // code. Selects CompleteUnrolling, and gates the scalar tail in the SliceVectorized loop below.
   static constexpr bool MayUnrollCompletely =
-      (SizeAtCompileTime != Dynamic) && (SizeAtCompileTime * CoeffReadCost <= UnrollingLimit);
+      (SizeAtCompileTime != Dynamic) && (numext::int64_t(SizeAtCompileTime) * CoeffReadCost <= UnrollingLimit);
   static constexpr int Unrolling =
       (Traversal == InnerVectorizedTraversal || Traversal == DefaultTraversal)
           ? (MayUnrollCompletely ? CompleteUnrolling
@@ -206,6 +206,12 @@ struct copy_using_evaluator_traits {
       : Traversal == SliceVectorizedTraversal ? (MayUnrollInner ? InnerUnrolling : NoUnrolling)
 #endif
                                               : NoUnrolling;
+  static constexpr int AlignmentPeelingCostThreshold = 20;
+  // Whether a vectorized loop evaluates a head of less than a packet to reach an aligned destination.
+  // Aligned stores do not repay that for a fixed size and a source as expensive as exp: a misaligned destination can
+  // leave all of nine doubles in packets of eight to be evaluated one at a time.
+  static constexpr bool PeelToAlignment = !EIGEN_UNALIGNED_VECTORIZE || SizeAtCompileTime == Dynamic ||
+                                          int(SrcEvaluator::CoeffReadCost) < AlignmentPeelingCostThreshold;
   // Scalar tails for expressions bounded to <= 4 packets (runtime-sized blocks of small fixed matrices, as in the
   // column steps of a 4x4 Cholesky): their results are reread almost at once, and a masked store does not forward to
   // the following loads. That pays only while a tail is a few cheap coefficients: packets of <= 8 lanes, and a source
@@ -649,8 +655,10 @@ struct dense_assignment_loop_impl<Kernel, LinearVectorizedTraversal, NoUnrolling
   static constexpr int SrcAlignment = Kernel::AssignmentTraits::JointAlignment;
   static constexpr int DstAlignment = plain_enum_max(Kernel::AssignmentTraits::DstAlignment, alignof(Scalar));
   static constexpr int RequestedAlignment = unpacket_traits<PacketType>::alignment;
-  static constexpr bool Alignable = (DstAlignment >= RequestedAlignment) ||
-                                    (static_cast<std::size_t>(RequestedAlignment - DstAlignment) % sizeof(Scalar) == 0);
+  static constexpr bool Alignable =
+      Kernel::AssignmentTraits::PeelToAlignment &&
+      ((DstAlignment >= RequestedAlignment) ||
+       (static_cast<std::size_t>(RequestedAlignment - DstAlignment) % sizeof(Scalar) == 0));
   static constexpr int Alignment = Alignable ? RequestedAlignment : DstAlignment;
   static constexpr bool DstIsAligned = DstAlignment >= Alignment;
   static constexpr bool UsePacketSegment = Kernel::AssignmentTraits::UsePacketSegment;
@@ -790,8 +798,10 @@ struct dense_assignment_loop_impl<Kernel, SliceVectorizedTraversal, NoUnrolling>
   static constexpr int SrcAlignment = Kernel::AssignmentTraits::JointAlignment;
   static constexpr int DstAlignment = plain_enum_max(Kernel::AssignmentTraits::DstAlignment, alignof(Scalar));
   static constexpr int RequestedAlignment = unpacket_traits<PacketType>::alignment;
-  static constexpr bool Alignable = (DstAlignment >= RequestedAlignment) ||
-                                    (static_cast<std::size_t>(RequestedAlignment - DstAlignment) % sizeof(Scalar) == 0);
+  static constexpr bool Alignable =
+      Kernel::AssignmentTraits::PeelToAlignment &&
+      ((DstAlignment >= RequestedAlignment) ||
+       (static_cast<std::size_t>(RequestedAlignment - DstAlignment) % sizeof(Scalar) == 0));
   static constexpr int Alignment = Alignable ? RequestedAlignment : DstAlignment;
   static constexpr bool DstIsAligned = DstAlignment >= Alignment;
   static constexpr bool UsePacketSegment = Kernel::AssignmentTraits::UsePacketSegment;

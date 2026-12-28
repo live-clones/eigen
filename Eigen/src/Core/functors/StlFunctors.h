@@ -26,7 +26,8 @@ struct functor_traits<std::multiplies<T> > {
 
 template <typename T>
 struct functor_traits<std::divides<T> > {
-  enum { Cost = NumTraits<T>::MulCost, PacketAccess = false };
+  static constexpr int Cost = scalar_div_cost<T>::value;
+  static constexpr bool PacketAccess = false;
 };
 
 template <typename T>

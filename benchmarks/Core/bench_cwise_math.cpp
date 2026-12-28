@@ -80,6 +80,24 @@ static void BM_Sign(benchmark::State& state) {
   state.SetBytesProcessed(state.iterations() * n * sizeof(Scalar) * 2);
 }
 
+// A math function of a small fixed-size array, written `state.range(0)` coefficients past an aligned address.
+// The columns are 32 coefficients apart, so that they share this offset.
+template <typename Functor, typename Scalar, int Rows, int Cols>
+static void BM_FixedSize(benchmark::State& state) {
+  using Plain = Array<Scalar, Rows, Cols>;
+  using Destination = std::conditional_t<Cols == 1, Map<Plain>, Map<Plain, 0, OuterStride<32>>>;
+  const Plain a = Scalar(0.9) * Plain::Random();
+  Array<Scalar, Dynamic, 1> buffer(32 * Cols + 16);
+  Destination b(buffer.data() + state.range(0));
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(a.data());
+    b = a.unaryExpr(Functor());
+    benchmark::DoNotOptimize(b.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations() * Rows * Cols);
+}
+
 // Trigonometric functions
 BENCH_CWISE_UNARY(Sin, a.sin(), -3.14, 3.14)
 BENCH_CWISE_UNARY(Cos, a.cos(), -3.14, 3.14)
@@ -465,3 +483,15 @@ BENCHMARK(BM_Div_complex<double>) CWISE_SIZES ->Name("Div_complexd");
 
 #undef CWISE_SIZES
 // clang-format on
+
+#define BENCH_FIXED_SIZE(FUNCTOR, SCALAR, ROWS, COLS) \
+  BENCHMARK_TEMPLATE(BM_FixedSize, internal::FUNCTOR<SCALAR>, SCALAR, ROWS, COLS)->Arg(0)->Arg(1);
+BENCH_FIXED_SIZE(scalar_exp_op, float, 9, 1)
+BENCH_FIXED_SIZE(scalar_exp_op, float, 5, 2)
+BENCH_FIXED_SIZE(scalar_exp_op, double, 3, 1)
+BENCH_FIXED_SIZE(scalar_exp_op, double, 9, 1)
+BENCH_FIXED_SIZE(scalar_atanh_op, float, 9, 1)
+BENCH_FIXED_SIZE(scalar_atanh_op, float, 5, 2)
+BENCH_FIXED_SIZE(scalar_atanh_op, double, 3, 1)
+BENCH_FIXED_SIZE(scalar_atanh_op, double, 9, 1)
+#undef BENCH_FIXED_SIZE
