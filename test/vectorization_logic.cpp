@@ -306,17 +306,20 @@ struct vectorization_logic {
       VERIFY(test_redux(Matrix22().reshaped(), LinearVectorizedTraversal, CompleteUnrolling));
       VERIFY(test_assign(VectorX(160), MatrixXX(10, 16).reshaped(), LinearVectorizedTraversal, NoUnrolling));
 
-      // Replicate serves packets only when the inner (storage-order) direction is not replicated.
+      // Replicate serves aligned packets when the inner (storage-order) direction is not replicated.
       VERIFY(test_assign(Matrix2x16(), Matrix22().template replicate<1, 2>(), InnerVectorizedTraversal, -1));
       VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(10, 4).template replicate<1, 2>(), SliceVectorizedTraversal,
                          NoUnrolling));
-      // Replicating the inner direction would need wrap-around loads: scalar fallback.
+      // Replicating an inner direction of a compile-time size stays scalar...
       VERIFY(test_assign(Matrix44(), Matrix2x16().template replicate<2, 1>(), DefaultTraversal, -1));
-      // A replicated vector keeps linear access even when packets are unavailable.
+      // ... and a replicated vector keeps linear access.
       VERIFY(
           test_assign(Matrix<Scalar, 2 * PacketSize, 1>(), Vector1().template replicate<2, 1>(), LinearTraversal, -1));
-      // Runtime factors cannot prove the inner direction intact: no packets, no linear access.
-      VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(10, 4).replicate(1, 2), DefaultTraversal, NoUnrolling));
+      // An inner direction of a run-time size serves unaligned packets, also when it might not be replicated at all.
+      VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(5, 8).template replicate<2, 1>(), SliceVectorizedTraversal,
+                         NoUnrolling));
+      VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(10, 4).replicate(1, 2), SliceVectorizedTraversal, NoUnrolling));
+      VERIFY(test_assign(VectorX(10), VectorX(5).colwise().replicate(2), LinearVectorizedTraversal, NoUnrolling));
     }
 #endif
 

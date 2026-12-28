@@ -9,6 +9,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include <Eigen/Geometry>
+#include <vector>
 
 template <typename MatrixType>
 void replicate(const MatrixType& m) {
@@ -141,9 +143,13 @@ void replicate_flexible_indexers() {
       (std::is_same<std::decay_t<decltype(m.replicate(Index(2), Index(3)))>, Replicate<Mat, Dynamic, Dynamic>>::value));
 }
 
-// A Replicate packet cannot cross a replication boundary, so the evaluator may serve packets
-// exactly when the inner (storage-order) direction is not replicated; without the flag, colwise
-// and rowwise broadcast operations silently fall back to scalar traversal.
+template <typename ArgType, int RowFactor, int ColFactor>
+constexpr int replicate_packet_access() {
+  return int(internal::evaluator<Replicate<ArgType, RowFactor, ColFactor>>::Flags) & PacketAccessBit;
+}
+
+// Replicate preserves the argument's packet and alignment flags when the inner direction is not replicated. When it is,
+// packets are unaligned, and there are none unless the inner size is a run-time value.
 template <typename Scalar>
 void check_replicate_evaluator_flags() {
   // Storage orders are pinned so the checks keep their meaning under EIGEN_DEFAULT_TO_ROW_MAJOR.
@@ -151,22 +157,40 @@ void check_replicate_evaluator_flags() {
   using RowMat = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   using RowVec = Matrix<Scalar, 1, Dynamic>;
+  using StridedMat = Map<Mat, Unaligned, InnerStride<2>>;
   enum { BasePacket = int(internal::evaluator<Mat>::Flags) & PacketAccessBit };
+  constexpr int PacketSize = internal::packet_traits<Scalar>::size;
 
   // Inner direction not replicated: packets serve from a single copy of the argument. The first
   // two are the shapes colwise (col-major) and rowwise (row-major) operations expand to.
-  STATIC_CHECK((int(internal::evaluator<Replicate<Vec, 1, Dynamic> >::Flags) & PacketAccessBit) == int(BasePacket));
-  STATIC_CHECK((int(internal::evaluator<Replicate<RowVec, Dynamic, 1> >::Flags) & PacketAccessBit) == int(BasePacket));
-  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, 1, 3> >::Flags) & PacketAccessBit) == int(BasePacket));
-  STATIC_CHECK((int(internal::evaluator<Replicate<RowMat, 3, 1> >::Flags) & PacketAccessBit) == int(BasePacket));
+  STATIC_CHECK((replicate_packet_access<Vec, 1, Dynamic>() == BasePacket));
+  STATIC_CHECK((replicate_packet_access<RowVec, Dynamic, 1>() == BasePacket));
+  STATIC_CHECK((replicate_packet_access<Mat, 1, 3>() == BasePacket));
+  STATIC_CHECK((replicate_packet_access<RowMat, 3, 1>() == BasePacket));
   STATIC_CHECK(int(internal::evaluator<Replicate<Vec, 1, Dynamic> >::Alignment) ==
                int(internal::evaluator<Vec>::Alignment));
 
-  // Replicated inner direction (or factors unknown at compile time): a packet could cross a copy
-  // boundary, so there is no packet access.
-  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, 3, 1> >::Flags) & PacketAccessBit) == 0);
-  STATIC_CHECK((int(internal::evaluator<Replicate<Vec, Dynamic, 1> >::Flags) & PacketAccessBit) == 0);
-  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, Dynamic, Dynamic> >::Flags) & PacketAccessBit) == 0);
+  // Inner direction of a run-time size replicated: packets are slices of the argument or wrap around.
+  STATIC_CHECK((replicate_packet_access<Mat, 3, 1>() == BasePacket));
+  STATIC_CHECK((replicate_packet_access<RowMat, 1, 3>() == BasePacket));
+  STATIC_CHECK((replicate_packet_access<Vec, Dynamic, 1>() == BasePacket));
+  STATIC_CHECK((replicate_packet_access<Mat, Dynamic, Dynamic>() == BasePacket));
+  STATIC_CHECK(int(internal::evaluator<Replicate<Mat, 3, 1>>::Alignment) == int(Unaligned));
+  STATIC_CHECK(int(internal::evaluator<Replicate<Vec, Dynamic, 1>>::Alignment) == int(Unaligned));
+  STATIC_CHECK(int(internal::evaluator<Replicate<Mat, Dynamic, Dynamic>>::Alignment) == int(Unaligned));
+
+  // No packets from an argument without packets, whether its layout or its scalar type is the reason.
+  STATIC_CHECK((replicate_packet_access<StridedMat, 3, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<long double, Dynamic, 1>, Dynamic, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<long double, 1, 1>, 17, 1>() == 0));
+
+  // An inner direction of a compile-time size stays scalar, also if the size is a multiple of the packet size.
+  STATIC_CHECK((replicate_packet_access<Matrix<Scalar, 1, 1>, 17, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<Scalar, 3, 1>, 4, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<Scalar, PacketSize, 1>, 4, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<Scalar, 2 * PacketSize, 1>, Dynamic, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<Scalar, 2 * PacketSize, Dynamic, ColMajor>, 4, 1>() == 0));
+  STATIC_CHECK((replicate_packet_access<Matrix<Scalar, Dynamic, 2 * PacketSize, RowMajor>, 1, 4>() == 0));
 }
 
 // Exercise the (possibly vectorized) broadcast kernels with sizes that have partial-packet tails.
@@ -204,9 +228,329 @@ void replicate_broadcasts(Index rows, Index cols) {
     for (Index i = 0; i < rows; ++i) VERIFY_IS_EQUAL(sum(i, j), Scalar(m(i, j) + v(i)));
 }
 
+// Compares every packet and every packet segment inside [0, size) with ref. A segment may have a negative base index if
+// its first coefficient is inside: a reversed expression asks for those.
+template <typename Packet, typename Scalar, typename LoadPacket, typename LoadSegment>
+void check_packets(const Scalar* ref, Index size, const LoadPacket& load, const LoadSegment& load_segment) {
+  constexpr Index PacketSize = internal::unpacket_traits<Packet>::size;
+  Scalar lanes[PacketSize];
+  for (Index base = 1 - PacketSize; base < size; ++base) {
+    if (base >= 0 && base + PacketSize <= size) {
+      internal::pstoreu(lanes, load(base));
+      for (Index k = 0; k < PacketSize; ++k) VERIFY_IS_EQUAL(lanes[k], ref[base + k]);
+    }
+    for (Index begin = (std::max<Index>)(0, -base); begin < (std::min)(PacketSize, size - base); ++begin) {
+      for (Index end = begin + 1; end <= (std::min)(PacketSize, size - base); ++end) {
+        internal::pstoreu(lanes, load_segment(base, begin, end - begin));
+        for (Index k = begin; k < end; ++k) VERIFY_IS_EQUAL(lanes[k], ref[base + k]);
+      }
+    }
+  }
+}
+
+// Calls the evaluator directly, because the assignment loops use packet segments only where has_packet_segment is true.
+template <typename Scalar>
+void replicate_inner_axis_packets() {
+  using Packet = typename internal::packet_traits<Scalar>::type;
+  constexpr Index PacketSize = internal::packet_traits<Scalar>::size;
+  constexpr Index Outer = 2;
+  for (Index inner : {Index(1), Index(2), Index(3), PacketSize, PacketSize + 1, 2 * PacketSize + 1}) {
+    const Index factor = 2 + 2 * PacketSize / inner;
+    const Index size = factor * inner;
+
+    const Array<Scalar, Dynamic, Outer, ColMajor> cm = Array<Scalar, Dynamic, Outer, ColMajor>::Random(inner, Outer);
+    const Array<Scalar, Outer, Dynamic, RowMajor> rm = cm.transpose();
+    Array<Scalar, Dynamic, Outer, ColMajor> ref(size, Outer);
+    for (Index j = 0; j < Outer; ++j)
+      for (Index i = 0; i < size; ++i) ref(i, j) = cm(i % inner, j);
+
+    const auto cm_xpr = cm.replicate(factor, 1);
+    const auto rm_xpr = rm.replicate(1, factor);
+    const internal::evaluator<std::decay_t<decltype(cm_xpr)>> cm_eval(cm_xpr);
+    const internal::evaluator<std::decay_t<decltype(rm_xpr)>> rm_eval(rm_xpr);
+    for (Index j = 0; j < Outer; ++j) {
+      check_packets<Packet>(
+          ref.col(j).data(), size, [&](Index i) { return cm_eval.template packet<Unaligned, Packet>(i, j); },
+          [&](Index i, Index begin, Index count) {
+            return cm_eval.template packetSegment<Unaligned, Packet>(i, j, begin, count);
+          });
+      check_packets<Packet>(
+          ref.col(j).data(), size, [&](Index i) { return rm_eval.template packet<Unaligned, Packet>(j, i); },
+          [&](Index i, Index begin, Index count) {
+            return rm_eval.template packetSegment<Unaligned, Packet>(j, i, begin, count);
+          });
+    }
+
+    const Array<Scalar, Dynamic, 1> vec = cm.col(0);
+    const auto vec_xpr = vec.colwise().replicate(factor);
+    const internal::evaluator<std::decay_t<decltype(vec_xpr)>> vec_eval(vec_xpr);
+    check_packets<Packet>(
+        ref.data(), size, [&](Index i) { return vec_eval.template packet<Unaligned, Packet>(i); },
+        [&](Index i, Index begin, Index count) {
+          return vec_eval.template packetSegment<Unaligned, Packet>(i, begin, count);
+        });
+  }
+}
+
+template <typename Scalar>
+void replicate_signed_zero_nan() {
+  Array<Scalar, Dynamic, 1> vals(3);
+  vals << Scalar(-0.0), Scalar(0.0), std::numeric_limits<Scalar>::quiet_NaN();
+  Array<Scalar, Dynamic, 1> rep = vals.replicate(11, 1);
+  for (Index i = 0; i < rep.size(); i += 3) {
+    VERIFY_IS_EQUAL(rep(i), Scalar(0));
+    VERIFY((numext::signbit)(rep(i)));
+    VERIFY_IS_EQUAL(rep(i + 1), Scalar(0));
+    VERIFY(!(numext::signbit)(rep(i + 1)));
+    VERIFY((numext::isnan)(rep(i + 2)));
+  }
+}
+
+template <typename Replicated, typename Arg>
+void verify_replicated(const Replicated& rep, const Arg& arg) {
+  for (Index j = 0; j < rep.cols(); ++j)
+    for (Index i = 0; i < rep.rows(); ++i) VERIFY_IS_EQUAL(rep(i, j), arg(i % arg.rows(), j % arg.cols()));
+}
+
+template <typename Dst, typename Arg, int RowFactor, int ColFactor>
+constexpr bool assigns_copy_by_copy() {
+  using Scalar = typename Arg::Scalar;
+  return internal::assign_copy_by_copy<Dst, Replicate<Arg, RowFactor, ColFactor>,
+                                       internal::assign_op<Scalar, Scalar>>::value;
+}
+
+template <typename Scalar>
+void check_replicate_assignment_selection() {
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using RowVec = Matrix<Scalar, 1, Dynamic>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vec3 = Matrix<Scalar, 3, 1>;
+
+  STATIC_CHECK((assigns_copy_by_copy<Vec, Vec3, Dynamic, Dynamic>()));
+  STATIC_CHECK((assigns_copy_by_copy<Vec, Vec3, Dynamic, 1>()));
+  STATIC_CHECK((assigns_copy_by_copy<RowVec, Matrix<Scalar, 1, 3>, 1, Dynamic>()));
+  STATIC_CHECK((assigns_copy_by_copy<Block<Vec, Dynamic, 1>, Vec3, Dynamic, 1>()));
+  STATIC_CHECK((assigns_copy_by_copy<Matrix<Scalar, 3 * EIGEN_UNROLLING_LIMIT, 1>, Vec3, EIGEN_UNROLLING_LIMIT, 1>()));
+
+  // An unrolled assignment, copies of one or two coefficients, a run-time size, a matrix on either side, and
+  // destinations without direct access.
+  using StdIndexed = decltype(std::declval<Vec&>()(std::declval<const std::vector<int>&>()));
+  using EigenIndexed = decltype(std::declval<Vec&>()(std::declval<const VectorXi&>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Matrix<Scalar, 6, 1>, Vec3, 2, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Vec, Matrix<Scalar, 1, 1>, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Vec, Matrix<Scalar, 2, 1>, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Vec, Vec, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Mat, Vec3, Dynamic, Dynamic>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Mat, Matrix<Scalar, 3, Dynamic>, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<StdIndexed, Vec3, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<EigenIndexed, Vec3, Dynamic, 1>()));
+  STATIC_CHECK((!assigns_copy_by_copy<Reverse<Vec, BothDirections>, Vec3, Dynamic, 1>()));
+}
+
+// Verifies copy-by-copy assignment evaluates non-direct-access tiles once and preserves non-direct-access destinations.
+template <typename Scalar>
+void replicate_fixed_vector_expressions() {
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using RowVec = Matrix<Scalar, 1, Dynamic>;
+  using Vec3 = Matrix<Scalar, 3, 1>;
+  using RowVec3 = Matrix<Scalar, 1, 3>;
+  using HomVec = std::decay_t<decltype(Vec3::Random().homogeneous())>;
+  STATIC_CHECK((assigns_copy_by_copy<Vec, HomVec, Dynamic, 1>()));
+
+  const Vec col = Vec3::Random().homogeneous().replicate(4, 1);
+  verify_replicated(col, col.template head<4>());
+  const RowVec row = RowVec3::Random().homogeneous().replicate(1, 4);
+  verify_replicated(row, row.template head<4>());
+  Vec added = Vec::Zero(16);
+  added += Vec3::Random().homogeneous().replicate(4, 1);
+  verify_replicated(added, added.template head<4>());
+  const Vec nested = Vec3::Random().template replicate<2, 1>().replicate(4, 1);
+  verify_replicated(nested, nested.template head<6>());
+  const Vec rev_hom = Vec3::Random().homogeneous().reverse().replicate(4, 1);
+  verify_replicated(rev_hom, rev_hom.template head<4>());
+
+  Index reads = 0;
+  const Matrix<Scalar, 3, 3> m = Matrix<Scalar, 3, 3>::Random();
+  const Vec3 v = Vec3::Random();
+  const Vec prod = (m.unaryExpr([&](Scalar s) {
+                     ++reads;
+                     return s;
+                   }) *
+                    v)
+                       .homogeneous()
+                       .replicate(16, 1);
+  VERIFY_IS_EQUAL(reads, Index(9));
+  verify_replicated(prod, prod.template head<4>());
+
+  // Homogeneous evaluates into a temporary before writing, matching the ordinary assignment loop when aliasing dst.
+  Vec aliased = Vec::LinSpaced(8, Scalar(0), Scalar(7));
+  aliased = aliased.template segment<3>(1).homogeneous().replicate(2, 1);
+  Matrix<Scalar, 4, 1> expected;
+  expected << Scalar(1), Scalar(2), Scalar(3), Scalar(1);
+  verify_replicated(aliased, expected);
+
+  const Vec3 tile(Scalar(1), Scalar(2), Scalar(3));
+  std::vector<int> idx(12);
+  for (int i = 0; i < 12; ++i) idx[i] = 11 - i;
+  Vec indexed = Vec::Zero(12);
+  indexed(idx) = tile.replicate(4, 1);
+  for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(indexed(idx[i]), tile(i % 3));
+  Vec strided = Vec::Zero(24);
+  strided(seq(0, 22, fix<2>)) = tile.replicate(4, 1);
+  for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(strided(2 * i), tile(i % 3));
+  Vec rev_seq = Vec::Zero(12);
+  rev_seq(seq(11, 0, -1)) = tile.replicate(4, 1);
+  for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(rev_seq(11 - i), tile(i % 3));
+  Vec reversed = Vec::Zero(12);
+  reversed.reverse() = tile.replicate(4, 1);
+  for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(reversed(11 - i), tile(i % 3));
+}
+
+// Assigns copies of a vector of fixed size to vectors of run-time and of fixed size.
+template <typename Scalar, int Size>
+void replicate_fixed_vector() {
+  using Tile = Array<Scalar, Size, 1>;
+  using Vec = Array<Scalar, Dynamic, 1>;
+  using RowVec = Array<Scalar, 1, Dynamic>;
+  const Tile tile = Tile::Random();
+  const Array<Scalar, 1, Size> row_tile = tile.transpose();
+
+  for (Index factor : {0, 1, 2, 3, 5, 16}) {
+    const Index size = Size * factor;
+    Vec ref(size);
+    for (Index i = 0; i < size; ++i) ref(i) = tile(i % Size);
+
+    Vec dst;
+    dst = tile.replicate(factor, 1);
+    VERIFY_IS_CWISE_EQUAL(dst, ref);
+    RowVec row_dst;
+    row_dst = row_tile.replicate(1, factor);
+    VERIFY_IS_CWISE_EQUAL(row_dst, ref.transpose());
+
+    // Compound assignment, and an argument that is an expression.
+    const Vec init = Vec::Random(size);
+    dst = init;
+    dst += tile.colwise().replicate(factor);
+    VERIFY_IS_CWISE_EQUAL(dst, (init + ref).eval());
+    dst = init;
+    dst -= (tile + tile).replicate(factor, 1);
+    VERIFY_IS_CWISE_EQUAL(dst, (init - (ref + ref)).eval());
+
+    // A misaligned destination and one with an inner stride. Neither may be written outside.
+    Vec padded = Vec::Zero(size + 2);
+    padded.segment(1, size) = tile.replicate(factor, 1);
+    VERIFY_IS_CWISE_EQUAL(padded.segment(1, size), ref);
+    VERIFY(padded(0) == Scalar(0) && padded(size + 1) == Scalar(0));
+    Array<Scalar, 2, Dynamic, ColMajor> strided = Array<Scalar, 2, Dynamic, ColMajor>::Zero(2, size);
+    strided.row(1) = row_tile.replicate(1, factor);
+    VERIFY_IS_CWISE_EQUAL(strided.row(1), ref.transpose());
+    VERIFY((strided.row(0) == Scalar(0)).all());
+  }
+
+  verify_replicated(tile.template replicate<64, 1>().eval(), tile);
+}
+
+template <typename Scalar>
+void replicate_inner_axis() {
+  using ColArray = Array<Scalar, Dynamic, Dynamic, ColMajor>;
+  using RowArray = Array<Scalar, Dynamic, Dynamic, RowMajor>;
+  constexpr Index PacketSize = internal::packet_traits<Scalar>::size;
+  for (Index inner : {Index(1), Index(2), Index(3), Index(7), Index(17)}) {
+    const Index outer = 5;
+    const Index factor = (std::max<Index>)(3, (2 * PacketSize + inner - 1) / inner);
+    const Index size = inner * factor;
+
+    const ColArray cm = ColArray::Random(inner, outer);
+    verify_replicated(cm.template replicate<3, 1>().eval(), cm);
+    // An unaligned destination of at least two packets.
+    ColArray cm_padded = ColArray::Zero(size + 2, outer);
+    cm_padded.block(1, 0, size, outer) = cm.replicate(factor, 1);
+    verify_replicated(cm_padded.block(1, 0, size, outer), cm);
+    VERIFY((cm_padded.row(0) == Scalar(0)).all() && (cm_padded.row(size + 1) == Scalar(0)).all());
+
+    const RowArray rm = RowArray::Random(outer, inner);
+    verify_replicated(rm.template replicate<1, 3>().eval(), rm);
+    RowArray rm_padded = RowArray::Zero(outer, size + 2);
+    rm_padded.block(0, 1, outer, size) = rm.replicate(1, factor);
+    verify_replicated(rm_padded.block(0, 1, outer, size), rm);
+    VERIFY((rm_padded.col(0) == Scalar(0)).all() && (rm_padded.col(size + 1) == Scalar(0)).all());
+
+    const Array<Scalar, Dynamic, 1> col = Array<Scalar, Dynamic, 1>::Random(inner);
+    verify_replicated(col.colwise().replicate(factor).eval(), col);
+    const Array<Scalar, 1, Dynamic> row = Array<Scalar, 1, Dynamic>::Random(inner);
+    verify_replicated(row.rowwise().replicate(factor).eval(), row);
+  }
+
+  // A unit inner size, known at run time or at compile time.
+  {
+    Array<Scalar, Dynamic, 8, ColMajor> iv = Array<Scalar, Dynamic, 8, ColMajor>::Random(1, 8);
+    Array<Scalar, 19, 8, ColMajor> fv = Array<Scalar, 19, 8, ColMajor>::Random();
+    Array<Scalar, 19, 8, ColMajor> out = fv * iv.template replicate<19, 1>();
+    for (Index j = 0; j < 8; ++j)
+      for (Index i = 0; i < 19; ++i) VERIFY_IS_APPROX(out(i, j), Scalar(fv(i, j) * iv(0, j)));
+
+    const Array<Scalar, 1, 1> s11 = Array<Scalar, 1, 1>::Random();
+    verify_replicated(s11.template replicate<17, 4>().eval(), s11);
+    verify_replicated(s11.template replicate<17, 1>().eval(), s11);
+    verify_replicated(s11.template replicate<1, 17>().eval(), s11);
+  }
+
+  // Arguments without packet access.
+  {
+    Matrix<Scalar, 1, 1> m11 = Matrix<Scalar, 1, 1>::Random();
+    VERIFY_IS_APPROX((m11.diagonal().template replicate<17, 1>().sum()), Scalar(17) * m11(0, 0));
+    VERIFY_IS_APPROX((m11.diagonal().template replicate<1, 17>().sum()), Scalar(17) * m11(0, 0));
+    const auto id = Matrix<Scalar, 1, 1>::Identity();
+    verify_replicated(id.template replicate<17, 1>().eval(), id);
+  }
+
+  // A reversed expression can ask for a packet segment with a negative base index.
+  {
+    Matrix<Scalar, 1, Dynamic, RowMajor> src = Matrix<Scalar, 1, Dynamic, RowMajor>::Random(1, 5);
+    Matrix<Scalar, 1, Dynamic, RowMajor> rev = src.colwise().sum().template replicate<1, 3>().reverse();
+    for (Index j = 0; j < 15; ++j) VERIFY_IS_EQUAL(rev(0, j), src(0, (14 - j) % 5));
+
+    // The peeled head of a misaligned destination asks for the last lanes of a packet with a non-negative base index.
+    Array<Scalar, Dynamic, 1> tile = Array<Scalar, Dynamic, 1>::Random(5);
+    Array<Scalar, Dynamic, 1> dst = Array<Scalar, Dynamic, 1>::Zero(39);
+    dst.segment(1, 37) = tile.colwise().replicate(8).head(37).reverse();
+    for (Index i = 0; i < 37; ++i) VERIFY_IS_EQUAL(dst(i + 1), tile((36 - i) % 5));
+  }
+
+  // An empty argument, a zero factor, and an empty segment.
+  {
+    using Packet = typename internal::packet_traits<Scalar>::type;
+    const ColArray empty_2d(0, 5);
+    const auto xpr_2d = empty_2d.replicate(3, 1);
+    VERIFY_IS_EQUAL(xpr_2d.eval().size(), Index(0));
+    VERIFY_IS_EQUAL(ColArray::Zero(3, 5).replicate(0, 1).eval().size(), Index(0));
+    const internal::evaluator<std::decay_t<decltype(xpr_2d)>> eval_2d(xpr_2d);
+    VERIFY_IS_EQUAL(internal::pfirst(eval_2d.template packetSegment<Unaligned, Packet>(0, 0, 0, 0)), Scalar(0));
+
+    const Array<Scalar, Dynamic, 1> empty_1d(0);
+    const auto xpr_1d = empty_1d.colwise().replicate(3);
+    const internal::evaluator<std::decay_t<decltype(xpr_1d)>> eval_1d(xpr_1d);
+    VERIFY_IS_EQUAL(internal::pfirst(eval_1d.template packetSegment<Unaligned, Packet>(0, 0, 0)), Scalar(0));
+  }
+}
+
 EIGEN_DECLARE_TEST(array_replicate) {
   CALL_SUBTEST_1(replicate_flexible_indexers());
   CALL_SUBTEST_1(vectorwise_replicate_flexible_indexers());
+  CALL_SUBTEST_7(replicate_inner_axis_packets<float>());
+  CALL_SUBTEST_7(replicate_inner_axis_packets<Eigen::half>());
+  CALL_SUBTEST_7(replicate_signed_zero_nan<float>());
+  CALL_SUBTEST_7(replicate_signed_zero_nan<Eigen::half>());
+  CALL_SUBTEST_7(replicate_signed_zero_nan<Eigen::bfloat16>());
+  CALL_SUBTEST_8(replicate_inner_axis_packets<double>());
+  CALL_SUBTEST_8(replicate_inner_axis_packets<std::uint32_t>());
+  CALL_SUBTEST_8(replicate_inner_axis_packets<std::complex<float>>());
+  CALL_SUBTEST_8(replicate_signed_zero_nan<double>());
+  CALL_SUBTEST_9(check_replicate_assignment_selection<float>());
+  CALL_SUBTEST_9(check_replicate_assignment_selection<double>());
+  CALL_SUBTEST_9(check_replicate_assignment_selection<std::complex<float>>());
+  CALL_SUBTEST_9(replicate_fixed_vector_expressions<float>());
+  CALL_SUBTEST_9(replicate_fixed_vector_expressions<double>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(replicate(Matrix<float, 1, 1>()));
     CALL_SUBTEST_2(replicate(Vector2f()));
@@ -217,8 +561,22 @@ EIGEN_DECLARE_TEST(array_replicate) {
     CALL_SUBTEST_7(check_replicate_evaluator_flags<float>());
     CALL_SUBTEST_7(replicate_broadcasts<float>(internal::random<Index>(1, 64), internal::random<Index>(1, 64)));
     CALL_SUBTEST_7(replicate_broadcasts<float>(17, 19));
+    CALL_SUBTEST_7(replicate_inner_axis<float>());
+    CALL_SUBTEST_7(replicate_inner_axis<Eigen::half>());
+    CALL_SUBTEST_7(replicate_inner_axis<Eigen::bfloat16>());
     CALL_SUBTEST_8(check_replicate_evaluator_flags<double>());
     CALL_SUBTEST_8(replicate_broadcasts<double>(internal::random<Index>(1, 64), internal::random<Index>(1, 64)));
     CALL_SUBTEST_8(replicate_broadcasts<std::complex<float> >(9, 5));
+    CALL_SUBTEST_8(replicate_inner_axis<double>());
+    // Unsigned, because the sums and products of full-range random values overflow.
+    CALL_SUBTEST_8(replicate_inner_axis<std::uint32_t>());
+    CALL_SUBTEST_8(replicate_inner_axis<std::complex<float>>());
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 2>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 3>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 8>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<float, 17>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<double, 4>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<Eigen::half, 16>()));
+    CALL_SUBTEST_9((replicate_fixed_vector<std::complex<float>, 3>()));
   }
 }

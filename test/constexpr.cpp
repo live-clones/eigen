@@ -40,6 +40,14 @@ constexpr typename PlainType::Scalar copy_assigned_coeff() {
   dst = src;
   return dst(2, 2);
 }
+
+// The assignment of a replicated fixed-size vector that is too large to unroll.
+constexpr int constexpr_replicate_coeff(Index i) {
+  const Array<int, 3, 1> tile{{1}, {2}, {3}};
+  const Array<int, 3 * EIGEN_UNROLLING_LIMIT, 1> replicated =
+      Replicate<Array<int, 3, 1>, EIGEN_UNROLLING_LIMIT, 1>(tile);
+  return replicated.coeff(i);
+}
 #endif
 
 EIGEN_DECLARE_TEST(constexpr) {
@@ -121,6 +129,9 @@ EIGEN_DECLARE_TEST(constexpr) {
   static_assert(mat_scaled(0, 0) == 2);
   static_assert(mat_scaled(1, 1) == 10);
   static_assert(mat_scaled(2, 2) == 18);
+
+  static_assert(constexpr_replicate_coeff(3) == 1);
+  static_assert(constexpr_replicate_coeff(3 * EIGEN_UNROLLING_LIMIT - 1) == 3);
 
 #endif  // __cpp_constexpr >= 201907L
 }
