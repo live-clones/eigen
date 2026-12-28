@@ -148,13 +148,8 @@ class EigenSolver {
    */
   template <typename InputType>
   explicit EigenSolver(const EigenBase<InputType>& matrix, bool computeEigenvectors = true)
-      : m_eivalues(matrix.cols()),
-        m_isInitialized(false),
-        m_eigenvectorsOk(false),
-        m_realSchur(matrix.derived(), computeEigenvectors),
-        m_tmp(matrix.cols()) {
-    check_template_parameters();
-    computeFromSchur(computeEigenvectors);
+      : EigenSolver(matrix.cols()) {
+    compute(matrix.derived(), computeEigenvectors);
   }
 
   /** \overload
@@ -180,10 +175,10 @@ class EigenSolver {
       : m_eivalues(matrix.cols()),
         m_isInitialized(false),
         m_eigenvectorsOk(false),
-        m_realSchur(matrix.derived(), computeEigenvectors),
+        m_realSchur(typename RealSchur<MatrixType>::StoreOnly(), matrix.derived()),
         m_tmp(matrix.cols()) {
     check_template_parameters();
-    computeFromSchur(computeEigenvectors);
+    computeInStorage(computeEigenvectors);
   }
 
   /** \overload
@@ -340,7 +335,8 @@ class EigenSolver {
   Index getMaxIterations() const { return m_realSchur.getMaxIterations(); }
 
  private:
-  EigenSolver& computeFromSchur(bool computeEigenvectors);
+  EigenSolver& computeInStorage(bool computeEigenvectors);
+  void computeFromSchur(bool computeEigenvectors);
   void doComputeEigenvectors();
 
  protected:
@@ -372,7 +368,7 @@ typename EigenSolver<MatrixType>::PlainMatrixType EigenSolver<MatrixType>::pseud
     RealScalar imag = numext::imag(m_eivalues.coeff(i));
     matD.coeffRef(i, i) = real;
     // The eigenvalue of a real scalar block has an exactly zero imaginary part, whatever the size of the real part.
-    if (!numext::is_exactly_zero(imag)) {
+    if (!numext::is_exactly_zero_no_flush(imag)) {
       matD.coeffRef(i, i + 1) = imag;
       matD.coeffRef(i + 1, i) = -imag;
       matD.coeffRef(i + 1, i + 1) = real;
@@ -394,7 +390,7 @@ typename EigenSolver<MatrixType>::EigenvectorsType EigenSolver<MatrixType>::eige
   Index n = eivec.cols();
   EigenvectorsType matV(n, n);
   for (Index j = 0; j < n; ++j) {
-    if (numext::is_exactly_zero(numext::imag(m_eivalues.coeff(j))) || j + 1 == n) {
+    if (numext::is_exactly_zero_no_flush(numext::imag(m_eivalues.coeff(j))) || j + 1 == n) {
       // we have a real eigen value
       matV.col(j) = eivec.col(j).template cast<ComplexScalar>();
       matV.col(j).normalize();
@@ -419,15 +415,37 @@ EigenSolver<MatrixType>& EigenSolver<MatrixType>::compute(const EigenBase<InputT
   check_template_parameters();
   EIGEN_INTERNAL_ASSERT_SQUARE(matrix);
 
-  // Reduce to real Schur form.
-  m_realSchur.compute(matrix.derived(), computeEigenvectors);
-  return computeFromSchur(computeEigenvectors);
+  m_realSchur.m_matT = matrix.derived();
+  return computeInStorage(computeEigenvectors);
+}
+
+/** \internal Computes the eigendecomposition of the matrix stored in m_realSchur.m_matT. */
+template <typename MatrixType>
+EigenSolver<MatrixType>& EigenSolver<MatrixType>::computeInStorage(bool computeEigenvectors) {
+  MatrixType& matT = m_realSchur.m_matT;
+  // As in LAPACK's xGEEV, only the eigenvalues of a tiny matrix are scaled back: rounding T to multiples of denorm_min
+  // can turn a complex pair into a real one, and the eigenvectors do not depend on the scale.
+  const Scalar maxCoeff = internal::safe_scaling<Scalar>::max_abs_component(matT);
+  const auto factors = m_realSchur.scaleIfTiny(matT, maxCoeff);
+  m_realSchur.compute(matT, computeEigenvectors);
+  computeFromSchur(computeEigenvectors);
+  for (Index i = 0; i < m_eivalues.size(); ++i) {
+    auto lambda = m_eivalues.segment(i, 1);
+    const Scalar imag = numext::imag(lambda.coeff(0));
+    internal::safe_scaling<Scalar>::unscale_in_place(lambda, maxCoeff, factors);
+    // An imaginary part that rounds to zero would turn the pair into two real eigenvalues.
+    if (imag != Scalar(0) && numext::is_exactly_zero_no_flush(numext::imag(lambda.coeff(0)))) {
+      const Scalar tiny = std::numeric_limits<Scalar>::denorm_min();
+      lambda.coeffRef(0) = ComplexScalar(numext::real(lambda.coeff(0)), imag > Scalar(0) ? tiny : -tiny);
+    }
+  }
+  return *this;
 }
 
 /** \internal Computes the eigenvalues, and the eigenvectors when requested, from the Schur decomposition held by
  * m_realSchur. */
 template <typename MatrixType>
-EigenSolver<MatrixType>& EigenSolver<MatrixType>::computeFromSchur(bool computeEigenvectors) {
+void EigenSolver<MatrixType>::computeFromSchur(bool computeEigenvectors) {
   m_info = m_realSchur.info();
 
   if (m_info == Success) {
@@ -472,7 +490,7 @@ EigenSolver<MatrixType>& EigenSolver<MatrixType>::computeFromSchur(bool computeE
       m_isInitialized = true;
       m_eigenvectorsOk = false;
       m_info = NumericalIssue;
-      return *this;
+      return;
     }
 
     // Compute eigenvectors.
@@ -491,8 +509,6 @@ EigenSolver<MatrixType>& EigenSolver<MatrixType>::computeFromSchur(bool computeE
 
   m_isInitialized = true;
   m_eigenvectorsOk = computeEigenvectors && m_info == Success;
-
-  return *this;
 }
 
 template <typename MatrixType>

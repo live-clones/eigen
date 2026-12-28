@@ -141,13 +141,7 @@ class RealSchur {
    * This overload is only available for Ref<>; owning matrix types use the constructor taking a const input.
    */
   template <typename InputType, bool IsRef = internal::is_ref<MatrixType>::value, std::enable_if_t<IsRef, int> = 0>
-  explicit RealSchur(EigenBase<InputType>& matrix, bool computeU = true)
-      : m_matT(matrix.derived()),
-        m_matU(matrix.rows(), matrix.cols()),
-        m_workspaceVector(matrix.rows()),
-        m_isInitialized(false),
-        m_matUisUptodate(false),
-        m_maxIters(-1) {
+  explicit RealSchur(EigenBase<InputType>& matrix, bool computeU = true) : RealSchur(StoreOnly(), matrix) {
     compute(m_matT, computeU);
   }
 
@@ -238,6 +232,7 @@ class RealSchur {
   /** \brief Reorders the diagonal blocks of the Schur form so that a selected set of eigenvalues comes first
    *
    * \param[in] select  Callable taking an eigenvalue and returning whether it belongs to the leading set.
+   *                    It is called for every block before any block moves.
    *
    * \returns The number of selected eigenvalues, counted with multiplicity.
    *
@@ -254,7 +249,8 @@ class RealSchur {
    * continuous-time Riccati solver needs. A 2x2 block holds a complex conjugate pair, whose two eigenvalues cannot
    * be separated by a real orthogonal transformation, so a block moves as a unit and \p select is called once for
    * the pair, with the eigenvalue whose imaginary part is non-negative. A 2x2 block is therefore moved whenever
-   * \p select accepts that half of the pair, and the returned count includes both eigenvalues.
+   * \p select accepts that half of the pair, and the returned count includes both eigenvalues. If rounding turns a
+   * moving block into two real eigenvalues, they move one after the other.
    *
    * Each selected block is moved up by adjacent transpositions. A transposition of neighbouring blocks of sizes
    * \f$ p \f$ and \f$ q \f$ is one small Sylvester solve for the invariant subspace of the trailing block, followed by
@@ -265,8 +261,9 @@ class RealSchur {
    *
    * Two real eigenvalues that agree to working precision keep their order. A swap that involves a complex pair is
    * refused if the computed result would not be backward stable, which can happen when the blocks are close to each
-   * other or far from normal. The returned count then covers only the blocks that could be moved; the leading block
-   * still holds selected eigenvalues, just not all of them.
+   * other or far from normal. Any swap is refused if a coefficient of the swapped blocks would overflow. The returned
+   * count then covers only the blocks that could be moved; the leading block still holds selected eigenvalues, just not
+   * all of them.
    *
    * Only #matrixT() is reordered when the decomposition was computed with \c computeU = \c false. This method
    * requires that #compute() or the constructor has completed successfully, that is #info() must be \c Success, but
@@ -314,6 +311,29 @@ class RealSchur {
   // EigenSolver computes the eigenvectors of T and back-transforms U within this storage.
   friend class EigenSolver<MatrixType>;
 
+  // Stores or binds the matrix without decomposing it. The tag comes first to keep RealSchur(matrix, {}) unambiguous.
+  struct StoreOnly {};
+  template <typename InputType>
+  RealSchur(StoreOnly, InputType& matrix)
+      : m_matT(matrix.derived()),
+        m_matU(matrix.rows(), matrix.cols()),
+        m_workspaceVector(matrix.rows()),
+        m_isInitialized(false),
+        m_matUisUptodate(false),
+        m_maxIters(-1) {}
+
+  // Whether eps * maxCoeff is subnormal.
+  static bool isTiny(const Scalar& maxCoeff) {
+    return maxCoeff < Scalar(internal::min_or_zero<Scalar>() / NumTraits<Scalar>::epsilon());
+  }
+
+  // Brings a matrix whose largest coefficient is tiny to about 1.
+  template <typename TMatrix>
+  static internal::safe_scaling_factors<Scalar> scaleIfTiny(TMatrix& matrix, const Scalar& maxCoeff) {
+    return isTiny(maxCoeff) ? internal::safe_scaling<Scalar>::scale_in_place(matrix, maxCoeff)
+                            : internal::safe_scaling_factors<Scalar>();
+  }
+
   using CoeffVectorType =
       Matrix<Scalar, RowsAtCompileTime == Dynamic ? Dynamic : RowsAtCompileTime - 1, 1, Options & ~RowMajor,
              MaxRowsAtCompileTime == Dynamic ? Dynamic : MaxRowsAtCompileTime - 1, 1>;
@@ -354,7 +374,11 @@ class RealSchur {
   Index diagonalBlockStart(Index k) const;
   Index diagonalBlockSize(Index k) const;
   ComplexScalar blockEigenvalue(Index k) const;
-  bool swapAdjacentBlocks(Index k);
+  bool swapAdjacentBlocks(Index k, const Scalar& largest);
+  void moveBlockUp(Index k, Index& leading, const Scalar& largest);
+  void applyRotation(Index k, const JacobiRotation<Scalar>& rotation);
+  void splitRealPair(Index k);
+  void splitRoundedPairs(const Scalar& maxCoeff);
   static JacobiRotation<Scalar> equalDiagonalRotation(const Matrix<Scalar, 2, 2>& block);
   bool solveSylvesterForSwap(const Matrix<Scalar, 4, 4>& block, Index p, Index q, Matrix<Scalar, 4, 2>& solution) const;
   template <typename TMatrix, typename ReflectorType>
@@ -401,7 +425,7 @@ RealSchur<MatrixType>& RealSchur<MatrixType>::computeInPlace(TMatrix& matT, bool
   const Index n = matT.rows();
   EIGEN_INTERNAL_ASSERT_SQUARE(matT);
 
-  const Scalar maxCoeff = n == 0 ? Scalar(0) : matT.cwiseAbs().template maxCoeff<PropagateNaN>();
+  const Scalar maxCoeff = internal::safe_scaling<Scalar>::max_abs_component(matT);
   if (!(numext::isfinite)(maxCoeff)) {
     if (!internal::is_same_dense(m_matT, matT)) m_matT = matT;
     m_info = NoConvergence;
@@ -409,7 +433,8 @@ RealSchur<MatrixType>& RealSchur<MatrixType>::computeInPlace(TMatrix& matT, bool
     m_matUisUptodate = false;
     return *this;
   }
-  if (internal::is_zero_or_below_min(maxCoeff)) {
+  // Only an exactly zero matrix returns early: scaling brings subnormal coefficients into the normal range.
+  if (numext::is_exactly_zero_no_flush(maxCoeff)) {
     // Ref has no setZero(rows, cols) overload.
     m_matT.resize(n, n);
     m_matT.setZero();
@@ -432,6 +457,7 @@ RealSchur<MatrixType>& RealSchur<MatrixType>::computeInPlace(TMatrix& matT, bool
     internal::safe_scaling<Scalar>::unscale_in_place(matT, maxCoeff, factors);
   else
     internal::safe_scaling<Scalar>::unscale_to(m_matT, matT, maxCoeff, factors);
+  splitRoundedPairs(maxCoeff);
 
   return *this;
 }
@@ -462,58 +488,144 @@ Index RealSchur<MatrixType>::reorder(const SelectType& select) {
   eigen_assert(m_isInitialized && "RealSchur is not initialized.");
   eigen_assert(m_info == Success && "RealSchur::reorder requires a successful decomposition.");
   const Index n = m_matT.rows();
-  // Invariant at the top of each iteration: rows k,...,n-1 hold the blocks the decomposition gave, and the first
-  // `leading` rows hold the selected blocks already moved up. A block that stops on its way is not visited again.
-  Index leading = 0;
-  for (Index k = 0; k < n;) {
-    const Index size = diagonalBlockSize(k);
-    if (select(blockEigenvalue(k))) {
-      Index position = k;
-      while (position > leading) {
-        const Index previous = diagonalBlockStart(position - 1);
-        // A refused swap leaves both blocks in place, and the ones above are out of reach.
-        if (!swapAdjacentBlocks(previous)) break;
-        position = previous;
-      }
-      if (position == leading) leading += size;
+  // Select first: select then sees T at its own scale, and T stays valid if select throws.
+  // The flags are kept in the workspace, because reorder() must not allocate.
+  m_workspaceVector.resize(n);
+  Index numSelected = 0;
+  bool isOrdered = true;
+  for (Index k = 0, size = 0; k < n; k += size) {
+    size = diagonalBlockSize(k);
+    const bool isSelected = static_cast<bool>(select(blockEigenvalue(k)));
+    m_workspaceVector.coeffRef(k) = isSelected ? Scalar(1) : Scalar(0);
+    if (isSelected) {
+      isOrdered = isOrdered && numSelected == k;
+      numSelected += size;
     }
-    k += size;
   }
+  if (isOrdered) return numSelected;
+  // Reorder a tiny T at normal scale: its coefficients then round to multiples of denorm_min only once, and hardware
+  // that flushes subnormals does not zero them.
+  const Scalar maxCoeff = internal::safe_scaling<Scalar>::max_abs_component(m_matT);
+  const auto factors = scaleIfTiny(m_matT, maxCoeff);
+  // The swaps keep |t_ij| <= ||T||_F <= n max|t_ij|, and their intermediate results are below 8 ||T||_F. Scale a huge T
+  // by no more than that needs: the small eigenvalues of a graded T can be near the underflow threshold.
+  Scalar headroom(0.125);
+  for (Index i = 1; i < n; i *= 2) headroom *= Scalar(0.5);
+  Scalar largest = NumTraits<Scalar>::highest();
+  const bool isHuge = maxCoeff > Scalar(largest * headroom);
+  if (isHuge) {
+    m_matT *= headroom;
+    largest *= headroom;
+  }
+  // Invariant at the top of each iteration: the blocks below position k are untouched, so the block at k is still the
+  // one the decomposition gave, and the first `leading` rows hold the selected blocks already moved up.
+  Index leading = 0;
+  Index size = 0;
+  for (Index k = 0; k < n; k += size) {
+    size = diagonalBlockSize(k);
+    if (!numext::is_exactly_zero(m_workspaceVector.coeff(k))) moveBlockUp(k, leading, largest);
+  }
+  if (isHuge) m_matT /= headroom;
+  internal::safe_scaling<Scalar>::unscale_in_place(m_matT, maxCoeff, factors);
+  splitRoundedPairs(maxCoeff);
   return leading;
+}
+
+/** \internal Moves the diagonal block at row \p k up to row \p leading, and adds its size to \p leading if it gets
+ * there. No coefficient of the swapped blocks may exceed \p largest. */
+template <typename MatrixType>
+void RealSchur<MatrixType>::moveBlockUp(Index k, Index& leading, const Scalar& largest) {
+  const Index size = diagonalBlockSize(k);
+  while (k > leading) {
+    const Index previous = diagonalBlockStart(k - 1);
+    // A refused swap leaves both blocks in place, and the ones above are out of reach.
+    if (!swapAdjacentBlocks(previous, largest)) return;
+    k = previous;
+    if (size == 2 && diagonalBlockSize(k) == 1) {
+      // Rounding split the pair into two real eigenvalues, which move one after the other.
+      moveBlockUp(k, leading, largest);
+      moveBlockUp(k + 1, leading, largest);
+      return;
+    }
+  }
+  leading += size;
 }
 
 /** \internal Returns the index of the first row of the diagonal block that contains row \p k. */
 template <typename MatrixType>
 Index RealSchur<MatrixType>::diagonalBlockStart(Index k) const {
-  return (k > 0 && !numext::is_exactly_zero(m_matT.coeff(k, k - 1))) ? k - 1 : k;
+  return (k > 0 && !numext::is_exactly_zero_no_flush(m_matT.coeff(k, k - 1))) ? k - 1 : k;
 }
 
 /** \internal Returns 2 when row \p k starts a 2x2 block holding a complex pair, and 1 otherwise. */
 template <typename MatrixType>
 Index RealSchur<MatrixType>::diagonalBlockSize(Index k) const {
-  return (k + 1 < m_matT.rows() && !numext::is_exactly_zero(m_matT.coeff(k + 1, k))) ? 2 : 1;
+  return (k + 1 < m_matT.rows() && !numext::is_exactly_zero_no_flush(m_matT.coeff(k + 1, k))) ? 2 : 1;
 }
 
 /** \internal Returns the eigenvalue of the block starting at row \p k whose imaginary part is non-negative. */
 template <typename MatrixType>
 typename RealSchur<MatrixType>::ComplexScalar RealSchur<MatrixType>::blockEigenvalue(Index k) const {
   if (diagonalBlockSize(k) == 1) return ComplexScalar(m_matT.coeff(k, k), Scalar(0));
-  // Scale before squaring, as EigenSolver does: the discriminant of a finite block can overflow to infinity or
-  // underflow to zero, and then select sees a wrong eigenvalue (or none at all).
-  const Scalar a = m_matT.coeff(k, k);
-  const Scalar b = m_matT.coeff(k, k + 1);
-  const Scalar c = m_matT.coeff(k + 1, k);
-  const Scalar d = m_matT.coeff(k + 1, k + 1);
-  const Scalar scale = numext::maxi(numext::maxi(numext::abs(a), numext::abs(d)),
-                                   numext::maxi(numext::abs(b), numext::abs(c)));
-  if (numext::is_exactly_zero(scale)) return ComplexScalar(Scalar(0), Scalar(0));
-  const Scalar half = scale / 2;
-  const Scalar halfTrace = (a / scale + d / scale) * half;
-  const Scalar halfDifference = (a / scale - d / scale) * half;
+  // Scale before squaring: the discriminant of a finite block can overflow to infinity or underflow to zero, and then
+  // select sees a wrong eigenvalue (or none at all).
+  Matrix<Scalar, 2, 2> block = m_matT.template block<2, 2>(k, k);
+  const Scalar maxCoeff = internal::safe_scaling<Scalar>::max_abs_component(block);
+  const auto factors = internal::safe_scaling<Scalar>::scale_in_place(block, maxCoeff);
+  const Scalar halfDifference = Scalar(0.5) * (block(0, 0) - block(1, 1));
   // The decomposition and the block swaps keep the discriminant of a 2x2 block negative; clamp against rounding so
   // that a pair on the verge of being real still yields a finite eigenvalue.
-  const Scalar discriminant = halfDifference / scale * (halfDifference / scale) + (b / scale) * (c / scale);
-  return ComplexScalar(halfTrace, scale * numext::sqrt(discriminant < Scalar(0) ? -discriminant : Scalar(0)));
+  const Scalar discriminant = halfDifference * halfDifference + block(1, 0) * block(0, 1);
+  Matrix<Scalar, 2, 1> lambda(Scalar(0.5) * (block(0, 0) + block(1, 1)),
+                              numext::sqrt(discriminant < Scalar(0) ? Scalar(-discriminant) : Scalar(0)));
+  internal::safe_scaling<Scalar>::unscale_in_place(lambda, maxCoeff, factors);
+  return ComplexScalar(lambda.coeff(0), lambda.coeff(1));
+}
+
+/** \internal Applies the similarity \f$ T \leftarrow G^T T G \f$, which makes the diagonal block of rows \p k and
+ * \p k+1 upper triangular, and accumulates it in U. */
+template <typename MatrixType>
+void RealSchur<MatrixType>::applyRotation(Index k, const JacobiRotation<Scalar>& rotation) {
+  m_matT.block(k, k, 2, m_matT.cols() - k).applyOnTheLeft(0, 1, rotation.adjoint());
+  m_matT.block(0, k, k + 2, 2).applyOnTheRight(0, 1, rotation);
+  m_matT.coeffRef(k + 1, k) = Scalar(0);
+  if (m_matUisUptodate) m_matU.applyOnTheRight(k, k + 1, rotation);
+}
+
+/** \internal Makes the 2x2 block at row \p k triangular if rounding has left it with two real eigenvalues. LAPACK's
+ * xLAEXC does so through xLANV2. */
+template <typename MatrixType>
+void RealSchur<MatrixType>::splitRealPair(Index k) {
+  if (diagonalBlockSize(k) == 1) return;
+  Matrix<Scalar, 2, 2> block = m_matT.template block<2, 2>(k, k);
+  internal::safe_scaling<Scalar>::scale_in_place(block, internal::safe_scaling<Scalar>::max_abs_component(block));
+  const Scalar b = block(0, 1), c = block(1, 0);
+  const Scalar p = Scalar(0.5) * (block(0, 0) - block(1, 1));
+  const Scalar q = p * p + c * b;
+  if (!(q >= Scalar(0))) return;
+  // [p b; c -p] has the eigenvectors [s; c] and [b; -s], s = p + sign(p) sqrt(q). Take the one that holds the larger of
+  // b and c: if b c underflows with p = 0, then s = 0, and the rotation drops only the smaller one.
+  const Scalar s = p < Scalar(0) ? Scalar(p - numext::sqrt(q)) : Scalar(p + numext::sqrt(q));
+  JacobiRotation<Scalar> rotation;
+  if (numext::abs(b) < numext::abs(c))
+    rotation.makeGivens(s, c);
+  else
+    rotation.makeGivens(b, -s);
+  applyRotation(k, rotation);
+}
+
+/** \internal Splits the 2x2 blocks that have two real eigenvalues since the coefficients of T were rounded to multiples
+ * of denorm_min. The other 2x2 blocks come back unchanged, so one pass is enough. \p maxCoeff is the largest
+ * coefficient before the rounding. */
+template <typename MatrixType>
+void RealSchur<MatrixType>::splitRoundedPairs(const Scalar& maxCoeff) {
+  // Rounding needs a coefficient below min, and deflation keeps none below eps^2 ||T|| on the subdiagonal.
+  const Scalar eps = NumTraits<Scalar>::epsilon();
+  if (m_info != Success || !(maxCoeff < Scalar(internal::min_or_zero<Scalar>() / eps / eps))) return;
+  const Scalar roundedMaxCoeff = internal::safe_scaling<Scalar>::max_abs_component(m_matT);
+  const auto factors = scaleIfTiny(m_matT, roundedMaxCoeff);
+  for (Index k = 0; k < m_matT.rows(); k += diagonalBlockSize(k)) splitRealPair(k);
+  internal::safe_scaling<Scalar>::unscale_in_place(m_matT, roundedMaxCoeff, factors);
 }
 
 /** \internal Solves \f$ A X - X B = -C \f$ for the p-by-q matrix X, given \p block holding [[A, C], [0, B]].
@@ -627,18 +739,27 @@ JacobiRotation<typename RealSchur<MatrixType>::Scalar> RealSchur<MatrixType>::eq
  * A' are the orthogonal images of B and A and keep their shape. The work is done on a copy of the small block first,
  * so a swap that fails to separate the blocks is rejected before it reaches the matrix.
  *
- * Returns false, leaving the matrix untouched, when the computed swap is not backward stable: the entries that become
- * zero must be O(eps) relative to the blocks (Z. Bai and J. W. Demmel, "On swapping diagonal blocks in real Schur
- * form", Linear Algebra Appl. 186 (1993), 73-95). A 2x2 block far from normal would often miss that bound, so each one
- * is first rotated to equal diagonal entries. */
+ * Returns false, leaving the matrix untouched, when a coefficient of the swapped blocks exceeds \p largest, or when the
+ * computed swap is not backward stable: the entries that become zero must be O(eps) relative to the blocks (Z. Bai and
+ * J. W. Demmel, "On swapping diagonal blocks in real Schur form", Linear Algebra Appl. 186 (1993), 73-95). A 2x2 block
+ * far from normal would often miss that bound, so each one is first rotated to equal diagonal entries. */
 template <typename MatrixType>
-bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
+bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k, const Scalar& largest) {
   const Index p = diagonalBlockSize(k);
   const Index q = diagonalBlockSize(k + p);
   const Index m = p + q;
 
   Matrix<Scalar, 4, 4> block = Matrix<Scalar, 4, 4>::Zero();
   block.topLeftCorner(m, m) = m_matT.block(k, k, m, m);
+  // The swap depends only on the ratios of the coefficients. At normal scale, neither the tests below underflow nor the
+  // solution of the Sylvester equation, which can be much larger than the block, overflows.
+  const Scalar maxCoeff = internal::safe_scaling<Scalar>::max_abs_component(block);
+  const auto factors = internal::safe_scaling<Scalar>::scale_in_place(block, maxCoeff);
+  // Unscales block in place, and returns whether it fits into T once reorder() has undone its own scaling.
+  const auto unscaledBlockFits = [&]() {
+    internal::safe_scaling<Scalar>::unscale_in_place(block, maxCoeff, factors);
+    return block.allFinite() && block.cwiseAbs().maxCoeff() <= largest;
+  };
   JacobiRotation<Scalar> firstRotation, secondRotation;
   if (p == 2) {
     firstRotation = equalDiagonalRotation(block.template block<2, 2>(0, 0));
@@ -650,9 +771,7 @@ bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
     block.applyOnTheLeft(p, p + 1, secondRotation.adjoint());
     block.applyOnTheRight(p, p + 1, secondRotation);
   }
-  // The floor keeps the bound above the rounding errors of subnormal blocks.
-  Scalar scale = numext::maxi<Scalar>(block.cwiseAbs().maxCoeff(), internal::min_or_zero<Scalar>());
-  Scalar bound = Scalar(10) * NumTraits<Scalar>::epsilon() * scale;
+  const Scalar bound = Scalar(10) * NumTraits<Scalar>::epsilon() * block.cwiseAbs().maxCoeff();
 
   // Two 1x1 blocks need no Sylvester solve: a Givens rotation built from the coupling and the eigenvalue difference
   // exchanges them. The halves avoid overflowing the difference when both entries are near the largest scalar.
@@ -667,11 +786,16 @@ bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
     rotation.makeGivens(block(0, 1) / 2, difference);
     block.applyOnTheLeft(0, 1, rotation.adjoint());
     block.applyOnTheRight(0, 1, rotation);
-    if (!(numext::abs(block(1, 0)) <= bound) || !block.allFinite()) return false;
-    m_matT.block(k, k, 2, m_matT.cols() - k).applyOnTheLeft(0, 1, rotation.adjoint());
-    m_matT.block(0, k, k + 2, 2).applyOnTheRight(0, 1, rotation);
-    m_matT.coeffRef(k + 1, k) = Scalar(0);
-    if (m_matUisUptodate) m_matU.applyOnTheRight(k, k + 1, rotation);
+    if (!(numext::abs(block(1, 0)) <= bound)) return false;
+    // Store the eigenvalues as they were, like LAPACK's xLAEXC: the rotation gives them an error of eps |block|.
+    block(0, 0) = second;
+    block(1, 1) = first;
+    if (!unscaledBlockFits()) return false;
+    const Scalar previous = m_matT.coeff(k, k);
+    const Scalar moved = m_matT.coeff(k + 1, k + 1);
+    applyRotation(k, rotation);
+    m_matT.coeffRef(k, k) = moved;
+    m_matT.coeffRef(k + 1, k + 1) = previous;
     return true;
   }
 
@@ -684,18 +808,20 @@ bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
 
   // The solution can be enormous when the blocks are nearly inseparable, and squaring it in the reflector would then
   // overflow. Scaling the whole subspace leaves it unchanged and keeps the reflectors finite.
-  const Scalar largest = spanning.cwiseAbs().maxCoeff();
-  if (!(largest <= NumTraits<Scalar>::highest())) return false;
-  if (largest > Scalar(1)) spanning /= largest;
+  const Scalar spanningScale = spanning.cwiseAbs().maxCoeff();
+  if (!(spanningScale <= NumTraits<Scalar>::highest())) return false;
+  if (spanningScale > Scalar(1)) spanning /= spanningScale;
 
-  // Two reflectors turn the spanning vectors into the leading columns of an orthogonal matrix.
+  // Two reflectors turn the spanning vectors into the leading columns of an orthogonal matrix. Their vectors are
+  // u +- e_1 with |u| = 1: applied to T, a short vector v would overflow in 2 (v^T t) / (v^T v).
   Matrix<Scalar, 4, 1> firstReflector = Matrix<Scalar, 4, 1>::Zero();
   Matrix<Scalar, 4, 1> secondReflector = Matrix<Scalar, 4, 1>::Zero();
   firstReflector.head(m) = spanning.col(0).head(m);
   {
     const Scalar norm = numext::sqrt(firstReflector.head(m).squaredNorm());
     if (numext::is_exactly_zero(norm)) return false;
-    firstReflector(0) -= firstReflector(0) < Scalar(0) ? norm : -norm;
+    firstReflector /= norm;
+    firstReflector(0) += firstReflector(0) < Scalar(0) ? Scalar(-1) : Scalar(1);
   }
   if (q == 2) {
     Matrix<Scalar, 4, 1> second = spanning.col(1);
@@ -705,8 +831,8 @@ bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
     // vector and thus keeps the leading column of Q in the subspace spanned by the first spanning vector.
     const Scalar tailNorm = numext::sqrt(second.segment(1, m - 1).squaredNorm());
     if (!numext::is_exactly_zero(tailNorm)) {
-      secondReflector.segment(1, m - 1) = second.segment(1, m - 1);
-      secondReflector(1) -= second(1) < Scalar(0) ? tailNorm : -tailNorm;
+      secondReflector.segment(1, m - 1) = second.segment(1, m - 1) / tailNorm;
+      secondReflector(1) += secondReflector(1) < Scalar(0) ? Scalar(-1) : Scalar(1);
     }
   }
 
@@ -715,7 +841,7 @@ bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
   if (q == 2) applyReflectorOnTheLeft(block, 0, m, secondReflector);
   applyReflectorOnTheRight(block, 0, m, firstReflector);
   if (q == 2) applyReflectorOnTheRight(block, 0, m, secondReflector);
-  if (!(block.block(q, 0, p, q).cwiseAbs().maxCoeff() <= bound) || !block.allFinite()) return false;
+  if (!(block.block(q, 0, p, q).cwiseAbs().maxCoeff() <= bound) || !unscaledBlockFits()) return false;
 
   if (p == 2) {
     m_matT.rightCols(m_matT.cols() - k).applyOnTheLeft(k, k + 1, firstRotation.adjoint());
@@ -737,6 +863,8 @@ bool RealSchur<MatrixType>::swapAdjacentBlocks(Index k) {
     applyReflectorOnTheRight(m_matU, k, m, firstReflector);
     if (q == 2) applyReflectorOnTheRight(m_matU, k, m, secondReflector);
   }
+  if (q == 2) splitRealPair(k);
+  if (p == 2) splitRealPair(k + q);
   return true;
 }
 

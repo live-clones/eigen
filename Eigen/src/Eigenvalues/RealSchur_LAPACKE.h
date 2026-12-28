@@ -65,6 +65,8 @@ namespace Eigen {
     m_matU.resize(n, n);                                                                                             \
     lapack_int ldvs = internal::convert_index<lapack_int>(m_matU.outerStride());                                     \
     m_matT = matrix;                                                                                                 \
+    /* Where FTZ or DAZ flushes subnormals, xGEES returns T = 0 or T = A for a tiny matrix. */                       \
+    if (isTiny(internal::safe_scaling<EIGTYPE>::max_abs_component(m_matT))) return computeInPlace(m_matT, computeU); \
     lapack_int lda = internal::convert_index<lapack_int>(m_matT.outerStride());                                      \
     Matrix<EIGTYPE, Dynamic, Dynamic> wr, wi;                                                                        \
     wr.resize(n, 1);                                                                                                 \

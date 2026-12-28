@@ -406,7 +406,9 @@ struct safe_scaling_operations {
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void with_scaled_impl(const Src& src, const Scalar& maxCoeff,
                                                                      const Factors& factors, const Func& func,
                                                                      true_type) {
-    if (!is_identity(factors) && needs_subnormal_recovery(maxCoeff))
+    // A scale clamped at the upper exponent boundary leaves a maximum in [2, 4), which func may scale again. Fast-math
+    // would merge the two factors into a subnormal one, which FTZ/DAZ hardware flushes to zero.
+    if (!is_identity(factors) && (needs_subnormal_recovery(maxCoeff) || maxCoeff >= Scalar(2) * factors.scale))
       func(src.unaryExpr(scale_by_power_of_two_op<Scalar>(factors.invScale)));
     else
       with_scaled_impl(src, maxCoeff, factors, func, false_type());

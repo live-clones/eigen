@@ -75,6 +75,9 @@ namespace Eigen {
     m_matU.resize(n, n);                                                                                           \
     lapack_int ldvs = internal::convert_index<lapack_int>(m_matU.outerStride());                                   \
     m_matT = matrix;                                                                                               \
+    /* Where FTZ or DAZ is set, xGEES does not converge or returns T = A for a tiny matrix. */                     \
+    const RealScalar tiny = (std::numeric_limits<RealScalar>::min)() / NumTraits<RealScalar>::epsilon();           \
+    if (internal::safe_scaling<RealScalar>::max_abs_component(m_matT) < tiny) return computeInPlace(computeU);     \
     lapack_int lda = internal::convert_index<lapack_int>(m_matT.outerStride());                                    \
     Matrix<EIGTYPE, Dynamic, Dynamic> w;                                                                           \
     w.resize(n, 1);                                                                                                \

@@ -116,12 +116,8 @@ class ComplexEigenSolver {
    */
   template <typename InputType>
   explicit ComplexEigenSolver(const EigenBase<InputType>& matrix, bool computeEigenvectors = true)
-      : m_eivec(matrix.rows(), matrix.cols()),
-        m_eivalues(matrix.cols()),
-        m_schur(matrix.derived(), computeEigenvectors),
-        m_isInitialized(false),
-        m_eigenvectorsOk(false) {
-    computeFromSchur(computeEigenvectors);
+      : ComplexEigenSolver(matrix.cols()) {
+    compute(matrix.derived(), computeEigenvectors);
   }
 
   /** \overload
@@ -139,18 +135,12 @@ class ComplexEigenSolver {
    *    computed.
    *
    * When \p MatrixType is a Ref<> (which requires a complex scalar type), the decomposition is computed within the
-   * memory of \p matrix, whose content is destroyed; the results are stored in the decomposition object. Otherwise
-   * this constructor behaves like ComplexEigenSolver(const EigenBase<InputType>&, bool).
+   * memory of \p matrix, whose content is destroyed; the results are stored in the decomposition object. This overload
+   * is only available for Ref<>; owning matrix types use the constructor taking a const input.
    */
-  template <typename InputType>
+  template <typename InputType, bool IsRef = internal::is_ref<MatrixType>::value, std::enable_if_t<IsRef, int> = 0>
   explicit ComplexEigenSolver(EigenBase<InputType>& matrix, bool computeEigenvectors = true)
-      : m_eivec(matrix.rows(), matrix.cols()),
-        m_eivalues(matrix.cols()),
-        m_schur(matrix.derived(), computeEigenvectors),
-        m_isInitialized(false),
-        m_eigenvectorsOk(false) {
-    computeFromSchur(computeEigenvectors);
-  }
+      : ComplexEigenSolver(matrix, scaleInPlace(matrix.derived()), computeEigenvectors) {}
 
   /** \overload
    * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
@@ -273,7 +263,32 @@ class ComplexEigenSolver {
   bool m_eigenvectorsOk;
 
  private:
-  ComplexEigenSolver& computeFromSchur(bool computeEigenvectors);
+  struct Scaling {
+    RealScalar maxCoeff;
+    internal::safe_scaling_factors<RealScalar> factors;
+  };
+  // A 1x1 matrix is its own Schur form; zero leaves it unscaled, so that its smaller component is not rounded.
+  template <typename Derived>
+  static RealScalar maxCoeffToScale(const Derived& matrix) {
+    return matrix.cols() <= 1 ? RealScalar(0) : internal::safe_scaling<RealScalar>::max_abs_component(matrix);
+  }
+  template <typename Derived>
+  static Scaling scaleInPlace(Derived& matrix) {
+    const RealScalar maxCoeff = maxCoeffToScale(matrix);
+    return {maxCoeff, internal::safe_scaling<RealScalar>::scale_in_place(matrix, maxCoeff)};
+  }
+
+  template <typename InputType>
+  ComplexEigenSolver(EigenBase<InputType>& matrix, const Scaling& scaling, bool computeEigenvectors)
+      : m_eivec(matrix.rows(), matrix.cols()),
+        m_eivalues(matrix.cols()),
+        m_schur(matrix.derived(), computeEigenvectors),
+        m_isInitialized(false),
+        m_eigenvectorsOk(false) {
+    computeFromSchur(scaling, computeEigenvectors);
+  }
+
+  ComplexEigenSolver& computeFromSchur(const Scaling& scaling, bool computeEigenvectors);
   void doComputeEigenvectors(RealScalar matrixnorm);
   void sortEigenvalues(bool computeEigenvectors);
 };
@@ -287,20 +302,26 @@ ComplexEigenSolver<MatrixType>& ComplexEigenSolver<MatrixType>::compute(const Ei
 
   // Do a complex Schur decomposition, A = U T U^*
   // The eigenvalues are on the diagonal of T.
-  m_schur.compute(matrix.derived(), computeEigenvectors);
-  return computeFromSchur(computeEigenvectors);
+  // The eigenvectors do not depend on the scale of A, so compute them at normal scale and scale only the eigenvalues
+  // back: the entries of T could round to multiples of denorm_min, and products of them overflow or underflow.
+  const RealScalar maxCoeff = maxCoeffToScale(matrix.derived());
+  const auto factors = internal::safe_scaling<RealScalar>::with_scaled(
+      matrix.derived(), maxCoeff, [&](const auto& scaled) { m_schur.compute(scaled, computeEigenvectors); });
+  return computeFromSchur({maxCoeff, factors}, computeEigenvectors);
 }
 
 /** \internal Computes the eigenvalues, and the eigenvectors when requested, from the Schur decomposition held by
- * m_schur. */
+ * m_schur, which is that of the scaled matrix. */
 template <typename MatrixType>
-ComplexEigenSolver<MatrixType>& ComplexEigenSolver<MatrixType>::computeFromSchur(bool computeEigenvectors) {
+ComplexEigenSolver<MatrixType>& ComplexEigenSolver<MatrixType>::computeFromSchur(const Scaling& scaling,
+                                                                                 bool computeEigenvectors) {
   if (m_schur.info() == Success) {
     m_eivalues = m_schur.matrixT().diagonal();
-    // |T|_F is infinite for a finite T with entries near max; every use below needs only a bound on max |t_ij|.
+    // An infinite |T|_F would make the bound B on the entries of X zero.
     if (computeEigenvectors)
       doComputeEigenvectors(numext::mini(m_schur.matrixT().stableNorm(), NumTraits<RealScalar>::highest()));
     sortEigenvalues(computeEigenvectors);
+    internal::safe_scaling<RealScalar>::unscale_in_place(m_eivalues, scaling.maxCoeff, scaling.factors);
   } else {
     // No eigenvalue is known: NaN, not what the vector held before.
     const RealScalar nan = NumTraits<RealScalar>::quiet_NaN();
@@ -325,6 +346,9 @@ void ComplexEigenSolver<MatrixType>::doComputeEigenvectors(RealScalar matrixnorm
   // already computed.
   typename ComplexSchur<MatrixType>::MatrixTType& matX = m_schur.m_matT;
   matX.template triangularView<StrictlyLower>().setZero();
+  // Replaces z = 0 for equal eigenvalues. eps |T| is zero only for T = 0, where any divisor gives X = I.
+  RealScalar equalEigenvalueDivisor = NumTraits<RealScalar>::epsilon() * matrixnorm;
+  if (numext::is_exactly_zero(equalEigenvalueDivisor)) equalEigenvalueDivisor = RealScalar(1);
   // Equal eigenvalues give z = eps * |T|, so one step can multiply the column by 1/eps and a chain of them overflows.
   // A column of X is only defined up to a factor: if |X(i,k)| would exceed B, divide by g the part of the column
   // computed so far, the pending entries T(0..i-1,k) and the diagonal entry (which tracks the factor), so that
@@ -343,13 +367,7 @@ void ComplexEigenSolver<MatrixType>::doComputeEigenvectors(RealScalar matrixnorm
       if (k - i - 1 > 0)
         matX.coeffRef(i, k) -= (matX.row(i).segment(i + 1, k - i - 1) * matX.col(k).segment(i + 1, k - i - 1)).value();
       ComplexScalar z = matX.coeff(i, i) - matX.coeff(k, k);
-      if (z == ComplexScalar(0)) {
-        // If the i-th and k-th eigenvalue are equal, then z equals 0.
-        // Use a small value instead, to prevent division by zero.
-        // The perturbation eps |T| can be subnormal (|T| below min() / eps); only a zero one is replaced.
-        numext::real_ref(z) = std::numeric_limits<RealScalar>::epsilon() * matrixnorm;
-        if (numext::is_exactly_zero(numext::real(z))) numext::real_ref(z) = (std::numeric_limits<RealScalar>::min)();
-      }
+      if (z == ComplexScalar(0)) numext::real_ref(z) = equalEigenvalueDivisor;
       const RealScalar numMax =
           numext::maxi(numext::abs(numext::real(matX.coeff(i, k))), numext::abs(numext::imag(matX.coeff(i, k))));
       const RealScalar zMax = numext::maxi(numext::abs(numext::real(z)), numext::abs(numext::imag(z)));

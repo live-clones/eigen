@@ -419,6 +419,75 @@ void eigenvalues_of_failed_decomposition() {
   VERIFY(!(numext::isfinite)(big.operatorNorm()));
 }
 
+// The eigenvectors of a tiny matrix are those of the same matrix at normal scale, and its eigenvalues are rounded only
+// once, to multiples of denorm_min.
+template <typename Scalar>
+void eigensolver_subnormal_scale() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  using WideMatrix = Matrix<long double, Dynamic, Dynamic>;
+  const ScopedFlushToZero gradual(FlushToZeroMode::None);
+  const Scalar denorm = std::numeric_limits<Scalar>::denorm_min();
+  const auto check = [&](const MatrixType& normalA, const Scalar& scale) {
+    // Scalar products: ARMv7 NEON flushes subnormals in every mode.
+    const MatrixType A = normalA.unaryExpr([scale](const Scalar& x) { return Scalar(x * scale); });
+    const EigenSolver<MatrixType> reference(normalA);
+    // The solver of a Ref is a separate instantiation, which the compiler may contract, and so round, differently.
+    MatrixType normalStorage = normalA;
+    const EigenSolver<Ref<MatrixType>> inPlaceReference(normalStorage);
+    VERIFY_IS_EQUAL(reference.info(), Success);
+    VERIFY_IS_EQUAL(inPlaceReference.info(), Success);
+    const long double wideScale = static_cast<long double>(scale);
+    forEachFlushToZeroMode([&](FlushToZeroMode mode) {
+      // The scaling recovers flushed coefficients of float and double only.
+      if (mode != FlushToZeroMode::None && ScopedFlushToZero::flushesNativeHalf() && std::is_same<Scalar, half>::value)
+        return;
+      MatrixType storage = A;
+      const EigenSolver<MatrixType> eig(A), valuesOnly(A, EigenvaluesOnly);
+      const EigenSolver<Ref<MatrixType>> inPlace(storage);
+      const auto V = eig.eigenvectors(), expectedV = reference.eigenvectors();
+      const MatrixType D = eig.pseudoEigenvalueMatrix(), expectedD = reference.pseudoEigenvalueMatrix();
+      const ScopedFlushToZero gradualChecks(FlushToZeroMode::None);
+      // Named before any `.template` call, or MSVC does not capture denorm.
+      const long double wideDenorm = static_cast<long double>(denorm);
+      VERIFY_IS_EQUAL(eig.info(), Success);
+      VERIFY_IS_EQUAL(valuesOnly.info(), Success);
+      VERIFY_IS_EQUAL(inPlace.info(), Success);
+      VERIFY_IS_APPROX(eig.pseudoEigenvectors(), reference.pseudoEigenvectors());
+      VERIFY_IS_APPROX(inPlace.pseudoEigenvectors(), inPlaceReference.pseudoEigenvectors());
+      // The real view, because std::complex<half> does not convert to std::complex<float>.
+      VERIFY_IS_APPROX(V.realView(), expectedV.realView());
+      const WideMatrix errorD = D.template cast<long double>() - expectedD.template cast<long double>() * wideScale;
+      VERIFY(errorD.cwiseAbs().template maxCoeff<PropagateNaN>() <= wideDenorm);
+      const WideMatrix expected = reference.eigenvalues().realView().template cast<long double>() * wideScale;
+      for (const auto& lambda : {eig.eigenvalues(), valuesOnly.eigenvalues()}) {
+        const WideMatrix error = lambda.realView().template cast<long double>() - expected;
+        VERIFY(error.cwiseAbs().template maxCoeff<PropagateNaN>() <= wideDenorm);
+      }
+      const WideMatrix errorInPlace =
+          inPlace.eigenvalues().realView().template cast<long double>() -
+          inPlaceReference.eigenvalues().realView().template cast<long double>() * wideScale;
+      VERIFY(errorInPlace.cwiseAbs().template maxCoeff<PropagateNaN>() <= wideDenorm);
+    });
+  };
+
+  // Rounding T makes the pair 0.5 +- 31.6i real, and gives the second matrix a block [-2 0; 3 0].
+  Matrix2i pair;
+  pair << 1000, 1000, -1000, -999;
+  Matrix4i general;
+  general << 1, -2, -2, -1, 0, -1, 0, 1, -2, -2, 0, 1, -1, -1, 0, 1;
+  check(pair.cast<Scalar>(), denorm);
+  check(general.cast<Scalar>(), denorm);
+  // Defective eigenvalues 0 and -3, which rounding turns into pairs whose imaginary part is below denorm_min / 2.
+  Matrix3i defective[2];
+  defective[0] << -17, 0, 0, -5, 0, 0, 5, -20, 0;
+  defective[1] << 2, 5, 0, -5, -8, 0, 4, 10, 0;
+  for (const Matrix3i& matrix : defective) check(matrix.cast<Scalar>(), denorm);
+  // Multiples of 1/64, so that the product with the scale is exact.
+  const auto random = [] { return Scalar(internal::random<int>(-64, 64)) / Scalar(64); };
+  for (const Scalar factor : {Scalar(0.5), Scalar(8)})
+    check(MatrixType::NullaryExpr(6, 6, random), (std::numeric_limits<Scalar>::min)() * factor);
+}
+
 EIGEN_DECLARE_TEST(eigensolver_generic) {
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
@@ -475,6 +544,9 @@ EIGEN_DECLARE_TEST(eigensolver_generic) {
   CALL_SUBTEST_5(eigensolver_subnormal_divisor<double>(600, -473));
   CALL_SUBTEST_5(eigensolver_tiny_imaginary_pair<float>());
   CALL_SUBTEST_5(eigensolver_tiny_imaginary_pair<double>());
+  CALL_SUBTEST_8(eigensolver_subnormal_scale<half>());
+  CALL_SUBTEST_8(eigensolver_subnormal_scale<float>());
+  CALL_SUBTEST_9(eigensolver_subnormal_scale<double>());
 
   TEST_SET_BUT_UNUSED_VARIABLE(s);
 }

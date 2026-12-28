@@ -243,6 +243,9 @@ class ScopedFlushToZero {
 #endif
   }
 
+  // Whether the modes that flush also flush native half arithmetic: the Arm64 mask then includes FZ16.
+  static bool flushesNativeHalf() { return EIGEN_ARCH_ARM64 && arm64FlushToZeroMask() != armFlushToZeroMask(); }
+
   ScopedFlushToZero(const ScopedFlushToZero&) = delete;
   ScopedFlushToZero& operator=(const ScopedFlushToZero&) = delete;
 
