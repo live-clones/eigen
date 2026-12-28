@@ -570,6 +570,16 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   static constexpr bool OnRight = int(Side) == int(OnTheRight);
   using MatrixType = internal::remove_all_t<std::conditional_t<int(Side) == OnTheRight, LhsNested, RhsNested>>;
 
+  // The kernels need a buffer for a destination without direct access.
+  template <typename Dest>
+  using BuffersDest = bool_constant<!has_direct_access<Dest>::value && blas_traits<MatrixType>::HasUsableDirectAccess &&
+                                    blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>::value>;
+
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    evalTo(dst, lhs, rhs, BuffersDest<Dest>());
+  }
+
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                   const Scalar& alpha) {
@@ -577,6 +587,34 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   }
 
  private:
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::false_type) {
+    dst.setZero();
+    scaleAndAddTo(dst, lhs, rhs, Scalar(1));
+  }
+
+  // Zeroing dst and adding the product would sum the contributions to a repeated index, where an assignment keeps the
+  // last one. Never inlined: a stack buffer lives until the enclosing function returns.
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type) {
+    if (dst.size() == 0) return;
+    if (lhs.cols() == 0) {
+      dst.setZero();
+      return;
+    }
+    using Plain = typename Product<Lhs, Rhs>::PlainObject;
+    constexpr int Size = min_size_prefer_fixed(int(Plain::SizeAtCompileTime),
+                                               OnRight ? int(Dest::RowsAtCompileTime) : int(Dest::ColsAtCompileTime));
+    constexpr int MaxSize = min_size_prefer_fixed(
+        int(Plain::MaxSizeAtCompileTime), OnRight ? int(Dest::MaxRowsAtCompileTime) : int(Dest::MaxColsAtCompileTime));
+    gemv_static_vector_if<Scalar, Size, MaxSize, true> static_product;
+    ei_declare_aligned_stack_constructed_variable(Scalar, buffer, dst.size(), static_product.data());
+    gemv_construct_mapped_destination(dst, buffer).setZero();
+    Map<Plain> product(buffer, dst.rows(), dst.cols());
+    scaleAndAddTo(product, lhs, rhs, Scalar(1));
+    call_assignment_no_alias(dst, product);
+  }
+
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha,
                                                         std::false_type) {

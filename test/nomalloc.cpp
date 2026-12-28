@@ -209,6 +209,34 @@ void gemv_static_buffer() {
   Matrix4d r = Matrix4d::Zero();
   r.col(0).noalias() -= m.adjoint().template triangularView<Upper>() * m.row(0).adjoint();
   r.col(0).noalias() -= m.adjoint().template selfadjointView<Upper>() * m.row(0).adjoint();
+
+  // A bounded non-direct destination uses a static buffer even with dynamic operands and stack allocation disabled.
+  internal::set_is_malloc_allowed(true);
+  const MatrixXd a_cm = MatrixXd::Random(8, 8);
+  const Matrix<double, Dynamic, Dynamic, RowMajor> a_rm = a_cm;
+  const VectorXd x = VectorXd::Random(8);
+  const VectorXd expected = a_cm.lazyProduct(x);
+  const RowVectorXd expected_row = x.transpose().lazyProduct(a_cm);
+  internal::set_is_malloc_allowed(false);
+  Matrix<double, 8, 1> y;
+  y.reverse().noalias() = a_cm * x;
+  y.reverse().noalias() += a_cm * x;
+  Matrix<double, Dynamic, 1, 0, 12, 1> y_bounded(8);
+  y_bounded.reverse().noalias() = a_rm * x;
+  y_bounded.reverse().noalias() += a_rm * x;
+  Matrix<double, 1, 8> yr;
+  yr.reverse().noalias() = x.transpose() * a_rm;
+  yr.reverse().noalias() += x.transpose() * a_rm;
+  Matrix<std::complex<double>, 8, 1> c_buf = Matrix<std::complex<double>, 8, 1>::Zero();
+  Map<Matrix<std::complex<double>, 4, 1>, 0, InnerStride<Dynamic>> c_strided(c_buf.data(), InnerStride<Dynamic>(2));
+  c_strided.realView().noalias() = a_rm * x;
+  c_strided.realView().noalias() += a_cm * x;
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(y.reverse(), 2.0 * expected);
+  VERIFY_IS_APPROX(y_bounded.reverse(), 2.0 * expected);
+  VERIFY_IS_APPROX(yr.reverse(), 2.0 * expected_row);
+  VERIFY_IS_APPROX(c_strided.realView().matrix(), 2.0 * expected);
+  internal::set_is_malloc_allowed(false);
 }
 
 // The RealView of a strided complex map has no direct access, so the product kernels run on a copy of it. The copy of a
