@@ -262,8 +262,15 @@ void rank_2_update_by_slices_of_large_maps() {
   const Map<const Matrix<Scalar, Size, Size, Order>> fixed(storage.data());
   rank_2_update_by_slices(fixed.leftCols(1), fixed.middleCols(1, 1));
   rank_2_update_by_slices(fixed.topRows(1).transpose(), fixed.middleRows(1, 1).adjoint());
-  // Here max(MaxRows, MaxCols) exceeds the limit as well.
-  const Map<const Matrix<Scalar, Dynamic, 3, Order, Limit + 1, 3>> bounded(storage.data(), 20, 3);
+}
+
+// The same where max(MaxRows, MaxCols) exceeds the limit as well. Not for double: rankUpdate() names the plain type of
+// the outer product, whose MaxRows^2 * sizeof(double) > 2^31 bytes do not compile on a 32-bit target.
+template <typename Scalar, int Order>
+void rank_2_update_by_slices_of_bounded_maps() {
+  constexpr int MaxRows = EIGEN_STACK_ALLOCATION_LIMIT / sizeof(Scalar) + 1;
+  const VectorX<Scalar> storage = VectorX<Scalar>::Random(60);
+  const Map<const Matrix<Scalar, Dynamic, 3, Order, MaxRows, 3>> bounded(storage.data(), 20, 3);
   rank_2_update_by_slices(bounded.leftCols(1), bounded.middleCols(1, 1));
 }
 
@@ -441,6 +448,8 @@ EIGEN_DECLARE_TEST(product_selfadjoint) {
   CALL_SUBTEST_17((rank_2_update_by_slices_of_large_maps<double, RowMajor>()));
   CALL_SUBTEST_17((rank_2_update_by_slices_of_large_maps<std::complex<double>, ColMajor>()));
   CALL_SUBTEST_17((rank_2_update_by_slices_of_large_maps<std::complex<double>, RowMajor>()));
+  CALL_SUBTEST_17((rank_2_update_by_slices_of_bounded_maps<std::complex<double>, ColMajor>()));
+  CALL_SUBTEST_17((rank_2_update_by_slices_of_bounded_maps<std::complex<double>, RowMajor>()));
 
   // Deterministic blocking boundary tests (outside g_repeat).
   CALL_SUBTEST_8(product_selfadjoint_boundary<0>());
