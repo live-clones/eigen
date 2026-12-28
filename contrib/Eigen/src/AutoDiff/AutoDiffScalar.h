@@ -127,6 +127,9 @@ class AutoDiffScalar
     if (m_derivatives.size() > 0) m_derivatives.setZero();
   }
 
+  template <typename T, std::enable_if_t<std::is_integral<T>::value && std::is_floating_point<Real>::value, int> = 0>
+  AutoDiffScalar(const T& value) : AutoDiffScalar(static_cast<Real>(value)) {}
+
   /** Constructs an active scalar from its \a value and derivatives \a der */
   AutoDiffScalar(const Scalar& value, const DerType& der) : m_value(value), m_derivatives(der) {}
 
@@ -377,6 +380,13 @@ class AutoDiffScalar
 
 namespace internal {
 
+// Convert internal indices without changing overload resolution for user-provided integers.
+template <typename DerivativeType, typename IndexType>
+struct scalar_index_argument<AutoDiffScalar<DerivativeType>, IndexType> {
+  using Real = typename AutoDiffScalar<DerivativeType>::Real;
+  using type = std::conditional_t<std::is_floating_point<Real>::value, Real, IndexType>;
+};
+
 template <typename DerivativeType>
 struct auto_diff_special_op<DerivativeType, true> {
   using DerType = remove_all_t<DerivativeType>;
@@ -401,16 +411,12 @@ struct auto_diff_special_op<DerivativeType, true> {
     return derived();
   }
 
-  inline AutoDiffScalar<typename CwiseUnaryOp<bind2nd_op<scalar_product_op<Scalar, Real>>, DerType>::Type> operator*(
-      const Real& other) const {
-    return AutoDiffScalar<typename CwiseUnaryOp<bind2nd_op<scalar_product_op<Scalar, Real>>, DerType>::Type>(
-        derived().value() * other, derived().derivatives() * other);
+  inline auto operator*(const Real& other) const {
+    return MakeAutoDiffScalar(derived().value() * other, derived().derivatives() * other);
   }
 
-  friend inline AutoDiffScalar<typename CwiseUnaryOp<bind1st_op<scalar_product_op<Real, Scalar>>, DerType>::Type>
-  operator*(const Real& other, const AutoDiffScalar<DerivativeType>& a) {
-    return AutoDiffScalar<typename CwiseUnaryOp<bind1st_op<scalar_product_op<Real, Scalar>>, DerType>::Type>(
-        a.value() * other, a.derivatives() * other);
+  friend inline auto operator*(const Real& other, const AutoDiffScalar<DerivativeType>& a) {
+    return MakeAutoDiffScalar(other * a.value(), other * a.derivatives());
   }
 
   inline AutoDiffScalar<DerivativeType>& operator*=(const Scalar& other) {

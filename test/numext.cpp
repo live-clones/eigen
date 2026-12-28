@@ -142,6 +142,8 @@ struct Scalar {
   double v = 0.0;
   Scalar() = default;
   Scalar(double x) : v(x) {}
+  template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
+  Scalar(T x) : v(static_cast<double>(x)) {}
   Scalar operator-() const { return Scalar(-v); }
   friend Scalar operator+(const Scalar& a, const Scalar& b) { return Scalar(a.v + b.v); }
   friend Scalar operator-(const Scalar& a, const Scalar& b) { return Scalar(a.v - b.v); }
@@ -595,7 +597,7 @@ struct check_copysign_impl {
     VERIFY_IS_EQUAL(numext::copysign(pos_zero, pos_one), pos_zero);
 
     // Tests valid for all signed types (integer and floating-point).
-    if (NumTraits<T>::IsSigned) {
+    EIGEN_IF_CONSTEXPR (NumTraits<T>::IsSigned) {
       const T neg_one = numext::negate(pos_one);
       VERIFY_IS_EQUAL(numext::copysign(pos_one, neg_one), neg_one);
       VERIFY_IS_EQUAL(numext::copysign(neg_one, pos_one), pos_one);
@@ -603,7 +605,7 @@ struct check_copysign_impl {
     }
 
     // Tests specific to floating-point types (negative zero, infinity, NaN).
-    if (!NumTraits<T>::IsInteger) {
+    EIGEN_IF_CONSTEXPR (!NumTraits<T>::IsInteger) {
       const T neg_zero = numext::negate(pos_zero);
       const T neg_one = numext::negate(pos_one);
       const T pos_inf = std::numeric_limits<T>::infinity();
@@ -762,8 +764,8 @@ void check_complex_exp2_accuracy() {
     check_complex_exp2_accuracy<T, W>(internal::random<T>(T(-30), T(30)), internal::random<T>(T(-1000), T(1000)));
   }
   // The cases below need W's exponent range, which IBM double-double long double shares with double.
-  if (std::numeric_limits<W>::max_exponent <= std::numeric_limits<T>::max_exponent ||
-      std::numeric_limits<W>::min_exponent >= std::numeric_limits<T>::min_exponent) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<W>::max_exponent <= std::numeric_limits<T>::max_exponent ||
+                      std::numeric_limits<W>::min_exponent >= std::numeric_limits<T>::min_exponent) {
     return;
   }
   // 2^a overflows, 2^a cos(b ln 2) does not.
@@ -865,7 +867,7 @@ void check_complex_exp2() {
 template <typename T>
 std::enable_if_t<NumTraits<T>::IsInteger && NumTraits<T>::IsSigned, T> random_abs2_input() {
   const T safeAbs2Input = static_cast<T>(std::sqrt(static_cast<long double>(NumTraits<T>::highest())));
-  return internal::random<T>(-safeAbs2Input, safeAbs2Input);
+  return internal::random<T>(static_cast<T>(-safeAbs2Input), safeAbs2Input);
 }
 
 // Note: bool resolves here (IsInteger && !IsSigned), but check_abs<bool> is fully
@@ -887,13 +889,13 @@ void check_abs() {
   using Real = typename NumTraits<T>::Real;
   Real zero(0);
 
-  if (NumTraits<T>::IsSigned) VERIFY_IS_EQUAL(numext::abs(numext::negate(T(1))), T(1));
+  EIGEN_IF_CONSTEXPR (NumTraits<T>::IsSigned) VERIFY_IS_EQUAL(numext::abs(numext::negate(T(1))), T(1));
   VERIFY_IS_EQUAL(numext::abs(T(0)), T(0));
   VERIFY_IS_EQUAL(numext::abs(T(1)), T(1));
 
   for (int k = 0; k < 100; ++k) {
     T x = random_abs2_input<T>();
-    if (NumTraits<T>::IsSigned) {
+    EIGEN_IF_CONSTEXPR (NumTraits<T>::IsSigned) {
       VERIFY_IS_EQUAL(numext::abs(x), numext::abs(numext::negate(x)));
       VERIFY(numext::abs(numext::negate(x)) >= zero);
     }
@@ -1360,19 +1362,20 @@ void check_complex_log2_powers_of_two() {
 template <typename T, typename W>
 void check_complex_log2_extreme_modulus() {
   // W must hold |z| for the largest z.
-  if (std::numeric_limits<W>::max_exponent <= std::numeric_limits<T>::max_exponent) return;
-  using Complex = std::complex<T>;
-  const T highest = (std::numeric_limits<T>::max)();
-  std::vector<Complex> zs = {Complex(highest, highest), Complex(-highest, highest / 3)};
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<W>::max_exponent > std::numeric_limits<T>::max_exponent) {
+    using Complex = std::complex<T>;
+    const T highest = (std::numeric_limits<T>::max)();
+    std::vector<Complex> zs = {Complex(highest, highest), Complex(-highest, highest / 3)};
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
-  const T denorm_min = std::numeric_limits<T>::denorm_min();
-  zs.push_back(Complex(3 * denorm_min, 4 * denorm_min));
-  zs.push_back(Complex((std::numeric_limits<T>::min)() / 3, -denorm_min));
+    const T denorm_min = std::numeric_limits<T>::denorm_min();
+    zs.push_back(Complex(3 * denorm_min, 4 * denorm_min));
+    zs.push_back(Complex((std::numeric_limits<T>::min)() / 3, -denorm_min));
 #endif
-  for (const Complex& z : zs) {
-    const W ref = std::log2(std::hypot(W(z.real()), W(z.imag())));
-    const T got = internal::scalar_log2_op<Complex>()(z).real();
-    VERIFY(numext::abs(W(got) - ref) <= W(2) * W(NumTraits<T>::epsilon()) * numext::abs(ref));
+    for (const Complex& z : zs) {
+      const W ref = std::log2(std::hypot(W(z.real()), W(z.imag())));
+      const T got = internal::scalar_log2_op<Complex>()(z).real();
+      VERIFY(numext::abs(W(got) - ref) <= W(2) * W(NumTraits<T>::epsilon()) * numext::abs(ref));
+    }
   }
 }
 
@@ -1457,10 +1460,10 @@ void check_scalar_madd_fusion() {
   // (1 + eps)(1 - eps) - 1 is -eps^2 fused and 0 unfused.
   const T eps = NumTraits<T>::epsilon();
   const T x = T(1) + eps, y = T(1) - eps;
-  if (internal::scalar_madd_uses_fma<T>::value) {
+  EIGEN_IF_CONSTEXPR (internal::scalar_madd_uses_fma<T>::value) {
     VERIFY_IS_EQUAL(numext::madd<T>(x, y, T(-1)), T(-eps * eps));
-  } else if (std::numeric_limits<T>::digits > std::numeric_limits<double>::digits &&
-             !internal::has_fast_fma<T>::value) {
+  } else EIGEN_IF_CONSTEXPR (std::numeric_limits<T>::digits > std::numeric_limits<double>::digits &&
+                             !internal::has_fast_fma<T>::value) {
     // Checked unfused only for a format wider than double with no fma instruction: elsewhere the compiler may
     // contract x * y + z into an instruction has_fast_fma does not know of.
     VERIFY_IS_EQUAL(numext::madd<T>(x, y, T(-1)), T(0));
@@ -1473,7 +1476,7 @@ void check_scalar_madd_fusion_policy() {
   VERIFY_IS_EQUAL(internal::scalar_madd_uses_fma<double>::value, bool(EIGEN_SCALAR_MADD_USE_FMA));
 #if EIGEN_ARCH_i386_OR_x86_64 || EIGEN_ARCH_ARM64
   // Neither architecture has an fma instruction for x87 extended or binary128.
-  if (std::numeric_limits<long double>::digits != std::numeric_limits<double>::digits) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::digits != std::numeric_limits<double>::digits) {
     VERIFY(!internal::has_fast_fma<long double>::value);
     VERIFY(!internal::scalar_madd_uses_fma<long double>::value);
   }
@@ -1612,9 +1615,8 @@ struct check_rsqrt_impl<std::complex<T>> {
   }
 };
 
-// numext::hypot: the IEEE special cases, exact results over the whole exponent range (which covers the scaled branches
-// of the double version and subnormal operands and results), and random operands against a wider reference. float and
-// double are within 1 ulp; other types keep the division-based formula, within 2.
+// Check special cases and accuracy across the exponent range. Only use std::hypot as a reference
+// when long double is wider, since the IBM double-double implementation calls std::hypot itself.
 template <typename T>
 void check_hypot() {
   using Wide = long double;
@@ -1664,24 +1666,115 @@ void check_hypot() {
     }
   }
 
-  // Random significands; the larger operand anywhere in the range, the smaller up to digits + 2 binades below it.
-  const bool wide_reference = std::numeric_limits<Wide>::digits > digits;
-  const int budget = (tight ? 1 : 2) + (wide_reference ? 0 : 1);
+  // The division-based formula misses sqrt(253^2 + 7^2) by 2.55 ulps on IBM double-double.
+  // Use an independent reference since numext::hypot can call std::hypot.
+  {
+    T x = T(253);
+    EIGEN_OPTIMIZATION_BARRIER(x);
+    const T expected = T(253.096819418972549047449709639934959837329445891947L);
+    const T ulp = numext::ldexp(T(1), 8 - digits);
+    VERIFY(numext::abs(numext::hypot(x, T(7)) - expected) <= T(tight ? 1 : 2) * ulp);
+  }
+
+  // The division formula can slightly exceed two ulps for long double.
+  const T budget = tight ? T(1) : T(2.25);
+  const int half_digits = digits / 2;
+  const auto ulp = [&](T value) {
+    int exponent;
+    std::frexp(value, &exponent);
+    return numext::maxi(denorm_min, numext::ldexp(T(1), exponent - digits));
+  };
+  const auto random_integer = [](int bits) {
+    const numext::int64_t first = numext::int64_t(1) << (bits - 1);
+    return T(internal::random<numext::int64_t>(first, 2 * first - 1));
+  };
   for (int iter = 0; iter < 20000; ++iter) {
+    // Pythagorean triples stay exact under power-of-two scaling down to the smallest subnormal unit.
+    {
+      const int bits = internal::random<int>(2, half_digits - 2);
+      const T m = random_integer(bits), n = random_integer(internal::random<int>(1, bits - 1));
+      const int k = internal::random<int>(std::numeric_limits<T>::min_exponent - digits,
+                                          std::numeric_limits<T>::max_exponent - 2 * bits - 2);
+      const T x = numext::ldexp(m * m - n * n, k);
+      const T y = numext::ldexp(T(2) * m * n, k);
+      const T expected = numext::ldexp(m * m + n * n, k);
+      const T h = numext::hypot(x, y);
+      VERIFY(numext::abs(h - expected) <= budget * ulp(expected));
+      VERIFY_IS_EQUAL(numext::hypot(y, -x), h);
+    }
+
+    // x^2 + y^2 and hi^2 are exact. Split h to recover the rounding error from
+    // (x^2 + y^2 - h^2) / (2h) without losing the low bits of h^2.
+    {
+      const int bits = half_digits - 1;
+      const T x = random_integer(bits), y = random_integer(internal::random<int>(1, bits));
+      const int k = internal::random<int>(std::numeric_limits<T>::min_exponent - bits,
+                                          std::numeric_limits<T>::max_exponent - bits - 2);
+      const T h = numext::ldexp(numext::hypot(numext::ldexp(x, k), numext::ldexp(y, k)), -k);
+      VERIFY((numext::isfinite)(h) && h > T(0));
+      int e;
+      std::frexp(h, &e);
+      const T hi = numext::ldexp(numext::rint(numext::ldexp(h, half_digits - e)), e - half_digits);
+      const T lo = h - hi;
+      const T residual = ((x * x + y * y) - hi * hi) - T(2) * hi * lo - lo * lo;
+      VERIFY(numext::abs(residual) <= T(2) * h * (budget * ulp(h)));
+    }
+
+    // With this gap, y^2 / (2x) is less than a quarter ulp of x even for full-width significands.
     const int e = internal::random<int>(std::numeric_limits<T>::min_exponent, std::numeric_limits<T>::max_exponent - 2);
-    const int gap = internal::random<int>(0, digits + 2);
     const T x = numext::ldexp(T(1) + internal::random<T>(T(0), T(1)), e);
+    const int gap = internal::random<int>(half_digits + 3, digits + 2);
     const T y = numext::ldexp(T(1) + internal::random<T>(T(0), T(1)), e - gap);
     const T h = numext::hypot(x, y);
-    const T ref = static_cast<T>(std::hypot(static_cast<Wide>(x), static_cast<Wide>(y)));
-    T lo = ref, hi = ref;
-    for (int i = 0; i < budget; ++i) {
-      lo = numext::nextafter(lo, T(0));
-      hi = numext::nextafter(hi, inf);
-    }
-    VERIFY(h >= lo && h <= hi);
+    VERIFY(numext::abs(h - x) <= budget * ulp(x));
     VERIFY_IS_EQUAL(numext::hypot(y, -x), h);
+
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<Wide>::digits > std::numeric_limits<T>::digits) {
+      const int shift = internal::random<int>(0, digits + 2);
+      const T z = numext::ldexp(T(1) + internal::random<T>(T(0), T(1)), e - shift);
+      const T result = numext::hypot(x, z);
+      const T ref = static_cast<T>(std::hypot(static_cast<Wide>(x), static_cast<Wide>(z)));
+      VERIFY(result >= numext::nextafter(ref, T(0)) && result <= numext::nextafter(ref, inf));
+      VERIFY_IS_EQUAL(numext::hypot(z, -x), result);
+    }
   }
+}
+
+template <typename T>
+void check_rcbrt() {
+  for (int i = 0; i < 1000; ++i) {
+    const T x = internal::random<T>();
+    const T root = numext::rcbrt(x);
+    VERIFY_IS_APPROX(root * root * root, T(1) / x);
+  }
+}
+
+// The 16-bit types compute in float and round once, so the error is barely above half an ulp. Rounding cbrt(x) to T
+// before inverting it exceeds the bound.
+template <typename T>
+void check_rcbrt_16bit() {
+  for (int bits = 1; bits < 0x8000; ++bits) {
+    const T x = numext::bit_cast<T>(static_cast<numext::uint16_t>(bits));
+    if (!(numext::isfinite)(x)) break;
+    // 32-bit ARM can flush subnormals.
+    if (EIGEN_ARCH_ARM && x < (std::numeric_limits<T>::min)()) continue;
+    const double root = 1.0 / std::cbrt(static_cast<double>(static_cast<float>(x)));
+    const double ulp = std::ldexp(static_cast<double>(static_cast<float>(NumTraits<T>::epsilon())), std::ilogb(root));
+    VERIFY(std::abs(static_cast<double>(static_cast<float>(numext::rcbrt(x))) - root) <= 0.501 * ulp);
+  }
+}
+
+template <typename T>
+void check_rcbrt_real() {
+  check_rcbrt<T>();
+  const T zero = T(0);
+  const T inf = NumTraits<T>::infinity();
+  VERIFY_IS_EQUAL(numext::rcbrt(T(-8)), T(-0.5));
+  VERIFY_IS_EQUAL(numext::rcbrt(zero), inf);
+  VERIFY_IS_EQUAL(numext::rcbrt(-zero), -inf);
+  VERIFY(numext::rcbrt(inf) == zero && numext::signbit(numext::rcbrt(inf)) == zero);
+  VERIFY(numext::rcbrt(-inf) == zero && numext::signbit(numext::rcbrt(-inf)) != zero);
+  VERIFY((numext::isnan)(numext::rcbrt(NumTraits<T>::quiet_NaN())));
 }
 
 template <typename T>
@@ -1700,7 +1793,7 @@ struct check_signbit_impl {
     std::vector<T> negative_values;
     std::vector<T> non_negative_values;
 
-    if (NumTraits<T>::IsInteger) {
+    EIGEN_IF_CONSTEXPR (NumTraits<T>::IsInteger) {
       negative_values = {static_cast<T>(-1), static_cast<T>(NumTraits<T>::lowest())};
       non_negative_values = {static_cast<T>(0), static_cast<T>(1), static_cast<T>(NumTraits<T>::highest())};
     } else {
@@ -2010,13 +2103,13 @@ void check_partial_numeric_limits() {
 
   Matrix<S, 6, 6> l6 = Matrix<S, 6, 6>::Zero();
   for (Index i = 0; i < 6; ++i) {
-    l6(i, i) = S(2.0 + 0.25 * i);
-    for (Index j = 0; j < i; ++j) l6(i, j) = S(0.125 * ((i + j) % 3 + 1));
+    l6(i, i) = S(2.0 + 0.25 * static_cast<double>(i));
+    for (Index j = 0; j < i; ++j) l6(i, j) = S(0.125 * static_cast<double>((i + j) % 3 + 1));
   }
   Matrix<S, 6, 2> rhs62;
   for (Index i = 0; i < 6; ++i) {
-    rhs62(i, 0) = S(1.0 + 0.5 * i);
-    rhs62(i, 1) = S(-2.0 + 0.75 * i);
+    rhs62(i, 0) = S(1.0 + 0.5 * static_cast<double>(i));
+    rhs62(i, 1) = S(-2.0 + 0.75 * static_cast<double>(i));
   }
   const Matrix<S, 6, 2> x62 = l6.template triangularView<Lower>().solve(rhs62);
   VERIFY((l6 * x62 - rhs62).cwiseAbs().maxCoeff().v <= tol);
@@ -2162,7 +2255,7 @@ void check_binary_sign_no_flush() {
   check_binary_sign_no_flush_values<Scalar>();
 #if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__) && EIGEN_ARCH_i386_OR_x86_64 && \
     defined(_MM_SET_DENORMALS_ZERO_MODE)
-  _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+  _mm_setcsr(_mm_getcsr() | _MM_DENORMALS_ZERO_ON);
   check_binary_sign_no_flush_values<Scalar>();
 #endif
 }
@@ -2332,7 +2425,7 @@ EIGEN_DECLARE_TEST(numext) {
     CALL_SUBTEST_1(check_complex_exp2<double>());
     CALL_SUBTEST_1(check_complex_exp2<long double>());
     CALL_SUBTEST_1((check_complex_exp2_accuracy<float, double>()));
-    if (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
       CALL_SUBTEST_1((check_complex_exp2_accuracy<double, long double>()));
     }
 
@@ -2377,7 +2470,7 @@ EIGEN_DECLARE_TEST(numext) {
 
     CALL_SUBTEST_1((check_complex_log1p_accuracy<float, double>()));
     CALL_SUBTEST_1((check_complex_log1p_large<float, double>()));
-    if (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
+    EIGEN_IF_CONSTEXPR (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
       CALL_SUBTEST_1((check_complex_log1p_accuracy<double, long double>()));
       CALL_SUBTEST_1((check_complex_log1p_large<double, long double>()));
     }
@@ -2420,6 +2513,15 @@ EIGEN_DECLARE_TEST(numext) {
     CALL_SUBTEST_1(check_rsqrt<double>());
     CALL_SUBTEST_1(check_rsqrt<std::complex<float>>());
     CALL_SUBTEST_1(check_rsqrt<std::complex<double>>());
+
+    CALL_SUBTEST_1(check_rcbrt_real<float>());
+    CALL_SUBTEST_1(check_rcbrt_real<double>());
+    CALL_SUBTEST_1(check_rcbrt_real<half>());
+    CALL_SUBTEST_1(check_rcbrt_real<bfloat16>());
+    CALL_SUBTEST_1(check_rcbrt_16bit<half>());
+    CALL_SUBTEST_1(check_rcbrt_16bit<bfloat16>());
+    CALL_SUBTEST_1(check_rcbrt<std::complex<float>>());
+    CALL_SUBTEST_1(check_rcbrt<std::complex<double>>());
 
     CALL_SUBTEST_1(check_hypot<float>());
     CALL_SUBTEST_1(check_hypot<double>());

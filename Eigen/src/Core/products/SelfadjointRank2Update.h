@@ -42,10 +42,10 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Lower> {
       Scalar s1u = cAlpha * numext::conj(u[j + 1]);
       Scalar s1v = alpha * numext::conj(v[j + 1]);
 
-      Packet ps0u = pset1<Packet>(s0u);
-      Packet ps0v = pset1<Packet>(s0v);
-      Packet ps1u = pset1<Packet>(s1u);
-      Packet ps1v = pset1<Packet>(s1v);
+      Packet ps0u = pset1_computed<Packet>(s0u);
+      Packet ps0v = pset1_computed<Packet>(s0v);
+      Packet ps1u = pset1_computed<Packet>(s1u);
+      Packet ps1v = pset1_computed<Packet>(s1v);
 
       Scalar* EIGEN_RESTRICT col0 = mat + stride * j + j;
       Scalar* EIGEN_RESTRICT col1 = mat + stride * (j + 1) + (j + 1);
@@ -86,8 +86,8 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Lower> {
     if (j < size) {
       Scalar su = cAlpha * numext::conj(u[j]);
       Scalar sv = alpha * numext::conj(v[j]);
-      Packet psu = pset1<Packet>(su);
-      Packet psv = pset1<Packet>(sv);
+      Packet psu = pset1_computed<Packet>(su);
+      Packet psv = pset1_computed<Packet>(sv);
 
       Scalar* EIGEN_RESTRICT dst = mat + stride * j + j;
       const Scalar* EIGEN_RESTRICT up = u + j;
@@ -127,10 +127,10 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Upper> {
       Scalar s1u = cAlpha * numext::conj(u[j + 1]);
       Scalar s1v = alpha * numext::conj(v[j + 1]);
 
-      Packet ps0u = pset1<Packet>(s0u);
-      Packet ps0v = pset1<Packet>(s0v);
-      Packet ps1u = pset1<Packet>(s1u);
-      Packet ps1v = pset1<Packet>(s1v);
+      Packet ps0u = pset1_computed<Packet>(s0u);
+      Packet ps0v = pset1_computed<Packet>(s0v);
+      Packet ps1u = pset1_computed<Packet>(s1u);
+      Packet ps1v = pset1_computed<Packet>(s1v);
 
       Scalar* EIGEN_RESTRICT col0 = mat + stride * j;
       Scalar* EIGEN_RESTRICT col1 = mat + stride * (j + 1);
@@ -166,8 +166,8 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Upper> {
     if (j < size) {
       Scalar su = cAlpha * numext::conj(u[j]);
       Scalar sv = alpha * numext::conj(v[j]);
-      Packet psu = pset1<Packet>(su);
-      Packet psv = pset1<Packet>(sv);
+      Packet psu = pset1_computed<Packet>(su);
+      Packet psv = pset1_computed<Packet>(sv);
 
       Scalar* EIGEN_RESTRICT dst = mat + stride * j;
       Index len = j + 1;
@@ -189,12 +189,29 @@ struct selfadjoint_rank2_update_selector<Scalar, Index, Upper> {
   }
 };
 
+// Whether the coefficients of x, a vector at compile time or at run time only, are contiguous. In the second case x is
+// one inner vector, or a sequence of inner vectors of one coefficient, which are an outer stride apart.
+template <typename Xpr>
+EIGEN_DEVICE_FUNC constexpr bool has_contiguous_vector_access(const Xpr& x) {
+  return Xpr::InnerStrideAtCompileTime == 1 &&
+         (Xpr::IsVectorAtCompileTime || x.outerSize() == 1 || x.outerStride() == 1);
+}
+
+// Storage for a contiguous copy of such a vector. Its length is at most max(MaxRows, MaxCols), not MaxRows * MaxCols.
+template <typename Xpr>
+using vector_copy_buffer = plain_copy_buffer<
+    Matrix<typename Xpr::Scalar, max_size_prefer_dynamic(Xpr::MaxRowsAtCompileTime, Xpr::MaxColsAtCompileTime), 1>>;
+
 }  // end namespace internal
 
 template <typename MatrixType, unsigned int UpLo>
 template <typename DerivedU, typename DerivedV>
 EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjointView<MatrixType, UpLo>::rankUpdate(
     const MatrixBase<DerivedU>& u, const MatrixBase<DerivedV>& v, const Scalar& alpha) {
+  EIGEN_INTERNAL_ASSERT_VECTOR(u);
+  EIGEN_INTERNAL_ASSERT_VECTOR(v);
+  EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_ROWS(u, *this);
+  EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_ROWS(v, *this);
   if (internal::is_identically_zero(alpha)) return *this;
   using UBlasTraits = internal::blas_traits<DerivedU>;
   using VBlasTraits = internal::blas_traits<DerivedV>;
@@ -202,10 +219,18 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjoi
   const Scalar vFactor = VBlasTraits::extractScalarFactor(v.derived());
   if (UBlasTraits::hasZeroScalarFactor(u.derived()) || VBlasTraits::hasZeroScalarFactor(v.derived())) return *this;
 
+  // The rank-2 kernel below reorders scalar products.
+  constexpr bool Commutative = internal::blas_product_is_commutative<Scalar, Scalar>::value;
+  EIGEN_IF_CONSTEXPR (!Commutative) {
+    nestedExpression().template triangularView<UpLo>() += typename internal::gemm_product_workspace<MatrixType>::type(
+        alpha * u.reshaped() * v.reshaped().adjoint() + numext::conj(alpha) * v.reshaped() * u.reshaped().adjoint());
+    return *this;
+  }
+
   // The rank-2 kernel below addresses the matrix with a unit inner stride.
   if (MatrixType::InnerStrideAtCompileTime != 1 && nestedExpression().innerStride() != 1) {
-    nestedExpression().template triangularView<UpLo>() +=
-        typename MatrixType::PlainObject(alpha * u * v.adjoint() + numext::conj(alpha) * v * u.adjoint());
+    nestedExpression().template triangularView<UpLo>() += typename internal::gemm_product_workspace<MatrixType>::type(
+        alpha * u * v.adjoint() + numext::conj(alpha) * v * u.adjoint());
     return *this;
   }
   Scalar actualAlpha = alpha * uFactor * numext::conj(vFactor);
@@ -224,8 +249,8 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjoi
     // Only need to conjugate if complex and the condition triggers
     NeedConjU = (int(IsRowMajor) ^ int(UBlasTraits::NeedToConjugate)) && NumTraits<Scalar>::IsComplex,
     NeedConjV = (int(IsRowMajor) ^ int(VBlasTraits::NeedToConjugate)) && NumTraits<Scalar>::IsComplex,
-    UseUDirectly = ActualUType_::InnerStrideAtCompileTime == 1 && !NeedConjU,
-    UseVDirectly = ActualVType_::InnerStrideAtCompileTime == 1 && !NeedConjV
+    MayCopyU = NeedConjU || !ActualUType_::IsVectorAtCompileTime || ActualUType_::InnerStrideAtCompileTime != 1,
+    MayCopyV = NeedConjV || !ActualVType_::IsVectorAtCompileTime || ActualVType_::InnerStrideAtCompileTime != 1
   };
 
   EIGEN_IF_CONSTEXPR (IsRowMajor) {
@@ -234,36 +259,43 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE SelfAdjointView<MatrixType, UpLo>& SelfAdjoi
 
   const Index size = u.size();
 
-  // Copy u to contiguous buffer, applying conjugation if needed
-  internal::gemv_static_vector_if<Scalar, DerivedU::SizeAtCompileTime, DerivedU::MaxSizeAtCompileTime, !UseUDirectly>
+  // Copy u to a contiguous buffer if it is not contiguous or needs conjugation.
+  const bool copyU = MayCopyU && (NeedConjU || !internal::has_contiguous_vector_access(actualU));
+  std::conditional_t<MayCopyU, internal::vector_copy_buffer<ActualUType_>,
+                     internal::gemv_static_vector_if<Scalar, Dynamic, Dynamic, false>>
       static_u;
-  ei_declare_aligned_stack_constructed_variable_if(!UseUDirectly, Scalar, uBuffer, size, static_u.data());
-  const Scalar* uPtr = UseUDirectly ? actualU.data() : uBuffer;
-  EIGEN_IF_CONSTEXPR (!UseUDirectly) {
-    EIGEN_IF_CONSTEXPR (NeedConjU) {
-      Map<typename ActualUType_::PlainObject>(uBuffer, actualU.rows(), actualU.cols()) = actualU.conjugate();
-    } else {
-      Map<typename ActualUType_::PlainObject>(uBuffer, actualU.rows(), actualU.cols()) = actualU;
-    }
+  ei_declare_aligned_stack_constructed_variable_if(copyU, Scalar, uBuffer, size, static_u.data());
+  const Scalar* uPtr = copyU ? uBuffer : actualU.data();
+  EIGEN_IF_CONSTEXPR (NeedConjU) {
+    Map<typename ActualUType_::PlainObject>(uBuffer, actualU.rows(), actualU.cols()) = actualU.conjugate();
+  } else if (copyU) {
+    Map<typename ActualUType_::PlainObject>(uBuffer, actualU.rows(), actualU.cols()) = actualU;
   }
 
-  // Copy v to contiguous buffer, applying conjugation if needed
-  internal::gemv_static_vector_if<Scalar, DerivedV::SizeAtCompileTime, DerivedV::MaxSizeAtCompileTime, !UseVDirectly>
+  // Copy v to a contiguous buffer if it is not contiguous or needs conjugation.
+  const bool copyV = MayCopyV && (NeedConjV || !internal::has_contiguous_vector_access(actualV));
+  std::conditional_t<MayCopyV, internal::vector_copy_buffer<ActualVType_>,
+                     internal::gemv_static_vector_if<Scalar, Dynamic, Dynamic, false>>
       static_v;
-  ei_declare_aligned_stack_constructed_variable_if(!UseVDirectly, Scalar, vBuffer, size, static_v.data());
-  const Scalar* vPtr = UseVDirectly ? actualV.data() : vBuffer;
-  EIGEN_IF_CONSTEXPR (!UseVDirectly) {
-    EIGEN_IF_CONSTEXPR (NeedConjV) {
-      Map<typename ActualVType_::PlainObject>(vBuffer, actualV.rows(), actualV.cols()) = actualV.conjugate();
-    } else {
-      Map<typename ActualVType_::PlainObject>(vBuffer, actualV.rows(), actualV.cols()) = actualV;
-    }
+  ei_declare_aligned_stack_constructed_variable_if(copyV, Scalar, vBuffer, size, static_v.data());
+  const Scalar* vPtr = copyV ? vBuffer : actualV.data();
+  EIGEN_IF_CONSTEXPR (NeedConjV) {
+    Map<typename ActualVType_::PlainObject>(vBuffer, actualV.rows(), actualV.cols()) = actualV.conjugate();
+  } else if (copyV) {
+    Map<typename ActualVType_::PlainObject>(vBuffer, actualV.rows(), actualV.cols()) = actualV;
   }
 
-  internal::selfadjoint_rank2_update_selector<
-      Scalar, Index, (IsRowMajor ? int(UpLo == Upper ? Lower : Upper) : UpLo)>::run(size, nestedExpression().data(),
-                                                                                    nestedExpression().outerStride(),
-                                                                                    uPtr, vPtr, actualAlpha);
+  using Selector =
+      internal::selfadjoint_rank2_update_selector<Scalar, Index,
+                                                  (IsRowMajor ? int(UpLo == Upper ? Lower : Upper) : UpLo)>;
+#if EIGEN_GCC15_FMADDSUB_BUG && defined(__ASSOCIATIVE_MATH__)
+  // PR 124802 breaks a complex update only with -fassociative-math, which -ffast-math implies.
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex)
+    internal::gcc15_run_without_slp<Selector>(size, nestedExpression().data(), nestedExpression().outerStride(), uPtr,
+                                              vPtr, actualAlpha);
+  else
+#endif
+    Selector::run(size, nestedExpression().data(), nestedExpression().outerStride(), uPtr, vPtr, actualAlpha);
 
   return *this;
 }

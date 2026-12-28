@@ -68,7 +68,9 @@ class Stride {
       : m_outer(outerStride), m_inner(innerStride) {}
 
   /** Copy constructor */
-  EIGEN_DEVICE_FUNC constexpr Stride(const Stride& other) = default;
+  // User-provided to keep the ABI of Eigen 5.0: with a trivial one, functions take Stride, Map and non-const Ref
+  // arguments in registers or on the stack, and return the small ones in registers, instead of through a pointer.
+  EIGEN_DEVICE_FUNC constexpr Stride(const Stride& other) noexcept : m_outer(other.m_outer), m_inner(other.m_inner) {}
 
   /** Copy assignment operator */
   EIGEN_DEVICE_FUNC constexpr Stride& operator=(const Stride& other) {

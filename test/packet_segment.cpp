@@ -40,7 +40,7 @@ void verify_data(const Scalar* data_in, const Scalar* data_out, const Packet& a,
       }
     }
     std::cout << "}\n";
-    Scalar lanes[PacketSize];
+    Scalar lanes[static_cast<std::size_t>(PacketSize)];
     internal::pstoreu(lanes, a);
     std::cout << "packet:   {" << lanes[0];
     for (int i = 1; i < PacketSize; ++i) std::cout << "," << lanes[i];

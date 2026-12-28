@@ -31,7 +31,7 @@ SparseMatrix<Scalar, ColMajor, int> make_spd(Index n, double density = 0.1) {
   using RealScalar = typename NumTraits<Scalar>::Real;
 
   SpMat R(n, n);
-  R.reserve(VectorXi::Constant(n, static_cast<int>(n * density) + 1));
+  R.reserve(VectorXi::Constant(n, static_cast<int>(static_cast<double>(n) * density) + 1));
   for (Index j = 0; j < n; ++j) {
     for (Index i = 0; i < n; ++i) {
       if (i == j || (std::rand() / double(RAND_MAX)) < density) {

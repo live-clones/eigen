@@ -26,6 +26,46 @@ namespace internal {
  * Part 1 : the logic deciding a strategy for traversal and unrolling       *
  ***************************************************************************/
 
+// True when vectorizing a fixed size takes one 2-lane packet and one real scalar, as for a 3-vector of double. Complex
+// types are left out: with operands in memory, R * x + b takes 1.6x to 1.9x as long in scalars on x86-64.
+template <typename Scalar>
+constexpr bool splits_into_packet_and_scalar(int size, int packet_size) {
+  return !NumTraits<Scalar>::IsComplex && size == 3 && packet_size == 2;
+}
+
+// Whether such a size is evaluated in scalars instead. These objects are mostly written in scalars (by constructors,
+// cross(), toRotationMatrix()). GCC then loads the packet from the stack across two of those stores, which is not
+// store-forwarded. Clang keeps the object in registers, so the packet stays a gain there. Measured on x86-64 and on
+// 32- and 64-bit Arm only.
+constexpr bool kScalarsForPacketAndScalar = EIGEN_COMP_GNUC_STRICT && (EIGEN_ARCH_x86_64 || EIGEN_ARCH_ARM_OR_ARM64);
+
+// Use the same per-coefficient budget as packetwise_redux_traits. A long fixed rowwise().sum() can cost less
+// than HugeCost, yet scalar traversal reads a 3xN matrix in three strided passes instead of two. Keep the
+// HugeCost check for runtime reductions even when the user raises the unrolling limit.
+constexpr bool is_small_cheap_fixed_object(int max_size, int coeff_cost) {
+  return max_size != Dynamic && max_size <= 16 && coeff_cost < HugeCost && coeff_cost <= EIGEN_UNROLLING_LIMIT;
+}
+
+// Whether segments of segment_size coefficients of such an object are read in scalars. Every reader of such an object
+// has to follow the rule, not just assignment: a packet load of an object the assignment wrote in scalars stalls.
+template <typename Scalar>
+constexpr bool reads_in_scalars(int segment_size, int packet_size, int max_size, int coeff_cost) {
+  return kScalarsForPacketAndScalar && splits_into_packet_and_scalar<Scalar>(segment_size, packet_size) &&
+         is_small_cheap_fixed_object(max_size, coeff_cost);
+}
+
+template <typename Xpr>
+struct is_lazy_product : std::false_type {};
+template <typename Lhs, typename Rhs>
+struct is_lazy_product<Product<Lhs, Rhs, LazyProduct>> : std::true_type {};
+
+// A lazy product of such a size whose evaluator is vectorized, like Matrix3d * Vector3d, keeps its packets on Arm:
+// they pay off when the operands are read from memory. On x86, GCC also reloads an operand built in place, as in
+// q.toRotationMatrix() * v, with a packet load. A lazy product with several such columns, like Matrix3d * Matrix3d,
+// keeps its packets everywhere: it is slower in scalars. A product whose coefficients are dot products, like
+// Matrix3d.transpose() * Vector3d, reduces them in scalars on Arm too, like any other reduction of that size.
+constexpr bool kScalarsForPacketAndScalarProducts = kScalarsForPacketAndScalar && EIGEN_ARCH_x86_64;
+
 // copy_using_evaluator_traits is based on assign_traits
 
 template <typename DstEvaluator, typename SrcEvaluator, typename AssignFunc, int MaxPacketSize = Dynamic>
@@ -101,15 +141,25 @@ struct copy_using_evaluator_traits {
       (OuterStride != Dynamic) && (OuterStride % InnerPacketSize == 0) &&
       (EIGEN_UNALIGNED_VECTORIZE || JointAlignment >= InnerRequiredAlignment);
   static constexpr bool MayLinearize = StorageOrdersAgree && (DstFlags & SrcFlags & LinearAccessBit);
+  static constexpr bool ScalarsForPacketAndScalar =
+      is_lazy_product<Src>::value ? kScalarsForPacketAndScalarProducts : kScalarsForPacketAndScalar;
+  static constexpr bool SmallCheapSource =
+      is_small_cheap_fixed_object(MaxSizeAtCompileTime, int(SrcEvaluator::CoeffReadCost));
+  static constexpr bool LinearInScalars = ScalarsForPacketAndScalar && SmallCheapSource &&
+                                          splits_into_packet_and_scalar<DstScalar>(SizeAtCompileTime, LinearPacketSize);
+  static constexpr bool InnerInScalars =
+      LinearInScalars || (!is_lazy_product<Src>::value &&
+                          reads_in_scalars<DstScalar>(InnerSizeAtCompileTime, InnerPacketSize, MaxSizeAtCompileTime,
+                                                      int(SrcEvaluator::CoeffReadCost)));
   static constexpr bool MayLinearVectorize =
-      MightVectorize && MayLinearize && DstHasDirectAccess &&
+      MightVectorize && MayLinearize && DstHasDirectAccess && !LinearInScalars &&
       (EIGEN_UNALIGNED_VECTORIZE || (DstAlignment >= LinearRequiredAlignment) || MaxSizeAtCompileTime == Dynamic) &&
       (MaxSizeAtCompileTime == Dynamic || MaxSizeAtCompileTime >= LinearPacketSize);
   /* If the destination isn't aligned, we have to do runtime checks and we don't unroll,
      so it's only good for large enough sizes. */
   static constexpr int InnerSizeThreshold = (EIGEN_UNALIGNED_VECTORIZE ? 1 : 3) * InnerPacketSize;
   static constexpr bool MaySliceVectorize =
-      MightVectorize && DstHasDirectAccess &&
+      MightVectorize && DstHasDirectAccess && !InnerInScalars &&
       (MaxInnerSizeAtCompileTime == Dynamic || MaxInnerSizeAtCompileTime >= InnerSizeThreshold);
   /* slice vectorization can be slow, so we only want it if the slices are big, which is
      indicated by InnerMaxSize rather than InnerSize, think of the case of a dynamic block
@@ -347,6 +397,84 @@ template <typename Kernel, int Traversal = Kernel::AssignmentTraits::Traversal,
           int Unrolling = Kernel::AssignmentTraits::Unrolling>
 struct dense_assignment_loop_impl;
 
+#if EIGEN_GCC15_FMADDSUB_BUG
+template <bool... Values>
+struct gcc15_any_of : bool_constant<!std::is_same<std::integer_sequence<bool, Values...>,
+                                                  std::integer_sequence<bool, (Values && false)...>>::value> {};
+
+// Whether an expression accesses the parts of complex coefficients through a RealView, as v *= real does. A destination
+// can also write them through real() and imag().
+template <typename Xpr, bool IsDst>
+struct accesses_complex_parts : std::false_type {};
+template <typename Xpr, bool IsDst>
+struct accesses_complex_parts<RealView<Xpr>, IsDst> : std::true_type {};
+template <typename ViewOp, typename Xpr, typename StrideType>
+struct accesses_complex_parts<CwiseUnaryView<ViewOp, Xpr, StrideType>, true>
+    : bool_constant<NumTraits<typename traits<remove_all_t<Xpr>>::Scalar>::IsComplex> {};
+template <template <typename...> class Xpr, typename... Args, bool IsDst>
+struct accesses_complex_parts<Xpr<Args...>, IsDst>
+    : gcc15_any_of<accesses_complex_parts<remove_all_t<Args>, IsDst>::value...> {};
+template <template <typename, int, int...> class Xpr, typename Arg, int Param, int... Params, bool IsDst>
+struct accesses_complex_parts<Xpr<Arg, Param, Params...>, IsDst> : accesses_complex_parts<remove_all_t<Arg>, IsDst> {};
+template <typename Xpr, int BlockRows, int BlockCols, bool InnerPanel, bool IsDst>
+struct accesses_complex_parts<Block<Xpr, BlockRows, BlockCols, InnerPanel>, IsDst>
+    : accesses_complex_parts<remove_all_t<Xpr>, IsDst> {};
+// TriangularView and SelfAdjointView.
+template <template <typename, unsigned int> class Xpr, typename Arg, unsigned int Mode, bool IsDst>
+struct accesses_complex_parts<Xpr<Arg, Mode>, IsDst> : accesses_complex_parts<remove_all_t<Arg>, IsDst> {};
+// Product and PartialReduxExpr.
+template <template <typename, typename, int> class Xpr, typename Arg1, typename Arg2, int Param, bool IsDst>
+struct accesses_complex_parts<Xpr<Arg1, Arg2, Param>, IsDst>
+    : gcc15_any_of<accesses_complex_parts<remove_all_t<Arg1>, IsDst>::value,
+                   accesses_complex_parts<remove_all_t<Arg2>, IsDst>::value> {};
+template <int Direction, typename Lhs, typename Rhs, bool IsDst>
+struct accesses_complex_parts<Concat<Direction, Lhs, Rhs>, IsDst>
+    : gcc15_any_of<accesses_complex_parts<remove_all_t<Lhs>, IsDst>::value,
+                   accesses_complex_parts<remove_all_t<Rhs>, IsDst>::value> {};
+
+// Whether to call gcc15_isolate_coeff() on each coefficient that an affected assignment stores in scalar code. For an
+// unvectorized assignment of up to 4 coefficients, that is faster than gcc15_run_without_slp(). A vectorized one needs
+// it if packets can leave over two complex coefficients, or their 4 parts: enough to share a product.
+template <typename Traits, typename Scalar>
+struct gcc15_isolates_coeffs {
+  static constexpr int PacketSize = unpacket_traits<typename Traits::PacketType>::size;
+  static constexpr int VectorizedSize =
+      Traits::Traversal == LinearVectorizedTraversal ? Traits::SizeAtCompileTime : Traits::InnerSizeAtCompileTime;
+  // Without unrolling, scalar code can store up to PacketSize - 1 coefficients before the packets and as many after
+  // them. If there are no packets, all of these are adjacent.
+  static constexpr int MaxLeftOver =
+      Traits::Unrolling == NoUnrolling ? 2 * (PacketSize - 1) : VectorizedSize % PacketSize;
+  static constexpr bool value = Traits::Vectorized
+                                    ? MaxLeftOver * (NumTraits<Scalar>::IsComplex ? 2 : 1) >= 4
+                                    : Traits::Unrolling == CompleteUnrolling && Traits::SizeAtCompileTime <= 4;
+};
+
+// Hides the coefficient x just stored, so that GCC does not combine x with a store of the same complex product to the
+// next coefficient. For std::complex, hiding the real part is enough, and a barrier on all of x would force it through
+// memory. Other complex types can have any layout.
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr void gcc15_isolate_coeff(Scalar&, std::false_type) {}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr void gcc15_isolate_coeff(Scalar& x, std::true_type) {
+  // internal::is_constant_evaluated() is always false before C++20.
+  if (__builtin_is_constant_evaluated()) return;
+  EIGEN_OPTIMIZATION_BARRIER(x)
+}
+template <typename Real>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr void gcc15_isolate_coeff(std::complex<Real>& x, std::true_type) {
+  if (__builtin_is_constant_evaluated()) return;
+  Real re = numext::real_ref(x);
+  EIGEN_OPTIMIZATION_BARRIER(re)
+  numext::real_ref(x) = re;
+}
+
+// Calls Loop::run(args...) out of line and without SLP. flatten inlines its callees, where SLP would stay on.
+template <typename Loop, typename... Args>
+EIGEN_DEVICE_FUNC EIGEN_GCC15_NO_SLP __attribute__((flatten)) constexpr void gcc15_run_without_slp(Args&&... args) {
+  Loop::run(args...);
+}
+#endif
+
 template <typename Kernel, int Traversal = Kernel::AssignmentTraits::Traversal,
           int Unrolling = Kernel::AssignmentTraits::Unrolling>
 struct dense_assignment_loop {
@@ -356,6 +484,12 @@ struct dense_assignment_loop {
     if (internal::is_constant_evaluated())
       dense_assignment_loop_impl<Kernel, Traversal == AllAtOnceTraversal ? AllAtOnceTraversal : DefaultTraversal,
                                  NoUnrolling>::run(kernel);
+    else
+#endif
+#if EIGEN_GCC15_FMADDSUB_BUG
+        EIGEN_IF_CONSTEXPR (Kernel::AffectedByGcc15Bug && !Kernel::AssignmentTraits::Vectorized &&
+                            !Kernel::IsolateCoeffs::value)
+      gcc15_run_without_slp<dense_assignment_loop_impl<Kernel, Traversal, Unrolling>>(kernel);
     else
 #endif
       dense_assignment_loop_impl<Kernel, Traversal, Unrolling>::run(kernel);
@@ -793,6 +927,13 @@ class generic_dense_assignment_kernel {
   using Scalar = typename DstEvaluatorType::Scalar;
   using AssignmentTraits = copy_using_evaluator_traits<DstEvaluatorTypeT, SrcEvaluatorTypeT, Functor>;
   using PacketType = typename AssignmentTraits::PacketType;
+#if EIGEN_GCC15_FMADDSUB_BUG
+  // Whether PR 124802 can break the scalar code of this assignment: it stores complex coefficients, or their parts.
+  static constexpr bool AffectedByGcc15Bug = NumTraits<Scalar>::IsComplex ||
+                                             accesses_complex_parts<DstXprType, true>::value ||
+                                             accesses_complex_parts<SrcXprType, false>::value;
+  using IsolateCoeffs = bool_constant<AffectedByGcc15Bug && gcc15_isolates_coeffs<AssignmentTraits, Scalar>::value>;
+#endif
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr generic_dense_assignment_kernel(DstEvaluatorType& dst,
                                                                                   const SrcEvaluatorType& src,
@@ -817,11 +958,17 @@ class generic_dense_assignment_kernel {
   /// Assign src(row,col) to dst(row,col) through the assignment functor.
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr void assignCoeff(Index row, Index col) {
     m_functor.assignCoeff(m_dst.coeffRef(row, col), m_src.coeff(row, col));
+#if EIGEN_GCC15_FMADDSUB_BUG
+    gcc15_isolate_coeff(m_dst.coeffRef(row, col), IsolateCoeffs());
+#endif
   }
 
   /// \sa assignCoeff(Index,Index)
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr void assignCoeff(Index index) {
     m_functor.assignCoeff(m_dst.coeffRef(index), m_src.coeff(index));
+#if EIGEN_GCC15_FMADDSUB_BUG
+    gcc15_isolate_coeff(m_dst.coeffRef(index), IsolateCoeffs());
+#endif
   }
 
   /// \sa assignCoeff(Index,Index)

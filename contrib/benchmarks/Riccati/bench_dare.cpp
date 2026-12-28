@@ -73,10 +73,10 @@ static void BM_DiscreteAlgebraicRiccatiSolver(benchmark::State& state) {
   const Index m = state.range(0);
   const Index n = numext::maxi(Index(1), m / 4);
   DareProblem<Scalar> p = makeProblem<Scalar>(m, n, Generalized);
-  if (LargeCost) p.Q *= Scalar(1e4);
+  EIGEN_IF_CONSTEXPR (LargeCost) p.Q *= Scalar(1e4);
   DiscreteAlgebraicRiccatiSolver<typename DareProblem<Scalar>::MatrixType> dare;
   const auto solve = [&] {
-    if (Generalized)
+    EIGEN_IF_CONSTEXPR (Generalized)
       dare.compute(p.A, p.B, p.Q, p.R, p.E, p.S);
     else
       dare.compute(p.A, p.B, p.Q, p.R);

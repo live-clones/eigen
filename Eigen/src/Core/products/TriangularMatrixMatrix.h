@@ -99,8 +99,8 @@ EIGEN_DONT_INLINE void product_triangular_matrix_matrix<
   const Index panelWidth =
       horizontal ? Index(HorizontalPanelWidth) : (std::min)(Index(SmallPanelWidth), (std::min)(kc, mc));
 
-  std::size_t sizeA = kc * mc;
-  std::size_t sizeB = kc * cols;
+  std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+  std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(cols);
 
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());
@@ -262,10 +262,10 @@ EIGEN_DONT_INLINE void product_triangular_matrix_matrix<
   Index kc = blocking.kc();                    // cache block size along the K direction
   Index mc = (std::min)(rows, blocking.mc());  // cache block size along the M direction
 
-  std::size_t sizeA = kc * mc;
+  std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
   // Room for realigning geb below to the packet's alignment requirement, clamped to EIGEN_DEFAULT_ALIGN_BYTES
   // so it always fits within fixed-size gemm_blocking_space slack (including 2048-bit SVE and wide RVV).
-  std::size_t sizeB = kc * cols + PanelAlignBytes / sizeof(Scalar);
+  std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(cols) + PanelAlignBytes / sizeof(Scalar);
 
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());
@@ -366,14 +366,15 @@ namespace internal {
 template <int Mode, bool LhsIsTriangular, typename Lhs, typename Rhs>
 struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
   template <typename Dest>
-  static void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
-    using LhsScalar = typename Lhs::Scalar;
-    using RhsScalar = typename Rhs::Scalar;
+  static EIGEN_DEVICE_FUNC void run(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
     using Scalar = typename Dest::Scalar;
 
     if (a_lhs.rows() == 0 || a_lhs.cols() == 0 || a_rhs.cols() == 0) return;
     if (is_identically_zero(alpha)) return;
     if (triangular_product_zero_scale<Mode, LhsIsTriangular>(dst, a_lhs, a_rhs, alpha)) return;
+#ifdef EIGEN_GPU_COMPILE_PHASE
+    run_coeff_based(dst, a_lhs, a_rhs, alpha);
+#else
     // Reuse GEMM's generic crossover: below it, packing costs more than a coefficient-based product.
     if (a_lhs.rows() + a_lhs.cols() + a_rhs.cols() < EIGEN_GEMM_TO_COEFFBASED_THRESHOLD) {
       constexpr bool lower = (Mode & Lower) != 0;
@@ -397,12 +398,53 @@ struct triangular_product_impl<Mode, LhsIsTriangular, Lhs, false, Rhs, false> {
       }
       return;
     }
+    run_packed(dst, a_lhs, a_rhs, alpha);
+#endif
+  }
 
+ private:
+  // The product in device code, which cannot run the packed kernel. It uses no compound assignment, because MSVC
+  // rejects that for std::complex in device code; see arch/GPU/Complex.h.
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC void run_coeff_based(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs,
+                                                const typename Dest::Scalar& alpha) {
+    using Scalar = typename Dest::Scalar;
+    constexpr bool prefix = ((Mode & Lower) != 0) == LhsIsTriangular;
+    constexpr bool implicitDiag = (Mode & (UnitDiag | ZeroDiag)) != 0;
+    const evaluator<Lhs> lhs(a_lhs);
+    const evaluator<Rhs> rhs(a_rhs);
+    const Index depth = a_lhs.cols();
+    for (Index j = 0; j < a_rhs.cols(); ++j) {
+      for (Index i = 0; i < a_lhs.rows(); ++i) {
+        const Index diagonal = LhsIsTriangular ? i : j;
+        const Index begin = prefix ? 0 : diagonal + Index(implicitDiag);
+        const Index end = prefix ? (numext::mini)(depth, diagonal + Index(!implicitDiag)) : depth;
+        Scalar sum(0);
+        for (Index k = begin; k < end; ++k) sum = sum + lhs.coeff(i, k) * rhs.coeff(k, j);
+        EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) != 0) {
+          if (diagonal < depth) sum = sum + (LhsIsTriangular ? rhs.coeff(i, j) : lhs.coeff(i, j));
+        }
+        dst.coeffRef(i, j) = dst.coeff(i, j) + alpha * sum;
+      }
+    }
+  }
+
+  template <typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
+  static void run_packed(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const typename Dest::Scalar& alpha) {
+    run_on_plain_copy(dst, [&](auto& plain) { run_packed(plain, a_lhs, a_rhs, alpha); });
+  }
+
+  template <typename Dest, std::enable_if_t<has_direct_access<Dest>::value, bool> = true>
+  static EIGEN_ALWAYS_INLINE void run_packed(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs,
+                                             const typename Dest::Scalar& alpha) {
+    using LhsScalar = typename Lhs::Scalar;
+    using RhsScalar = typename Rhs::Scalar;
+    using Scalar = typename Dest::Scalar;
     using LhsBlasTraits = internal::blas_traits<Lhs>;
-    using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhsType = outer_stride_access_t<Lhs>;
     using ActualLhsTypeCleaned = internal::remove_all_t<ActualLhsType>;
     using RhsBlasTraits = internal::blas_traits<Rhs>;
-    using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
+    using ActualRhsType = outer_stride_access_t<Rhs>;
     using ActualRhsTypeCleaned = internal::remove_all_t<ActualRhsType>;
 
     LhsScalar lhs_alpha = LhsBlasTraits::extractScalarFactor(a_lhs);

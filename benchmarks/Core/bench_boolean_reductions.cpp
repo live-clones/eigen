@@ -96,10 +96,10 @@ void BM_PacketReduction(benchmark::State& state) {
                        (Pattern == Random && (randomState >> 31) != 0);
     input[i] = Scalar(value);
   }
-  if (Pattern == FirstTrue) input[0] = Scalar(1);
-  if (Pattern == LastTrue) input[PacketSize - 1] = Scalar(1);
-  if (Pattern == FirstFalse) input[0] = Scalar(0);
-  if (Pattern == LastFalse) input[PacketSize - 1] = Scalar(0);
+  EIGEN_IF_CONSTEXPR (Pattern == FirstTrue) input[0] = Scalar(1);
+  EIGEN_IF_CONSTEXPR (Pattern == LastTrue) input[PacketSize - 1] = Scalar(1);
+  EIGEN_IF_CONSTEXPR (Pattern == FirstFalse) input[0] = Scalar(0);
+  EIGEN_IF_CONSTEXPR (Pattern == LastFalse) input[PacketSize - 1] = Scalar(0);
 
   Packet packet = internal::pload<Packet>(input);
   bool result = false;

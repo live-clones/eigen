@@ -12,6 +12,7 @@
 #include "main.h"
 #include <Eigen/QR>
 #include "solverbase.h"
+#include "qr_test_helpers.h"
 
 template <typename MatrixType>
 void qr() {
@@ -59,7 +60,7 @@ void qr() {
     Index size = rows;
     // Create a random diagonally dominant (thus invertible) matrix.
     m1 = MatrixType::Random(size, size);
-    m1.diagonal().array() += Scalar(2 * size);
+    m1.diagonal().array() += Scalar(static_cast<typename MatrixType::RealScalar>(2 * size));
     qr.compute(m1);
     MatrixType m1_inv = qr.inverse();
     m3 = m1 * MatrixType::Random(size, cols2);
@@ -82,7 +83,7 @@ void qr_invertible() {
   MatrixType m1(size, size), m2(size, size), m3(size, size);
   m1 = MatrixType::Random(size, size);
 
-  if (std::is_same<RealScalar, float>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) {
     // let's build a matrix more stable to inverse
     MatrixType a = MatrixType::Random(size, size * 2);
     m1 += a * a.adjoint();
@@ -250,6 +251,9 @@ EIGEN_DECLARE_TEST(qr_fullpivoting) {
   CALL_SUBTEST_9((qr_matrixq_in_expression<Matrix<float, Dynamic, 3, RowMajor> >(6, 3)));
   CALL_SUBTEST_9((qr_matrixq_in_expression<Matrix<std::complex<float>, 4, Dynamic> >(4, 7)));
   CALL_SUBTEST_9(qr_matrixq_in_expression<MatrixXcd>(7, 4));
+  CALL_SUBTEST_1(qr_subnormal_tests<FullPivHouseholderQR<MatrixXf>>());
+  CALL_SUBTEST_2(qr_subnormal_tests<FullPivHouseholderQR<MatrixXd>>());
+  CALL_SUBTEST_3(qr_subnormal_tests<FullPivHouseholderQR<MatrixXcd>>());
   CALL_SUBTEST_10(qr_tall_narrow_index<signed char>());
   CALL_SUBTEST_10(qr_tall_narrow_index<unsigned char>());
 }

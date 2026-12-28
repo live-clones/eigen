@@ -66,7 +66,7 @@ void complex_qz_exceptional_shift() {
         a.diagonal(-1).setConstant(phase);
         a(0, dim - 1) = corner * phase;
         for (Index j = 0; j < dim; ++j) {
-          b(j, j) = Scalar(1 << (j % 3));
+          b(j, j) = RealScalar(1 << (j % 3));
           a.col(j) *= b(j, j);
         }
         const RealScalar tolerance = RealScalar(128 * dim) * NumTraits<RealScalar>::epsilon();
@@ -291,6 +291,7 @@ void complex_qz_norm_overflow() {
 
 // maxIters bounds the steps between deflations. One step per eigenvalue cannot reduce this graded complex<float>
 // pencil, so info() must report NoConvergence. (qz_iteration_limit covers the pencils that need no or one step.)
+template <int>
 void complex_qz_no_convergence_status() {
   using cf = std::complex<float>;
   MatrixXcf a(5, 5), b(5, 5);
@@ -467,7 +468,7 @@ EIGEN_DECLARE_TEST(complex_qz) {
   CALL_SUBTEST_9((complex_qz_scaled<Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor>>()));
   CALL_SUBTEST_10((complex_qz_scaled<Matrix<std::complex<double>, Dynamic, Dynamic, RowMajor>>()));
   CALL_SUBTEST_7((complex_qz_jordan<MatrixXcf>()));
-  CALL_SUBTEST_7(complex_qz_no_convergence_status());
+  CALL_SUBTEST_7(complex_qz_no_convergence_status<0>());
   CALL_SUBTEST_7((complex_qz_sparse<MatrixXcf, SparseMatrix<std::complex<float>>>()));
   CALL_SUBTEST_8((complex_qz_sparse<MatrixXcd, SparseMatrix<std::complex<double>, ColMajor, long>>()));
   CALL_SUBTEST_8((complex_qz_sparse<MatrixXcd, SparseMatrix<std::complex<double>, RowMajor>>()));

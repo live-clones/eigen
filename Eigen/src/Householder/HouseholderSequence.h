@@ -149,6 +149,17 @@ struct hseq_real_part_type {
                       Dest::MaxRowsAtCompileTime, Dest::MaxColsAtCompileTime>;
 };
 
+// The address of the first coefficient of the storage that m views, through any stride; null if m has none.
+template <typename T, bool = has_direct_access<typename blas_traits<T>::ExtractType_>::value>
+struct hseq_storage {
+  EIGEN_DEVICE_FUNC static const typename T::Scalar* run(const T& m) { return blas_traits<T>::extract(m).data(); }
+};
+
+template <typename T>
+struct hseq_storage<T, false> {
+  EIGEN_DEVICE_FUNC static const typename T::Scalar* run(const T&) { return nullptr; }
+};
+
 }  // end namespace internal
 
 template <typename VectorsType, typename CoeffsType, int Side>
@@ -317,7 +328,14 @@ class HouseholderSequence : public EigenBase<HouseholderSequence<VectorsType, Co
     const bool vectorsInDst = vecs > 0 && dst.rows() == rows() && dst.cols() == cols() &&
                               (Side == OnTheLeft ? internal::is_same_dense(dst.leftCols(vecs), m_vectors.leftCols(vecs))
                                                  : internal::is_same_dense(dst.topRows(vecs), m_vectors.topRows(vecs)));
-    if (vectorsInDst && (Side == OnTheRight || m_shift == 0)) {
+    // Whether the vectors are another view of dst, such as its transpose, whose coefficients are overwritten before
+    // they are read. This detects views that start at the same coefficient as dst, whatever their strides, not every
+    // overlap. It also misses a block of a conjugated view, such as w.adjoint().leftCols(c) for complex scalars,
+    // because blas_traits does not look through it; w.topRows(c).adjoint() is detected.
+    const Scalar* dstData = internal::hseq_storage<Dest>::run(dst);
+    const bool vectorsAliasDst = vecs > 0 && !vectorsInDst && dstData != nullptr &&
+                                 dstData == internal::hseq_storage<internal::remove_all_t<VectorsType>>::run(m_vectors);
+    if (vectorsAliasDst || (vectorsInDst && (Side == OnTheRight || m_shift == 0))) {
       // With no shift, step k of the in-place loop updates column k, which holds reflector k. The in-place loop
       // also takes the reflectors from columns, and a sequence on the right stores them in rows.
       typename Dest::PlainObject tmp;

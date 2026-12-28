@@ -304,6 +304,85 @@ void test_sparselu_narrow_index() {
 #endif
 }
 
+// The factor stores positions in its arrays (the column pointers of lusup, lsub and ucol) as StorageIndex, whereas the
+// arrays are sized in Index. The symmetric arrowhead matrix with a dense first row and column fills in completely in
+// natural order, about n^2 / 2 entries in L and in U, and 32767 is the largest position that short can store. The
+// positions wrapped, and the factorization then read and wrote outside the arrays.
+template <int>
+void test_sparselu_factor_entry_count() {
+  using SpMat = SparseMatrix<double, ColMajor, short>;
+  using Solver = SparseLU<SpMat, NaturalOrdering<short>>;
+  const auto arrowhead = [](Index n) {
+    std::vector<Triplet<double, Index>> triplets;
+    for (Index j = 0; j < n; ++j) {
+      triplets.emplace_back(j, j, double(n + 4));
+      if (j > 0) {
+        triplets.emplace_back(0, j, 1.0);
+        triplets.emplace_back(j, 0, 1.0);
+      }
+    }
+    SpMat A(n, n);
+    A.setFromTriplets(triplets.begin(), triplets.end());
+    return A;
+  };
+  // The backward error of the solve is a few n eps |A| |x| for these diagonally dominant matrices.
+  const auto solves = [&](const Solver& solver, const SpMat& A) {
+    const Index n = A.rows();
+    const VectorXd b = A * VectorXd::LinSpaced(n, 1.0, 2.0);
+    const VectorXd x = solver.solve(b);
+    return solver.info() == Success && x.allFinite() &&
+           (A * x - b).norm() <= 16 * double(n) * NumTraits<double>::epsilon() * A.norm() * x.norm();
+  };
+
+  const SpMat small = arrowhead(150);
+  Solver solver(small);
+  VERIFY(solves(solver, small));
+  // The arrays cannot grow past the largest position: the factorization fails and says so. For n = 300 the initial
+  // length estimate min(fill * (nnz + 1) / n, n) n is below 32767, and the arrays grow to the limit. For n = 600 the
+  // estimate is 59 * 600 = 35400, and memInit() has to cap it.
+  for (const Index n : {Index(300), Index(600)}) {
+    solver.compute(arrowhead(n));
+    VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+    VERIFY(solver.lastErrorMessage().find("UNABLE TO EXPAND MEMORY") != std::string::npos);
+    // The solver recovers.
+    solver.compute(small);
+    VERIFY(solves(solver, small));
+  }
+}
+
+// The number of entries of U, nnzU(), includes the triangular blocks of the supernodes, which the factor stores with L,
+// and can exceed StorageIndex while every array of the factor fits. Here the dense upper triangle of the 256 x 256
+// matrix has 32896 entries. Every column is its own supernode, so L has 2 n - 1 = 511 entries and U holds the 32640
+// above the diagonal in its sparse part, below the 32767 that short counts, while the 256 diagonal entries live in the
+// supernodes. The map of U was given the count of all entries, which StorageIndex cannot hold.
+template <int>
+void test_sparselu_unnumbered_u_entries() {
+  using SpMat = SparseMatrix<double, ColMajor, short>;
+  using Solver = SparseLU<SpMat, NaturalOrdering<short>>;
+  const auto matrix = [](Index n) {
+    std::vector<Triplet<double, Index>> triplets;
+    for (Index i = 0; i < n; ++i) {
+      triplets.emplace_back(i, i, 4.0);
+      if (i + 1 < n) triplets.emplace_back(i + 1, i, 1.0);
+      if (i > 0) triplets.emplace_back(0, i, 1.0);
+    }
+    SpMat A(n, n);
+    A.setFromTriplets(triplets.begin(), triplets.end());
+    return A;
+  };
+  const Index n = 256;
+  const SpMat A = matrix(n);
+  Solver solver(A);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  VERIFY_IS_EQUAL(solver.nnzL(), 2 * n - 1);
+  VERIFY_IS_EQUAL(solver.nnzU(), n * (n + 1) / 2);
+  VERIFY(solver.nnzU() > Index(NumTraits<short>::highest()));
+  const VectorXd b = A * VectorXd::LinSpaced(n, 1.0, 2.0);
+  const VectorXd x = solver.solve(b);
+  VERIFY(x.allFinite());
+  VERIFY((A * x - b).norm() <= 16 * double(n) * NumTraits<double>::epsilon() * A.norm() * x.norm());
+}
+
 // memXpand() empties the array it fails to expand. column_dfs() ignored that failure for lsub, the row indices of L,
 // and went on reading and writing them.
 void test_sparselu_failed_lsub_expansion() {
@@ -366,6 +445,45 @@ void test_sparselu_etree_index_limit() {
   VERIFY_IS_EQUAL(post, IndexVector::LinSpaced(Index(n) + 1, StorageIndex(0), n));
 }
 
+// Row-major dense destinations, and row-major sparse right-hand sides, whose solution is first stored row-major.
+template <typename T>
+void test_sparselu_rowmajor_solve() {
+  using ColSparse = SparseMatrix<T, ColMajor>;
+  using RowSparse = SparseMatrix<T, RowMajor>;
+  using ColDense = Matrix<T, Dynamic, Dynamic, ColMajor>;
+  using RowDense = Matrix<T, Dynamic, Dynamic, RowMajor>;
+
+  const Index n = 20, nrhs = 6;
+  ColDense dA = ColDense::Random(n, n);
+  dA.diagonal().array() += T(typename NumTraits<T>::Real(2 * n));
+  const ColSparse A = dA.sparseView();
+  SparseLU<ColSparse> lu(A);
+  VERIFY_IS_EQUAL(lu.info(), Success);
+
+  const ColDense B = ColDense::Random(n, nrhs);
+  const RowDense rowB = B;
+  const ColDense X = lu.solve(B);
+  RowDense rowX = lu.solve(rowB);
+  VERIFY_IS_APPROX(rowX, X);
+  // In place.
+  rowX = rowB;
+  rowX = lu.solve(rowX);
+  VERIFY_IS_APPROX(rowX, X);
+
+  const ColDense Xt = lu.transpose().solve(B);
+  rowX = lu.transpose().solve(rowB);
+  VERIFY_IS_APPROX(rowX, Xt);
+  const ColDense Xa = lu.adjoint().solve(B);
+  rowX = lu.adjoint().solve(rowB);
+  VERIFY_IS_APPROX(rowX, Xa);
+
+  const RowSparse sparseB = B.sparseView();
+  const ColSparse colSparseX = lu.solve(sparseB);
+  VERIFY_IS_APPROX(ColDense(colSparseX), X);
+  const RowSparse rowSparseX = lu.solve(sparseB);
+  VERIFY_IS_APPROX(ColDense(rowSparseX), X);
+}
+
 EIGEN_DECLARE_TEST(sparselu) {
   CALL_SUBTEST_10(test_sparselu_info_after_analyze<double>());
   CALL_SUBTEST_1(test_sparselu_T<float>());
@@ -378,6 +496,8 @@ EIGEN_DECLARE_TEST(sparselu) {
   CALL_SUBTEST_4(test_sparselu_determinants<std::complex<double> >());
   CALL_SUBTEST_5(test_sparselu_rowmajor_compressed_input<float>());
   CALL_SUBTEST_6(test_sparselu_rowmajor_compressed_input<double>());
+  CALL_SUBTEST_5(test_sparselu_rowmajor_solve<float>());
+  CALL_SUBTEST_6(test_sparselu_rowmajor_solve<std::complex<double>>());
   CALL_SUBTEST_7(test_sparselu_colmajor_uncompressed_input<float>());
   CALL_SUBTEST_8(test_sparselu_colmajor_uncompressed_input<double>());
   CALL_SUBTEST_9(test_sparselu_clear_error_state<float>());
@@ -386,6 +506,8 @@ EIGEN_DECLARE_TEST(sparselu) {
   CALL_SUBTEST_10(test_sparselu_tiny_fill_estimate<double>());
   CALL_SUBTEST_10(test_sparselu_narrow_index<double>());
   CALL_SUBTEST_10(test_sparselu_failed_lsub_expansion());
+  CALL_SUBTEST_10(test_sparselu_factor_entry_count<0>());
+  CALL_SUBTEST_10(test_sparselu_unnumbered_u_entries<0>());
   CALL_SUBTEST_10(test_sparselu_etree_index_limit<short>());
   // The scaled column leads a supernode (0) or lies inside one (1); COLAMD is free to move it.
   for (Index scaledColumn = 0; scaledColumn < 2; ++scaledColumn) {

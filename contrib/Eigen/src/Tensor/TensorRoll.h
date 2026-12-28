@@ -106,19 +106,7 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
 
     // Compute strides
     m_dimensions = m_impl.dimensions();
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_strides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
-        m_strides[i] = m_strides[i - 1] * m_dimensions[i - 1];
-        if (m_strides[i] > 0) m_fast_strides[i] = IndexDivisor(m_strides[i]);
-      }
-    } else {
-      m_strides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_strides[i] = m_strides[i + 1] * m_dimensions[i + 1];
-        if (m_strides[i] > 0) m_fast_strides[i] = IndexDivisor(m_strides[i]);
-      }
-    }
+    m_strides = internal::strides<Layout>(m_dimensions, m_fast_strides);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -146,9 +134,10 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
     }
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, NumDims> rollCoords(array<Index, NumDims> const& coords) const {
-    array<Index, NumDims> rolledCoords;
-    for (int id = 0; id < NumDims; id++) {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, static_cast<std::size_t>(NumDims)> rollCoords(
+      array<Index, static_cast<std::size_t>(NumDims)> const& coords) const {
+    array<Index, static_cast<std::size_t>(NumDims)> rolledCoords;
+    for (std::size_t id = 0; id < NumDims; id++) {
       eigen_assert(coords[id] < m_dimensions[id]);
       rolledCoords[id] = roll(coords[id], m_rolls[id], m_dimensions[id]);
     }
@@ -160,7 +149,8 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
     Index rolledIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         Index idx = index / m_fast_strides[i];
         index -= idx * m_strides[i];
         rolledIndex += roll(idx, m_rolls[i], m_dimensions[i]) * m_strides[i];
@@ -168,7 +158,7 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
       rolledIndex += roll(index, m_rolls[0], m_dimensions[0]);
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         Index idx = index / m_fast_strides[i];
         index -= idx * m_strides[i];
         rolledIndex += roll(idx, m_rolls[i], m_dimensions[i]) * m_strides[i];
@@ -202,7 +192,7 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
 
     // Slow path: the packet straddles a slice boundary on either side.
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {
       values[i] = coeff(index + i);
@@ -227,17 +217,17 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
     static const bool is_col_major = static_cast<int>(Layout) == static_cast<int>(ColMajor);
 
     // Compute spatial coordinates for the first block element.
-    array<Index, NumDims> coords;
+    array<Index, static_cast<std::size_t>(NumDims)> coords;
     extract_coordinates(desc.offset(), coords);
-    array<Index, NumDims> initial_coords = coords;
+    array<Index, static_cast<std::size_t>(NumDims)> initial_coords = coords;
     Index offset = 0;  // Offset in the output block buffer.
 
     // Initialize output block iterator state. Dimensions in this array are
     // always in inner_most -> outer_most order (col major layout).
-    array<BlockIteratorState, NumDims> it;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = is_col_major ? i : NumDims - 1 - i;
-      it[i].size = desc.dimension(dim);
+    array<BlockIteratorState, static_cast<std::size_t>(NumDims)> it;
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const std::size_t dim = is_col_major ? i : NumDims - 1 - i;
+      it[i].size = desc.dimensions()[dim];
       it[i].stride = i == 0 ? 1 : (it[i - 1].size * it[i - 1].stride);
       it[i].span = it[i].stride * (it[i].size - 1);
       it[i].count = 0;
@@ -264,15 +254,16 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
       EIGEN_IF_CONSTEXPR (NumDims == 1) break;  // For the 1d tensor we need to generate only one inner-most dimension.
 
       // Update offset.
-      for (i = 1; i < NumDims; ++i) {
-        if (++it[i].count < it[i].size) {
-          offset += it[i].stride;
-          coords[is_col_major ? i : NumDims - 1 - i]++;
+      for (std::size_t axis = 1; axis < NumDims; ++axis) {
+        const std::size_t dim = is_col_major ? axis : NumDims - 1 - axis;
+        if (++it[axis].count < it[axis].size) {
+          offset += it[axis].stride;
+          coords[dim]++;
           break;
         }
-        if (i != NumDims - 1) it[i].count = 0;
-        coords[is_col_major ? i : NumDims - 1 - i] = initial_coords[is_col_major ? i : NumDims - 1 - i];
-        offset -= it[i].span;
+        if (axis + 1 != NumDims) it[axis].count = 0;
+        coords[dim] = initial_coords[dim];
+        offset -= it[axis].span;
       }
     }
 
@@ -294,22 +285,24 @@ struct TensorEvaluator<const TensorRollOp<RollDimensions, ArgType>, Device> {
 
  protected:
   Dimensions m_dimensions;
-  array<Index, NumDims> m_strides;
-  array<IndexDivisor, NumDims> m_fast_strides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_strides;
+  array<IndexDivisor, static_cast<std::size_t>(NumDims)> m_fast_strides;
   TensorEvaluator<ArgType, Device> m_impl;
   RollDimensions m_rolls;
   const Device EIGEN_DEVICE_REF m_device;
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void extract_coordinates(Index index, array<Index, NumDims>& coords) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void extract_coordinates(
+      Index index, array<Index, static_cast<std::size_t>(NumDims)>& coords) const {
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_fast_strides[i];
         index -= idx * m_strides[i];
         coords[i] = idx;
       }
       coords[0] = index;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_fast_strides[i];
         index -= idx * m_strides[i];
         coords[i] = idx;
@@ -365,7 +358,8 @@ struct TensorEvaluator<TensorRollOp<RollDimensions, ArgType>, Device>
   template <int StoreMode>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void writePacket(Index index, const PacketReturnType& x) const {
     eigen_assert(index + PacketSize - 1 < dimensions().TotalSize());
-    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment) CoeffReturnType values[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
+    CoeffReturnType values[static_cast<std::size_t>(PacketSize)];
     internal::pstore<CoeffReturnType, PacketReturnType>(values, x);
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < PacketSize; ++i) {
@@ -384,7 +378,7 @@ struct TensorEvaluator<TensorRollOp<RollDimensions, ArgType>, Device>
     const ScalarNoConst* block_buffer = block.data();
     void* mem = nullptr;
     if (block_buffer == nullptr) {
-      mem = this->m_device.allocate(desc.size() * sizeof(Scalar));
+      mem = this->m_device.allocate(internal::allocation_bytes<Scalar>(desc.size()));
       ScalarNoConst* buf = static_cast<ScalarNoConst*>(mem);
 
       using TensorBlockAssignment =
@@ -395,7 +389,7 @@ struct TensorEvaluator<TensorRollOp<RollDimensions, ArgType>, Device>
     }
 
     // Output coordinates of the block's corner.
-    array<Index, NumDims> coords;
+    array<Index, static_cast<std::size_t>(NumDims)> coords;
     this->extract_coordinates(desc.offset(), coords);
 
     // On each dimension the output range [o, o + e) maps to the input range
@@ -405,11 +399,11 @@ struct TensorEvaluator<TensorRollOp<RollDimensions, ArgType>, Device>
       Index input_start;
       Index length;
     };
-    Segment segments[NumDims][2];
-    int num_segments[NumDims];
-    for (int i = 0; i < NumDims; ++i) {
+    Segment segments[static_cast<std::size_t>(NumDims)][2];
+    int num_segments[static_cast<std::size_t>(NumDims)];
+    for (std::size_t i = 0; i < NumDims; ++i) {
       const Index n = this->m_dimensions[i];
-      const Index e = desc.dimension(i);
+      const Index e = desc.dimensions()[i];
       const Index start = this->roll(coords[i], this->m_rolls[i], n);
       if (start + e <= n) {
         segments[i][0] = {0, start, e};
@@ -429,12 +423,12 @@ struct TensorEvaluator<TensorRollOp<RollDimensions, ArgType>, Device>
 
     // Copy every wrap-around piece (the cartesian product of the per-dim
     // segments) into its destination box.
-    int seg_index[NumDims] = {0};
+    int seg_index[static_cast<std::size_t>(NumDims)] = {0};
     for (;;) {
       DSizes<Index, NumDims> piece_dims;
       Index src_offset = 0;
       Index dst_offset = 0;
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         const Segment& seg = segments[i][seg_index[i]];
         piece_dims[i] = seg.length;
         src_offset += seg.block_start * block_strides[i];

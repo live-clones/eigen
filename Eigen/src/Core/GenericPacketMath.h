@@ -74,6 +74,7 @@ struct default_packet_traits {
     HasSqrt = 0,
     HasRsqrt = 0,
     HasCbrt = 0,
+    HasRcbrt = 0,
     HasExp = 0,
     HasExpm1 = 0,
     HasLog = 0,
@@ -358,7 +359,8 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void pbarrier(eigen_packet_wrapper<T, uniq
 /** \internal \returns a + b (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet padd(const Packet& a, const Packet& b) {
-  return a + b;
+  using Result = integer_result_t<Packet, decltype(a + b)>;
+  return static_cast<Result>(a + b);
 }
 // Bool arithmetic is specialized to avoid compiler warnings. Bitwise operations are intentional to keep scalar
 // evaluator loops branch-free.
@@ -378,7 +380,8 @@ EIGEN_DEVICE_FUNC inline std::enable_if_t<unpacket_traits<Packet>::masked_fpops_
 /** \internal \returns a - b (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet psub(const Packet& a, const Packet& b) {
-  return a - b;
+  using Result = integer_result_t<Packet, decltype(a - b)>;
+  return static_cast<Result>(a - b);
 }
 
 /** \internal \returns -a (coeff-wise) */
@@ -402,7 +405,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pconj(const Packet& a) {
 /** \internal \returns a * b (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet pmul(const Packet& a, const Packet& b) {
-  return internal::mul(a, b);
+  return internal::mul_as<Packet>(a, b);
 }
 template <>
 EIGEN_DEVICE_FUNC inline bool pmul(const bool& a, const bool& b) {
@@ -447,18 +450,19 @@ struct ptrue_impl<bool, void> {
 /** \internal \returns one bits. */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet ptrue(const Packet& a) {
-  if (is_scalar<Packet>::value || std::is_same<Packet, bool>::value) {
+  EIGEN_IF_CONSTEXPR (is_scalar<Packet>::value || std::is_same<Packet, bool>::value) {
     // Scalar and boolean "masks" hold the value one, which is a legal value class; delegating
     // to ptrue_impl (and its specializations) is safe here.
     return ptrue_impl<Packet>::run(a);
+  } else {
+    Packet b;
+    memset(static_cast<void*>(&b), 0xff, sizeof(Packet));
+    // Every backend stores integer packets in integer vector types, which the poison folding does not affect.
+    EIGEN_IF_CONSTEXPR (!NumTraits<typename unpacket_traits<Packet>::type>::IsInteger) {
+      EIGEN_FAST_MATH_CONSTANT_BARRIER(b);
+    }
+    return b;
   }
-  Packet b;
-  memset(static_cast<void*>(&b), 0xff, sizeof(Packet));
-  // Every backend stores integer packets in integer vector types, which the poison folding does not affect.
-  EIGEN_IF_CONSTEXPR (!NumTraits<typename unpacket_traits<Packet>::type>::IsInteger) {
-    EIGEN_FAST_MATH_CONSTANT_BARRIER(b);
-  }
-  return b;
 }
 
 // In the general packet case, memset to zero.
@@ -501,7 +505,10 @@ struct bit_xor {
 
 template <typename T>
 struct bit_not {
-  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE T operator()(const T& a) const { return ~a; }
+  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE T operator()(const T& a) const {
+    using Result = integer_result_t<T, decltype(~a)>;
+    return static_cast<Result>(~a);
+  }
 };
 
 template <>
@@ -847,7 +854,8 @@ EIGEN_DEVICE_FUNC inline Packet pload_partial(const typename unpacket_traits<Pac
   const Index packet_size = unpacket_traits<Packet>::size;
   eigen_assert(n + offset <= packet_size && "number of elements plus offset will read past end of packet");
   using Scalar = typename unpacket_traits<Packet>::type;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[packet_size] = {Scalar(0)};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar elements[static_cast<std::size_t>(packet_size)] = {Scalar(0)};
   for (Index i = offset; i < numext::mini(n + offset, packet_size); i++) {
     elements[i] = from[i - offset];
   }
@@ -868,7 +876,8 @@ EIGEN_DEVICE_FUNC inline Packet ploadu_partial(const typename unpacket_traits<Pa
   const Index packet_size = unpacket_traits<Packet>::size;
   eigen_assert(n + offset <= packet_size && "number of elements plus offset will read past end of packet");
   using Scalar = typename unpacket_traits<Packet>::type;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[packet_size] = {Scalar(0)};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar elements[static_cast<std::size_t>(packet_size)] = {Scalar(0)};
   for (Index i = offset; i < numext::mini(n + offset, packet_size); i++) {
     elements[i] = from[i - offset];
   }
@@ -887,6 +896,14 @@ EIGEN_DEVICE_FUNC inline std::enable_if_t<unpacket_traits<Packet>::masked_load_a
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet pset1(const typename unpacket_traits<Packet>::type& a) {
   return a;
+}
+
+/** \internal \returns pset1<Packet>(a), for a scalar \a a that was just computed. GCC stores a computed complex<double>
+ * as two reals, and the load of both in pset1 cannot be forwarded from those stores; specializations avoid the load.
+ * Use pset1 for a scalar already in memory, where the load is faster. */
+template <typename Packet>
+EIGEN_DEVICE_FUNC inline Packet pset1_computed(const typename unpacket_traits<Packet>::type& a) {
+  return pset1<Packet>(a);
 }
 
 /** \internal \returns a packet with constant coefficients set from bits */
@@ -1086,18 +1103,19 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet plset(const typename unpacket_trait
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet peven_mask(const Packet& /*a*/) {
   using Scalar = typename unpacket_traits<Packet>::type;
-  if (is_scalar<Packet>::value) {
+  EIGEN_IF_CONSTEXPR (is_scalar<Packet>::value) {
     // The scalar "mask" is numeric: true is represented by the value one.
     return pset1<Packet>(Scalar(1));
+  } else {
+    const size_t n = unpacket_traits<Packet>::size;
+    Packet b;
+    char* bytes = reinterpret_cast<char*>(&b);
+    for (size_t i = 0; i < n; ++i) {
+      memset(bytes + i * sizeof(Scalar), ((i & 1) == 0 ? 0xff : 0), sizeof(Scalar));
+    }
+    EIGEN_FAST_MATH_CONSTANT_BARRIER(b);
+    return b;
   }
-  const size_t n = unpacket_traits<Packet>::size;
-  Packet b;
-  char* bytes = reinterpret_cast<char*>(&b);
-  for (size_t i = 0; i < n; ++i) {
-    memset(bytes + i * sizeof(Scalar), ((i & 1) == 0 ? 0xff : 0), sizeof(Scalar));
-  }
-  EIGEN_FAST_MATH_CONSTANT_BARRIER(b);
-  return b;
 }
 
 /** \internal copy the packet \a from to \a *to, \a to must be properly aligned */
@@ -1113,7 +1131,7 @@ template <typename Scalar, typename Packet>
 EIGEN_DEVICE_FUNC inline void pstore_partial(Scalar* to, const Packet& from, const Index n, const Index offset = 0) {
   const Index packet_size = unpacket_traits<Packet>::size;
   eigen_assert(n + offset <= packet_size && "number of elements plus offset will write past end of packet");
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[packet_size];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[static_cast<std::size_t>(packet_size)];
   pstore<Scalar>(elements, from);
   for (Index i = 0; i < numext::mini(n, packet_size - offset); i++) {
     to[i] = elements[i + offset];
@@ -1131,7 +1149,7 @@ template <typename Scalar, typename Packet>
 EIGEN_DEVICE_FUNC inline void pstoreu_partial(Scalar* to, const Packet& from, const Index n, const Index offset = 0) {
   const Index packet_size = unpacket_traits<Packet>::size;
   eigen_assert(n + offset <= packet_size && "number of elements plus offset will write past end of packet");
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[packet_size];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[static_cast<std::size_t>(packet_size)];
   pstore<Scalar>(elements, from);
   for (Index i = 0; i < numext::mini(n, packet_size - offset); i++) {
     to[i] = elements[i + offset];
@@ -1154,7 +1172,8 @@ EIGEN_DEVICE_FUNC inline Packet pgather(const Scalar* from, Index /*stride*/) {
 template <typename Scalar, typename Packet>
 EIGEN_DEVICE_FUNC inline Packet pgather_partial(const Scalar* from, Index stride, const Index n) {
   const Index packet_size = unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[packet_size] = {Scalar(0)};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar elements[static_cast<std::size_t>(packet_size)] = {Scalar(0)};
   for (Index i = 0; i < numext::mini(n, packet_size); i++) {
     elements[i] = from[i * stride];
   }
@@ -1170,7 +1189,7 @@ EIGEN_DEVICE_FUNC inline void pscatter(Scalar* to, const Packet& from, Index /*s
 template <typename Scalar, typename Packet>
 EIGEN_DEVICE_FUNC inline void pscatter_partial(Scalar* to, const Packet& from, Index stride, const Index n) {
   const Index packet_size = unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[packet_size];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar elements[static_cast<std::size_t>(packet_size)];
   pstore<Scalar>(elements, from);
   for (Index i = 0; i < numext::mini(n, packet_size); i++) {
     to[i * stride] = elements[i];
@@ -1624,7 +1643,7 @@ struct predux_count_impl<Packet, true> {
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Index run(const Packet& a) {
     using Scalar = typename unpacket_traits<Packet>::type;
     constexpr int PacketSize = unpacket_traits<Packet>::size;
-    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar values[PacketSize];
+    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar values[static_cast<std::size_t>(PacketSize)];
     pstoreu<Scalar>(values, a);
     Index result = 0;
     for (int i = 0; i < PacketSize; ++i) result += values[i] ? 1 : 0;
@@ -1878,7 +1897,7 @@ inline std::complex<double> pmul(const std::complex<double>& a, const std::compl
  ***************************************************************************/
 template <typename Packet, int N = unpacket_traits<Packet>::size>
 struct PacketBlock {
-  Packet packet[N];
+  Packet packet[static_cast<std::size_t>(N)];
 };
 
 template <typename Packet, int size = 1>
@@ -1897,6 +1916,12 @@ EIGEN_DEVICE_FUNC inline Packet preciprocal(const Packet& a) {
 template <typename Packet>
 EIGEN_DECLARE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prsqrt(const Packet& a) {
   return preciprocal<Packet>(psqrt(a));
+}
+
+/** \internal \returns the reciprocal cube-root of \a a (coeff-wise) */
+template <typename Packet>
+EIGEN_DECLARE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prcbrt(const Packet& a) {
+  return preciprocal<Packet>(pcbrt(a));
 }
 
 template <typename Packet, bool IsScalar = is_scalar<Packet>::value,
@@ -1996,7 +2021,7 @@ EIGEN_DEVICE_FUNC inline Packet ploaduSegment(const typename unpacket_traits<Pac
   using Scalar = typename unpacket_traits<Packet>::type;
   constexpr Index PacketSize = unpacket_traits<Packet>::size;
   eigen_assert((begin >= 0 && count >= 0 && begin + count <= PacketSize) && "invalid range");
-  Scalar aux[PacketSize] = {};
+  Scalar aux[static_cast<std::size_t>(PacketSize)] = {};
   for (Index k = begin; k < begin + count; k++) {
     aux[k] = from[k];
   }
@@ -2018,7 +2043,7 @@ template <typename Scalar, typename Packet>
 EIGEN_DEVICE_FUNC inline void pstoreuSegment(Scalar* to, const Packet& from, Index begin, Index count) {
   constexpr Index PacketSize = unpacket_traits<Packet>::size;
   eigen_assert((begin >= 0 && count >= 0 && begin + count <= PacketSize) && "invalid range");
-  Scalar aux[PacketSize];
+  Scalar aux[static_cast<std::size_t>(PacketSize)];
   pstoreu<Scalar, Packet>(aux, from);
   for (Index k = begin; k < begin + count; k++) {
     to[k] = aux[k];

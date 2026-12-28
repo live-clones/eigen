@@ -776,23 +776,24 @@ template <int Options>
 void test_block_sparse_resize_bad_alloc() {
 #ifdef EIGEN_EXCEPTIONS
   // The guard is on bytes against std::ptrdiff_t: a narrower Index cannot form a size it refuses.
-  if (sizeof(Index) < sizeof(std::ptrdiff_t)) return;
-  using BSM = BlockSparseMatrix<double, Options, 2, 2>;
-  const Index huge = NumTraits<Index>::highest() / Index(sizeof(typename BSM::StorageIndex));
-  BSM A(3, 3);
-  A.setIdentity();
-  VERIFY(throws_bad_alloc([&] { A.resize(BSM::IsRowMajor ? huge : 2, BSM::IsRowMajor ? 2 : huge); }));
-  VERIFY_IS_EQUAL(A.blockRows(), 3);
-  VERIFY_IS_EQUAL(A.blockCols(), 3);
-  VERIFY_IS_EQUAL(A.nonZeroBlocks(), 0);
-  VERIFY_IS_EQUAL(MatrixXd(A.toSparse()), MatrixXd(MatrixXd::Zero(6, 6)));
-  // The matrix remains usable.
-  A.setIdentity();
-  VERIFY_IS_EQUAL(MatrixXd(A.toSparse()), MatrixXd(MatrixXd::Identity(6, 6)));
-  A.resize(2, 4);
-  VERIFY_IS_EQUAL(A.blockRows(), 2);
-  VERIFY_IS_EQUAL(A.blockCols(), 4);
-  VERIFY_IS_EQUAL(A.nonZeroBlocks(), 0);
+  EIGEN_IF_CONSTEXPR (sizeof(Index) >= sizeof(std::ptrdiff_t)) {
+    using BSM = BlockSparseMatrix<double, Options, 2, 2>;
+    const Index huge = NumTraits<Index>::highest() / Index(sizeof(typename BSM::StorageIndex));
+    BSM A(3, 3);
+    A.setIdentity();
+    VERIFY(throws_bad_alloc([&] { A.resize(BSM::IsRowMajor ? huge : 2, BSM::IsRowMajor ? 2 : huge); }));
+    VERIFY_IS_EQUAL(A.blockRows(), 3);
+    VERIFY_IS_EQUAL(A.blockCols(), 3);
+    VERIFY_IS_EQUAL(A.nonZeroBlocks(), 0);
+    VERIFY_IS_EQUAL(MatrixXd(A.toSparse()), MatrixXd(MatrixXd::Zero(6, 6)));
+    // The matrix remains usable.
+    A.setIdentity();
+    VERIFY_IS_EQUAL(MatrixXd(A.toSparse()), MatrixXd(MatrixXd::Identity(6, 6)));
+    A.resize(2, 4);
+    VERIFY_IS_EQUAL(A.blockRows(), 2);
+    VERIFY_IS_EQUAL(A.blockCols(), 4);
+    VERIFY_IS_EQUAL(A.nonZeroBlocks(), 0);
+  }
 #endif
 }
 

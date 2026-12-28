@@ -44,11 +44,11 @@ void verify_euler(const EulerAngles<Scalar, EulerSystem>& e) {
   Scalar precision = test_precision<Scalar>() / longitudeRadius;
 
   Scalar betaRangeStart, betaRangeEnd;
-  if (EulerSystem::IsTaitBryan) {
+  EIGEN_IF_CONSTEXPR (EulerSystem::IsTaitBryan) {
     betaRangeStart = -HALF_PI;
     betaRangeEnd = HALF_PI;
   } else {
-    if (!EulerSystem::IsBetaOpposite) {
+    EIGEN_IF_CONSTEXPR (!EulerSystem::IsBetaOpposite) {
       betaRangeStart = 0;
       betaRangeEnd = PI;
     } else {
@@ -289,9 +289,9 @@ void eulerangles_gimbal_lock_reproducer() {
 template <typename Scalar>
 void eulerangles_data_constructor() {
   using EulerAnglesType = EulerAngles<Scalar, EulerSystemXYZ>;
-  const auto alpha = Scalar{123.4567};
-  const auto beta = Scalar{-98.7654};
-  const auto gamma = Scalar{4856.2954};
+  const auto alpha = Scalar(123.4567);
+  const auto beta = Scalar(-98.7654);
+  const auto gamma = Scalar(4856.2954);
   const Scalar data[]{alpha, beta, gamma};
   const EulerAnglesType e(data);
   VERIFY_IS_APPROX(e.alpha(), alpha);

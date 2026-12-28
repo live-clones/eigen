@@ -40,7 +40,7 @@ EIGEN_DONT_INLINE Index mask_count(const Scalar* mask) {
 template <typename Scalar, typename Packet>
 void verify_mask_reduction_impl() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
-  Scalar mask[packet_size];
+  Scalar mask[static_cast<std::size_t>(packet_size)];
 
   std::memset(static_cast<void*>(mask), 0, sizeof(mask));
   VERIFY(!(mask_any<Scalar, Packet>(mask)));
@@ -72,7 +72,7 @@ void verify_16bit_reductions() {
   using Bits = Eigen::numext::uint16_t;
   static_assert(sizeof(Scalar) == sizeof(Bits), "requires 16-bit scalars");
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
-  Scalar values[packet_size];
+  Scalar values[static_cast<std::size_t>(packet_size)];
   for (unsigned int bits = 0; bits < 65536; ++bits) {
     for (int lane = 0; lane < packet_size; ++lane) {
       for (int i = 0; i < packet_size; ++i) {
@@ -100,7 +100,7 @@ void verify_low_bit_mask_any_ftz() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
   using Bits = typename Eigen::numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
   const Bits true_bits = 1;
-  Scalar mask[packet_size];
+  Scalar mask[static_cast<std::size_t>(packet_size)];
   std::memset(static_cast<void*>(mask), 0, sizeof(mask));
   VERIFY(!(mask_any<Scalar, Packet>(mask)));
   for (int lane = 0; lane < packet_size; ++lane) {
@@ -125,7 +125,7 @@ EIGEN_DONT_INLINE void reduce_minmax(const Scalar* input, Scalar* output) {
 template <typename Scalar, typename Packet>
 void verify_minmax_reduction() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
-  Scalar input[packet_size];
+  Scalar input[static_cast<std::size_t>(packet_size)];
   for (int i = 0; i < packet_size; ++i) {
     input[i] = Scalar(i + 1);
   }
@@ -153,7 +153,8 @@ void verify_minmax_nan_propagation() {
   using Bits = typename Binary::Bits;
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
   volatile Bits nan_bits = Binary::kExponentMask | (Binary::kExponentUnit >> 1);
-  Scalar a[packet_size], b[packet_size], min_output[packet_size], max_output[packet_size];
+  Scalar a[static_cast<std::size_t>(packet_size)], b[static_cast<std::size_t>(packet_size)],
+      min_output[static_cast<std::size_t>(packet_size)], max_output[static_cast<std::size_t>(packet_size)];
   for (int i = 0; i < packet_size; ++i) {
     a[i] = Scalar(i + 1);
     b[i] = Scalar(packet_size - i);
@@ -234,7 +235,7 @@ void verify_binary_sign_fastmath() {
                           sign | infinity,
                           nan,
                           sign | nan};
-  Scalar input[count], output[count];
+  Scalar input[static_cast<std::size_t>(count)], output[static_cast<std::size_t>(count)];
   for (int offset = 0; offset < 12; ++offset) {
     for (int lane = 0; lane < count; ++lane) {
       const Bits bits = samples[(offset + lane) % 12];
@@ -261,7 +262,7 @@ struct packetmath_fastmath_runner<Scalar, true> {
   static void run() {
     using Packet = typename Eigen::internal::packet_traits<Scalar>::type;
     const int packet_size = Eigen::internal::packet_traits<Scalar>::size;
-    Scalar output[packet_size];
+    Scalar output[static_cast<std::size_t>(packet_size)];
     for (int i = 0; i < packet_size; ++i) {
       output[i] = Scalar(0);
     }
@@ -282,10 +283,10 @@ struct packetmath_fastmath_runner<Scalar, true> {
     // implementation that tests such a mask with a floating-point compare
     // invites -ffinite-math-only to drop the unordered case and mishandle the
     // "true" lanes, so exercise all-zero, all-ones, and single-lane masks here.
-    Scalar mask[packet_size];
-    Scalar a[packet_size];
-    Scalar b[packet_size];
-    Scalar selected[packet_size];
+    Scalar mask[static_cast<std::size_t>(packet_size)];
+    Scalar a[static_cast<std::size_t>(packet_size)];
+    Scalar b[static_cast<std::size_t>(packet_size)];
+    Scalar selected[static_cast<std::size_t>(packet_size)];
     for (int i = 0; i < packet_size; ++i) {
       a[i] = Scalar(i + 1);
       b[i] = Scalar(-(i + 1));
@@ -339,7 +340,8 @@ void verify_ldexp_beyond_exponent_range() {
   using Packet = typename Eigen::internal::packet_traits<Scalar>::type;
   constexpr int packet_size = Eigen::internal::packet_traits<Scalar>::size;
   constexpr int max_exponent = std::numeric_limits<Scalar>::max_exponent;
-  Scalar a[packet_size], exponent[packet_size], output[packet_size];
+  Scalar a[static_cast<std::size_t>(packet_size)], exponent[static_cast<std::size_t>(packet_size)],
+      output[static_cast<std::size_t>(packet_size)];
   for (int sign : {1, -1}) {
     // a * 2^e = 1.5 * 2^(+-(max_exponent - 4)), normal, with |e| = max_exponent + 50.
     for (int i = 0; i < packet_size; ++i) {
@@ -386,7 +388,7 @@ struct expm1_near_overflow_runner {
     constexpr int packet_size = Eigen::internal::packet_traits<Scalar>::size;
     const Scalar x[2] = {Cases::x(0), Cases::x(1)};
     const Scalar ref[2] = {Cases::ref(0), Cases::ref(1)};
-    Scalar a[packet_size], output[packet_size];
+    Scalar a[static_cast<std::size_t>(packet_size)], output[static_cast<std::size_t>(packet_size)];
     for (int i = 0; i < packet_size; ++i) a[i] = x[i % 2];
     expm1_packet<Scalar, Packet>(a, output);
     for (int i = 0; i < packet_size; ++i) {
@@ -419,7 +421,7 @@ void verify_sqrt_special_lanes() {
   const Bits infinity = static_cast<Bits>(((Bits(1) << (8 * sizeof(Scalar) - 1 - mantissa_bits)) - 1) << mantissa_bits);
   const Bits cases[] = {
       Bits(0), sign, infinity, Bits(1), Bits(3), (Bits(1) << (mantissa_bits - 1)), (Bits(1) << mantissa_bits) - 1};
-  Scalar input[packet_size], output[packet_size];
+  Scalar input[static_cast<std::size_t>(packet_size)], output[static_cast<std::size_t>(packet_size)];
   for (const Bits bits : cases) {
     for (int i = 0; i < packet_size; ++i) {
       input[i] = i % 2 == 0 ? Eigen::numext::bit_cast<Scalar>(bits) : Scalar(4);
@@ -437,6 +439,26 @@ void verify_sqrt_special_lanes() {
     }
   }
 }
+
+#if defined(EIGEN_VECTORIZE_AVX512) && EIGEN_FAST_MATH
+// Positive floats below 2^-92, subnormals included, take the square root instruction and are correctly rounded. clang
+// replaced the plain intrinsic by an estimate, which left results off by up to 2 ulps and, from clang 19 on, returned 0
+// for subnormals. The step is prime, and sqrt in double followed by a rounding to float is correctly rounded.
+void verify_sqrt_small_avx512() {
+  using Bits = Eigen::numext::uint32_t;
+  const Eigen::ScopedFlushToZero gradual(Eigen::FlushToZeroMode::None);
+  float input[16], output[16];
+  for (Bits bits = 1; bits < Bits(0x11800000);) {
+    for (int i = 0; i < 16; ++i, bits += 1009) input[i] = Eigen::numext::bit_cast<float>(bits);
+    sqrt_packet<float, Eigen::internal::Packet16f>(input, output);
+    for (int i = 0; i < 16; ++i) {
+      if (Eigen::numext::bit_cast<Bits>(input[i]) >= Bits(0x11800000)) break;
+      VERIFY_IS_EQUAL(Eigen::numext::bit_cast<Bits>(output[i]),
+                      Eigen::numext::bit_cast<Bits>(float(std::sqrt(double(input[i])))));
+    }
+  }
+}
+#endif
 
 template <typename Packet>
 EIGEN_DONT_INLINE void finite_sqrt_packet(const float* a, float* output) {
@@ -472,7 +494,7 @@ template <typename Packet>
 void verify_sqrt_rsqrt_finite_packet() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
   constexpr Eigen::numext::uint32_t max_ulps = 64;
-  float input[packet_size], output[packet_size];
+  float input[static_cast<std::size_t>(packet_size)], output[static_cast<std::size_t>(packet_size)];
   for (int offset = 0; offset < 64; ++offset) {
     for (int i = 0; i < packet_size; ++i) {
       input[i] = std::ldexp(1.0f + 0.37f * float(i), (offset + 5 * i) % 61 - 30);
@@ -530,6 +552,96 @@ struct extended_scalar_constant_runner<Scalar, false> {
   }
 };
 
+template <typename Scalar>
+EIGEN_DONT_INLINE void array_pow(const Scalar* x, const Scalar* y, Scalar* output, Index n) {
+  using Array = Eigen::Array<Scalar, Eigen::Dynamic, 1>;
+  Eigen::Map<Array>(output, n) = Eigen::Map<const Array>(x, n).pow(Eigen::Map<const Array>(y, n));
+}
+
+template <typename Scalar>
+EIGEN_DONT_INLINE void array_pow_scalar(const Scalar* x, const Scalar& exponent, Scalar* output, Index n) {
+  using Array = Eigen::Array<Scalar, Eigen::Dynamic, 1>;
+  Eigen::Map<Array>(output, n) = Eigen::Map<const Array>(x, n).pow(exponent);
+}
+
+// pow keeps its special cases, tested on the bits, and stays within 2 ulps of std::pow, which libm evaluates without
+// -ffast-math. Reassociating the double-word sums costs from 40 ulps to all digits.
+template <typename Scalar>
+void verify_pow_fastmath() {
+  using Bits = typename Eigen::numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
+  constexpr Index n = 4 * Eigen::internal::packet_traits<Scalar>::size;
+  constexpr int max_exponent = std::numeric_limits<Scalar>::max_exponent;
+  const Bits infinity = Bits(2 * max_exponent - 1) << (std::numeric_limits<Scalar>::digits - 1);
+  const Scalar inf = Eigen::numext::bit_cast<Scalar>(infinity);
+  const Scalar nan = Eigen::numext::bit_cast<Scalar>(Bits(infinity | (infinity >> 1)));
+  const Scalar cases[][3] = {
+      {nan, Scalar(0.75), nan},    {nan, Scalar(-1.25), nan}, {Scalar(0.75), nan, nan}, {nan, Scalar(0), 1},
+      {Scalar(1), nan, 1},         {inf, Scalar(0.5), inf},   {inf, Scalar(-0.5), 0},   {Scalar(0), Scalar(-0.5), inf},
+      {Scalar(0), Scalar(0.5), 0}, {Scalar(2), inf, inf},     {Scalar(0.5), inf, 0},    {Scalar(-2), Scalar(0.5), nan},
+      {Scalar(-2), Scalar(3), -8}};
+  const auto is_nan = [&](Bits bits) { return Bits(bits << 1) > Bits(infinity << 1); };
+  constexpr std::size_t kLength = static_cast<std::size_t>(n);
+  Scalar x[kLength], y[kLength], output[kLength];
+  Bits expected_bits[kLength];
+  for (const auto& c : cases) {
+    // One special lane beside ordinary ones, then all lanes.
+    for (Index special = 0; special <= n; ++special) {
+      for (Index i = 0; i < n; ++i) {
+        const bool is_special = i == special || special == n;
+        x[i] = is_special ? c[0] : Scalar(4);
+        y[i] = is_special ? c[1] : Scalar(1.5);
+        expected_bits[i] = Eigen::numext::bit_cast<Bits>(is_special ? c[2] : Scalar(8));
+      }
+      array_pow(x, y, output, n);
+      for (Index i = 0; i < n; ++i) {
+        const Bits actual = Eigen::numext::bit_cast<Bits>(output[i]);
+        if (is_nan(expected_bits[i])) {
+          VERIFY(is_nan(actual));
+        } else {
+          VERIFY_IS_EQUAL(actual, expected_bits[i]);
+        }
+      }
+    }
+  }
+#if EIGEN_COMP_GNUC_STRICT  // Clang assumes that a scalar exponent is not NaN.
+  for (Index i = 0; i < n; ++i) x[i] = Scalar(i + 2);
+  array_pow_scalar(x, nan, output, n);
+  for (Index i = 0; i < n; ++i) VERIFY(is_nan(Eigen::numext::bit_cast<Bits>(output[i])));
+#endif
+  for (int k = 0; k < 1000; ++k) {
+    for (Index i = 0; i < n; ++i) {
+      x[i] = std::exp2(Eigen::internal::random<Scalar>(Scalar(-1), Scalar(1)));
+      const Scalar log2_x = std::log2(x[i]);
+      const Scalar target = Eigen::internal::random<Scalar>(Scalar(4 - max_exponent), Scalar(max_exponent - 2));
+      y[i] = target / (numext::abs(log2_x) < Scalar(1e-3) ? Scalar(1e-3) : log2_x);
+    }
+    array_pow(x, y, output, n);
+    for (Index i = 0; i < n; ++i) {
+      const Bits actual = Eigen::numext::bit_cast<Bits>(output[i]);
+      const Bits expected = Eigen::numext::bit_cast<Bits>(Scalar(std::pow(x[i], y[i])));
+      VERIFY((actual > expected ? actual - expected : expected - actual) <= Bits(2));
+    }
+  }
+}
+
+// A subnormal result is rounded once: 2^y = 2233265748775598.56 denorm_min, and reassociating the last sums of the
+// kernel gives ...598. The aligned arrays keep every lane in a packet, since std::pow may flush the result to zero.
+void verify_pow_subnormal_result_fastmath() {
+  if (!Eigen::internal::packet_traits<double>::HasPow) return;
+  using Bits = Eigen::numext::uint64_t;
+  constexpr Index n = 4 * Eigen::internal::packet_traits<double>::size;
+  EIGEN_ALIGN_MAX double x[n], y[n], output[n];
+  Bits expected_bits[n];
+  for (Index i = 0; i < n; ++i) {
+    const bool is_subnormal = i % 3 == 0;
+    x[i] = 2;
+    y[i] = is_subnormal ? -1023.0119236409664 : 3;
+    expected_bits[i] = is_subnormal ? Bits(2233265748775599) : Eigen::numext::bit_cast<Bits>(8.0);
+  }
+  array_pow(x, y, output, n);
+  for (Index i = 0; i < n; ++i) VERIFY_IS_EQUAL(Eigen::numext::bit_cast<Bits>(output[i]), expected_bits[i]);
+}
+
 EIGEN_DECLARE_TEST(packetmath_fastmath) {
   CALL_SUBTEST(verify_binary_sign_fastmath<float>());
   CALL_SUBTEST(verify_binary_sign_fastmath<double>());
@@ -543,10 +655,16 @@ EIGEN_DECLARE_TEST(packetmath_fastmath) {
   CALL_SUBTEST(expm1_near_overflow_runner<float>::run());
   CALL_SUBTEST(expm1_near_overflow_runner<double>::run());
   CALL_SUBTEST(verify_sqrt_rsqrt_finite_array());
+  CALL_SUBTEST(verify_pow_fastmath<float>());
+  CALL_SUBTEST(verify_pow_fastmath<double>());
+  CALL_SUBTEST(verify_pow_subnormal_result_fastmath());
 
 #if defined(EIGEN_VECTORIZE_AVX512)
   CALL_SUBTEST((verify_sqrt_special_lanes<float, Eigen::internal::Packet16f>()));
   CALL_SUBTEST((verify_sqrt_special_lanes<double, Eigen::internal::Packet8d>()));
+#if EIGEN_FAST_MATH
+  CALL_SUBTEST(verify_sqrt_small_avx512());
+#endif
 #if !defined(EIGEN_VECTORIZE_AVX512FP16)
   CALL_SUBTEST((verify_16bit_reductions<Eigen::half, Eigen::internal::Packet16h>()));
 #endif

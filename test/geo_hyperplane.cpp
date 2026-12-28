@@ -114,7 +114,7 @@ void hyperplane(const HyperplaneType &_plane) {
     // it accepts and one below it rejects in both argument orders. Projecting one normal onto the
     // other instead makes the tolerance scale with the operand order, and this pair is accepted
     // one way and rejected the other.
-    const RealScalar tilt(0.05);
+    const RealScalar tilt = RealScalar(0.05);
     HyperplaneType tilted = pl1;
     tilted.coeffs() *= Scalar(RealScalar(0.1));
     tilted.normal() += pl1.normal().unitOrthogonal() * Scalar(RealScalar(0.1) * tilt);
@@ -142,7 +142,7 @@ void hyperplane(const HyperplaneType &_plane) {
   }
 
   // transform
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     MatrixType rot = MatrixType::Random(dim, dim).householderQr().householderQ();
     DiagonalMatrix<Scalar, HyperplaneType::AmbientDimAtCompileTime> scaling(VectorType::Random());
     Translation<Scalar, HyperplaneType::AmbientDimAtCompileTime> translation(VectorType::Random());

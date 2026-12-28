@@ -238,7 +238,7 @@ bool areFullBitMasks(const Scalar* data, const bool* zero_mask, int size) {
     if (!(bits(data[i]) == expected).all()) {
       std::cout << "Mask lane " << i << " should be all-" << (zero_mask[i] ? "zero" : "one")
                 << " bits, got bytes:" << std::hex;
-      for (std::size_t k = 0; k < sizeof(Scalar); ++k) std::cout << " 0x" << static_cast<int>(bits(data[i])[k]);
+      for (Index k = 0; k < Index(sizeof(Scalar)); ++k) std::cout << " 0x" << static_cast<int>(bits(data[i])[k]);
       std::cout << std::dec << std::endl;
       return false;
     }
@@ -286,8 +286,8 @@ bool areWithinUlps(const Scalar* ref, const Scalar* vec, int size, uint64_t max_
 
 #define CHECK_CWISE1_MASK(REFOP, POP)                                \
   {                                                                  \
-    bool ref_mask[PacketSize] = {};                                  \
-    bool data_mask[PacketSize] = {};                                 \
+    bool ref_mask[static_cast<std::size_t>(PacketSize)] = {};        \
+    bool data_mask[static_cast<std::size_t>(PacketSize)] = {};       \
     internal::pstore(data2, POP(internal::pload<Packet>(data1)));    \
     for (int i = 0; i < PacketSize; ++i) {                           \
       ref_mask[i] = numext::is_exactly_zero(REFOP(data1[i]));        \
@@ -298,8 +298,8 @@ bool areWithinUlps(const Scalar* ref, const Scalar* vec, int size, uint64_t max_
 
 #define CHECK_CWISE2_MASK(REFOP, POP)                                                                          \
   {                                                                                                            \
-    bool ref_mask[PacketSize] = {};                                                                            \
-    bool data_mask[PacketSize] = {};                                                                           \
+    bool ref_mask[static_cast<std::size_t>(PacketSize)] = {};                                                  \
+    bool data_mask[static_cast<std::size_t>(PacketSize)] = {};                                                 \
     internal::pstore(data2, POP(internal::pload<Packet>(data1), internal::pload<Packet>(data1 + PacketSize))); \
     for (int i = 0; i < PacketSize; ++i) {                                                                     \
       ref_mask[i] = numext::is_exactly_zero(REFOP(data1[i], data1[i + PacketSize]));                           \

@@ -264,6 +264,18 @@ dm2 += sm1;
 \endcode
 This version has the advantage to fully exploit the higher performance of dense storage (no indirection, SIMD, etc.), and to pay the cost of slow sparse evaluation on the few non-zeros of the sparse matrix only.
 
+A sparse matrix can also be added to or subtracted from a diagonal, permutation, or scaled permutation matrix, in either order, and be constructed or assigned from one:
+\code
+DiagonalMatrix<double, Dynamic> D = ...;
+PermutationMatrix<Dynamic> P = ...;
+sm2 = sm1 + D;
+sm2 = P - sm1;
+sm2 += P.inverse();
+sm2 -= dv1.asDiagonal();
+sm2 = P;
+\endcode
+The sum is not a lazy expression: it is returned as a sparse matrix that has the storage order of the sparse operand, sorted inner indices, and an entry for each stored coefficient of either operand.
+
 
 %Sparse expressions also support transposition:
 \code

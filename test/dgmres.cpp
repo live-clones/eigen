@@ -196,6 +196,13 @@ void test_dgmres_multi_rhs_info() {
       VERIFY_IS_EQUAL(solver.info(), worst);
       const Mat Xs = solver.solve(B.sparseView());
       VERIFY_IS_EQUAL(solver.info(), worst);
+      // A row-major sparse right-hand side, whose solution is first stored row-major.
+      const SparseMatrix<T, RowMajor> rowB = B.sparseView();
+      const Mat fromRowMajor = solver.solve(rowB);
+      VERIFY_IS_EQUAL(solver.info(), worst);
+      VERIFY_IS_APPROX(DenseMat(fromRowMajor), DenseMat(Xs));
+      const SparseMatrix<T, RowMajor> rowX = solver.solve(rowB);
+      VERIFY_IS_APPROX(DenseMat(rowX), DenseMat(Xs));
     }
   }
 }
@@ -371,6 +378,6 @@ EIGEN_DECLARE_TEST(dgmres) {
   CALL_SUBTEST_8((test_dgmres_deflation<std::complex<double>, IdentityPreconditioner>(std::complex<double>(0, 1))));
   CALL_SUBTEST_8((test_dgmres_deflation<std::complex<double>, DiagonalPreconditioner<std::complex<double> > >(
       std::complex<double>(0, 1))));
-  CALL_SUBTEST_9(test_dgmres_small_rhs<>());
+  CALL_SUBTEST_10(test_dgmres_small_rhs<>());
   CALL_SUBTEST_9((check_matrix_free_accessors<DGMRES<MatrixFreeOperator, IdentityPreconditioner>>()));
 }

@@ -393,6 +393,69 @@ void mixingtypes_zero_power() {
   VERIFY_IS_EQUAL(member_power(0, 1), Complex(0));
 }
 
+template <typename MatrixType>
+MatrixType small_integers() {
+  return MatrixType::NullaryExpr([] { return typename MatrixType::Scalar(internal::random<int>(-4, 4)); });
+}
+
+// GCC 15.1 and 15.2 with FMA miscompiled small expressions in which one complex product scales several real
+// coefficients; see EIGEN_GCC15_NO_SLP. The operands are small integers, so every result is exact however it is
+// evaluated, and the reference uses only real arithmetic on separate real and imaginary parts.
+template <typename Real, int Rows, int Depth, int Cols>
+struct repeated_complex_product {
+  using Complex = std::complex<Real>;
+  using RealLhs = Matrix<Real, Rows, Depth>;
+  using RealRhs = Matrix<Real, Depth, Cols>;
+  using ComplexLhs = Matrix<Complex, Rows, Depth>;
+  using ComplexRhs = Matrix<Complex, Depth, Cols>;
+  using Result = Matrix<Complex, Rows, Cols>;
+  using RealResult = Matrix<Real, Rows, Cols>;
+
+  static EIGEN_DONT_INLINE void eval(const Complex& a, const Complex& b, const ComplexLhs& cl, const ComplexRhs& cr,
+                                     const RealLhs& rl, const RealRhs& rr, Result* res) {
+    res[0] = a * cl * rr;
+    res[1] = rl * (a * cr);
+    res[2] = (a * b) * rl * rr;
+    res[3] = numext::conj(a) * b * (rl * rr);
+  }
+
+  static void check(const Result& res, const RealResult& re, const RealResult& im) {
+    VERIFY_IS_CWISE_EQUAL(res.real().eval(), re);
+    VERIFY_IS_CWISE_EQUAL(res.imag().eval(), im);
+  }
+
+  static void run() {
+    const RealLhs cl_re = small_integers<RealLhs>(), cl_im = small_integers<RealLhs>(), rl = small_integers<RealLhs>();
+    const RealRhs cr_re = small_integers<RealRhs>(), cr_im = small_integers<RealRhs>(), rr = small_integers<RealRhs>();
+    const Matrix<Real, 2, 2> ab = small_integers<Matrix<Real, 2, 2>>();
+    const Real a_re = ab(0, 0), a_im = ab(1, 0), b_re = ab(0, 1), b_im = ab(1, 1);
+    ComplexLhs cl;
+    cl.real() = cl_re;
+    cl.imag() = cl_im;
+    ComplexRhs cr;
+    cr.real() = cr_re;
+    cr.imag() = cr_im;
+    Result res[4];
+    eval(Complex(a_re, a_im), Complex(b_re, b_im), cl, cr, rl, rr, res);
+
+    check(res[0], (a_re * cl_re - a_im * cl_im) * rr, (a_re * cl_im + a_im * cl_re) * rr);
+    check(res[1], rl * (a_re * cr_re - a_im * cr_im), rl * (a_re * cr_im + a_im * cr_re));
+    check(res[2], (a_re * b_re - a_im * b_im) * rl * rr, (a_re * b_im + a_im * b_re) * rl * rr);
+    check(res[3], (a_re * b_re + a_im * b_im) * rl * rr, (a_re * b_im - a_im * b_re) * rl * rr);
+  }
+};
+
+template <typename Real>
+void mixingtypes_repeated_complex_product() {
+  repeated_complex_product<Real, 1, 2, 4>::run();
+  repeated_complex_product<Real, 1, 3, 2>::run();
+  repeated_complex_product<Real, 1, 3, 4>::run();
+  repeated_complex_product<Real, 2, 2, 1>::run();
+  repeated_complex_product<Real, 2, 3, 4>::run();
+  repeated_complex_product<Real, 3, 1, 3>::run();
+  repeated_complex_product<Real, 4, 3, 1>::run();
+}
+
 template <int SizeAtCompileType>
 void mixingtypes(int size = SizeAtCompileType) {
   mixingtypes_scalar<SizeAtCompileType>(size);
@@ -411,12 +474,16 @@ EIGEN_DECLARE_TEST(mixingtypes) {
     // The fixed sizes stay whole. Only the Dynamic cases are worth three units each: they
     // are the ones that instantiate the full GEMM and GEMV machinery.
     CALL_SUBTEST_1(mixingtypes<3>());
+    CALL_SUBTEST_1(mixingtypes_repeated_complex_product<float>());
+    CALL_SUBTEST_1(mixingtypes_repeated_complex_product<double>());
     CALL_SUBTEST_2(mixingtypes<4>());
     CALL_SUBTEST_3(mixingtypes_scalar<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
     CALL_SUBTEST_8(mixingtypes_product_f<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
     CALL_SUBTEST_9(mixingtypes_product_d<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
 
     CALL_SUBTEST_4(mixingtypes<3>());
+    CALL_SUBTEST_4(mixingtypes_repeated_complex_product<float>());
+    CALL_SUBTEST_4(mixingtypes_repeated_complex_product<double>());
     CALL_SUBTEST_5(mixingtypes<4>());
     CALL_SUBTEST_6(mixingtypes_scalar<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
     CALL_SUBTEST_10(mixingtypes_product_f<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));

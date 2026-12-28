@@ -440,7 +440,7 @@ int generate_sparse_spd_problem(Solver&, typename Solver::MatrixType& A, typenam
   dA = dM * dM.adjoint();
 
   halfA.resize(size, size);
-  if (Solver::UpLo == (Lower | Upper))
+  EIGEN_IF_CONSTEXPR (Solver::UpLo == (Lower | Upper))
     halfA = A;
   else
     halfA.template selfadjointView<Solver::UpLo>().rankUpdate(M);
@@ -458,7 +458,8 @@ int generate_sparse_spd_problem(Solver&, typename Solver::MatrixType& A, typenam
 template <typename Scalar>
 inline std::string get_matrixfolder() {
   std::string mat_folder = TEST_REAL_CASES;
-  if (std::is_same<Scalar, std::complex<float>>::value || std::is_same<Scalar, std::complex<double>>::value)
+  EIGEN_IF_CONSTEXPR (std::is_same<Scalar, std::complex<float>>::value ||
+                      std::is_same<Scalar, std::complex<double>>::value)
     mat_folder = mat_folder + static_cast<std::string>("/complex/");
   else
     mat_folder = mat_folder + static_cast<std::string>("/real/");
@@ -527,7 +528,7 @@ void check_sparse_spd_solving(Solver& solver, int maxSize = (std::min)(300, EIGE
   // First, get the folder
 #ifdef TEST_REAL_CASES
   // Test real problems with double precision only
-  if (std::is_same<typename NumTraits<Scalar>::Real, double>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<typename NumTraits<Scalar>::Real, double>::value) {
     std::string mat_folder = get_matrixfolder<Scalar>();
     MatrixMarketIterator<Scalar> it(mat_folder);
     for (; it; ++it) {
@@ -538,7 +539,7 @@ void check_sparse_spd_solving(Solver& solver, int maxSize = (std::min)(300, EIGE
           DenseVector refX = it.refX();
           PermutationMatrix<Dynamic, Dynamic, StorageIndex> pnull;
           halfA.resize(A.rows(), A.cols());
-          if (Solver::UpLo == (Lower | Upper))
+          EIGEN_IF_CONSTEXPR (Solver::UpLo == (Lower | Upper))
             halfA = A;
           else
             halfA.template selfadjointView<Solver::UpLo>() = A.template triangularView<Eigen::Lower>().twistedBy(pnull);
@@ -609,7 +610,7 @@ int generate_sparse_nonhermitian_problem(Solver&, typename Solver::MatrixType& A
   dA = dM * dM.transpose();
 
   halfA.resize(size, size);
-  if (Solver::UpLo == (Lower | Upper))
+  EIGEN_IF_CONSTEXPR (Solver::UpLo == (Lower | Upper))
     halfA = A;
   else
     halfA = A.template triangularView<Solver::UpLo>();
@@ -779,7 +780,7 @@ void check_sparse_square_solving(Solver& solver, int maxSize = 300, int maxRealW
   // First, get the folder
 #ifdef TEST_REAL_CASES
   // Test real problems with double precision only
-  if (std::is_same<typename NumTraits<Scalar>::Real, double>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<typename NumTraits<Scalar>::Real, double>::value) {
     std::string mat_folder = get_matrixfolder<Scalar>();
     MatrixMarketIterator<Scalar> it(mat_folder);
     for (; it; ++it) {
@@ -816,7 +817,7 @@ void check_sparse_square_determinant(Solver& solver) {
     int size = internal::random<int>(1, 30);
     dA.setRandom(size, size);
 
-    dA = (dA.array().abs() < 0.3).select(0, dA);
+    dA = (dA.array().abs() < typename NumTraits<Scalar>::Real(0.3)).select(0, dA);
     dA.diagonal() = (dA.diagonal().array() == 0).select(1, dA.diagonal());
     A = dA.sparseView();
     A.makeCompressed();
@@ -990,7 +991,7 @@ void check_sparse_zero_tolerance(Solver& solver) {
     std::vector<Triplet<Scalar, Index>> triplets;
     for (Index i = 0; i < n; ++i) {
       Scalar d(1);
-      if (kind == 1) d = Scalar(1 + i % 3);
+      if (kind == 1) d = Eigen::internal::scalar_from_index<Scalar>(1 + i % 3);
       if (kind == 2) d = Scalar(RealScalar(1 + i));
       if (kind == 3) d = Scalar(RealScalar(4 + i));
       triplets.emplace_back(i, i, d);

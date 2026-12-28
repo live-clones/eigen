@@ -296,7 +296,7 @@ struct sparse_time_dense_product_impl<SparseLhsType, DenseRhsType, DenseResType,
           // determinism; static round-robin would be deterministic but
           // imbalanced on skewed matrices).
           std::vector<Index> part(static_cast<std::size_t>(threads) + 1);
-          part[threads] = n;
+          part[static_cast<std::size_t>(threads)] = n;
           part[0] = 0;
           // Targets are monotonically increasing in t, so each lower_bound starts
           // from the previous result; total work is O(T + log n) rather than
@@ -316,7 +316,7 @@ struct sparse_time_dense_product_impl<SparseLhsType, DenseRhsType, DenseResType,
               rem += nnz_rem;
             }
             part_lo = std::lower_bound(part_lo, part_last, StorageIndex(target));
-            part[t] = part_lo - outer;
+            part[static_cast<std::size_t>(t)] = internal::convert_index<Index>(part_lo - outer);
           }
           // rhs can be a lazy expression whose functors must not run concurrently: evaluate it here, on the
           // calling thread. The Ref binds existing storage in place, whatever its strides.
@@ -326,7 +326,7 @@ struct sparse_time_dense_product_impl<SparseLhsType, DenseRhsType, DenseResType,
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
             for (Index t = 0; t < threads; ++t) {
               ResScalar* yt = scratch_ptr + t * m;
-              const Index j_lo = part[t], j_hi = part[t + 1];
+              const Index j_lo = part[static_cast<std::size_t>(t)], j_hi = part[static_cast<std::size_t>(t + 1)];
               for (Index j = j_lo; j < j_hi; ++j) {
                 typename ScalarBinaryOpTraits<AlphaType, typename Rhs::Scalar>::ReturnType rhs_j(alpha *
                                                                                                  rhs_ref.coeff(j, c));
@@ -367,7 +367,7 @@ struct sparse_time_dense_product_impl<SparseLhsType, DenseRhsType, DenseResType,
               // alignas may not weaken the alignment of an over-aligned scalar.
               alignas(alignof(ResScalar) > EIGEN_MAX_STATIC_ALIGN_BYTES ? alignof(ResScalar)
                                                                         : EIGEN_MAX_STATIC_ALIGN_BYTES)
-                  ResScalar acc[kReduceBlock];
+                  ResScalar acc[static_cast<std::size_t>(kReduceBlock)];
               for (Index ii = 0; ii < len; ++ii) acc[ii] = ResScalar(0);
               for (Index t = 0; t < threads; ++t) {
                 ResScalar* row = scratch_ptr + t * m + i0;

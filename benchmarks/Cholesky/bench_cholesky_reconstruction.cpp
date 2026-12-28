@@ -19,7 +19,7 @@ void BM_CholeskyReconstruction(benchmark::State& state) {
   std::srand(3395);
   const MatrixType random = MatrixType::Random(size, size);
   MatrixType input(size, size);
-  if (Indefinite) {
+  EIGEN_IF_CONSTEXPR (Indefinite) {
     input = random + random.adjoint();
   } else {
     input.noalias() = random * random.adjoint();

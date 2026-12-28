@@ -20,7 +20,7 @@ static void BM_TranspositionAccumulation(benchmark::State& state) {
   for (Eigen::Index step = 0; step < n; ++step) {
     const Eigen::Index k = Inverse ? n - 1 - step : step, p = transpositions.coeff(k);
     for (Eigen::Index j = 0; j < n; ++j) {
-      if (Left)
+      EIGEN_IF_CONSTEXPR (Left)
         std::swap(reference(k, j), reference(p, j));
       else
         std::swap(reference(j, k), reference(j, p));

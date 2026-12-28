@@ -74,7 +74,7 @@ void runContraction(benchmark::State& state) {
   eigen_bench::requireClose(eigen_c.toHost(), cublas_c.toHost(),
                             k * static_cast<double>(std::numeric_limits<T>::epsilon()), "contraction");
   const auto enqueue = [&] {
-    if (UseCublas) {
+    EIGEN_IF_CONSTEXPR (UseCublas) {
       cublas_enqueue();
     } else {
       eigen_enqueue();

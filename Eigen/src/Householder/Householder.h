@@ -26,7 +26,7 @@ template <>
 struct decrement_size<Dynamic> : std::integral_constant<int, Dynamic> {};
 
 template <typename RealScalar>
-struct householder_norm_accumulator : stable_norm_accumulator<RealScalar> {};
+struct householder_norm_accumulator : scalar_accumulator<RealScalar> {};
 
 template <>
 struct householder_norm_accumulator<float> {
@@ -179,7 +179,8 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
     // so the discarded contribution is at most epsilon relative to a squared norm above this threshold. The narrow
     // normal range of half makes this scaled path common for moderately small inputs; preserving the bound there is
     // intentional.
-    const RealScalar componentCount = RealScalar(size() - 1) * RealScalar(NumTraits<Scalar>::IsComplex ? 2 : 1);
+    const RealScalar componentCount =
+        internal::scalar_from_index<RealScalar>(size() - 1) * RealScalar(NumTraits<Scalar>::IsComplex ? 2 : 1);
     unscaledNormThreshold = (tol / precision) * componentCount;
 
     // Both terms overflow well before the reflector stops being representable, so classify the input before the
@@ -211,7 +212,7 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
       scaledCandidate && (numext::isfinite)(numext::real(c0)) && (numext::isfinite)(numext::imag(c0));
   if (scaledCandidate && !headIsFinite && numext::is_exactly_zero(numext::imag(c0)) &&
       (size() == 1 || numext::is_exactly_zero(tail.unwind().realView().cwiseAbs().maxCoeff()))) {
-    tau = RealScalar(0);
+    tau = Scalar(RealScalar(0));
     beta = numext::real(c0);
     essential.setZero();
     return;
@@ -224,7 +225,7 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
     const Accumulator tailMax =
         tailView.size() == 0 ? Accumulator(0) : Accumulator(tailComponents.cwiseAbs().maxCoeff());
     if (numext::is_exactly_zero(tailMax) && numext::is_exactly_zero(numext::imag(c0))) {
-      tau = RealScalar(0);
+      tau = Scalar(RealScalar(0));
       beta = numext::real(c0);
       essential.setZero();
       return;
@@ -236,7 +237,7 @@ EIGEN_DEVICE_FUNC void MatrixBase<Derived>::makeHouseholder(EssentialPart& essen
     const RealScalar realScale = RealScalar(scale);
     // A target that flushes this scale cannot form meaningful ratios from the entirely subnormal vector.
     if (scale < Accumulator(tol) && numext::is_exactly_zero(realScale + realScale)) {
-      tau = RealScalar(0);
+      tau = Scalar(RealScalar(0));
       beta = numext::real(c0);
       essential.setZero();
       return;
@@ -347,25 +348,25 @@ struct householder_apply_right_impl<Derived, EssentialPart, true> {
     constexpr Index PacketSize = unpacket_traits<Packet>::size;
     eigen_assert(mat.cols() == K + 1);
     // Copied first: tau and the essential part may alias coefficients of mat.
-    Scalar v[K], vc[K];
+    Scalar v[static_cast<std::size_t>(K)], vc[static_cast<std::size_t>(K)];
     for (int j = 0; j < K; ++j) {
       v[j] = essential.coeff(j);
       vc[j] = numext::conj(v[j]);
     }
     const Scalar tauValue = tau;
     const Index rows = mat.rows();
-    Scalar* col[K + 1];
+    Scalar* col[static_cast<std::size_t>(K + 1)];
     for (int j = 0; j <= K; ++j) col[j] = &mat.derived().coeffRef(0, j);
 
     const Packet ptau = pset1<Packet>(tauValue);
-    Packet pv[K], pvc[K];
+    Packet pv[static_cast<std::size_t>(K)], pvc[static_cast<std::size_t>(K)];
     for (int j = 0; j < K; ++j) {
       pv[j] = pset1<Packet>(v[j]);
       pvc[j] = pset1<Packet>(vc[j]);
     }
     const Index vectorEnd = numext::round_down(rows, PacketSize);
     for (Index i = 0; i < vectorEnd; i += PacketSize) {
-      Packet x[K + 1];
+      Packet x[static_cast<std::size_t>(K + 1)];
       for (int j = 0; j <= K; ++j) x[j] = ploadu<Packet>(col[j] + i);
       Packet t = x[0];
       for (int j = 0; j < K; ++j) t = pmadd(x[j + 1], pv[j], t);

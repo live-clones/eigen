@@ -169,7 +169,7 @@ void test_larf_large_increment() {
     for (int sign : {1, -1})
       for (char side : {'L', 'R'}) {
         double v_unit[3], tau = 0.5;
-        for (int i = 0; i < 3; ++i) v[i * stride] = v_unit[i] = entry[i];
+        for (std::size_t i = 0; i < 3; ++i) v[i * stride] = v_unit[i] = entry[i];
         int m = side == 'L' ? 3 : 2, n = side == 'L' ? 2 : 3, ldc = m;
         int incv = sign * (1 << 30), incv_unit = sign;
         ColMat<double> C = ColMat<double>::Random(m, n), expected = C, work(2, 1);
@@ -493,7 +493,7 @@ void check_svd_nonfinite(bool divide_and_conquer, char jobu, char jobvt, int m, 
   const int k = (std::min)(m, n);
   Mat a = Mat::Ones(m, n), u = Mat::Zero(m, m), vt = Mat::Zero(n, n);
   a(1, 1) = Scalar(bad);
-  std::vector<double> s(k, 0);
+  std::vector<double> s(static_cast<std::size_t>(k), 0);
   int info = -1;
   if (divide_and_conquer)
     gesdd(jobu, a, s, u, vt, info);

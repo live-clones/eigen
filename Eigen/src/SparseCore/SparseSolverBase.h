@@ -23,9 +23,8 @@ namespace internal {
  * The rhs is decomposed into small vertical panels which are solved through dense temporaries.
  */
 template <typename Decomposition, typename Rhs, typename Dest>
-std::enable_if_t<Rhs::ColsAtCompileTime != 1 && Dest::ColsAtCompileTime != 1> solve_sparse_through_dense_panels(
-    const Decomposition& dec, const Rhs& rhs, Dest& dest) {
-  EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
+std::enable_if_t<Rhs::ColsAtCompileTime != 1 && Dest::ColsAtCompileTime != 1 && (Dest::Flags & RowMajorBit) == 0>
+solve_sparse_through_dense_panels(const Decomposition& dec, const Rhs& rhs, Dest& dest) {
   using DestScalar = typename Dest::Scalar;
   // we process the sparse rhs per block of NbColsAtOnce columns temporarily stored into a dense matrix.
   static const Index NbColsAtOnce = 4;
@@ -41,6 +40,17 @@ std::enable_if_t<Rhs::ColsAtCompileTime != 1 && Dest::ColsAtCompileTime != 1> so
     tmpX.leftCols(actualCols) = dec.solve(tmp.leftCols(actualCols));
     dest.middleCols(k, actualCols) = tmpX.leftCols(actualCols).sparseView();
   }
+}
+
+// The panels above are written as blocks of columns, which only a column-major sparse matrix allows. A row-major
+// destination, which a row-major rhs selects for the temporary of Solve, is filled from one.
+template <typename Decomposition, typename Rhs, typename Dest>
+std::enable_if_t<Rhs::ColsAtCompileTime != 1 && Dest::ColsAtCompileTime != 1 && (Dest::Flags & RowMajorBit) != 0>
+solve_sparse_through_dense_panels(const Decomposition& dec, const Rhs& rhs, Dest& dest) {
+  SparseMatrix<typename Dest::Scalar, ColMajor, typename Dest::StorageIndex> colMajorDest(dest.rows(), dest.cols());
+  solve_sparse_through_dense_panels(dec, rhs, colMajorDest);
+  // Dest can be a SparseMatrixBase, whose operator=, unlike SparseMatrix's, does not convert between storage orders.
+  dest.derived() = colMajorDest;
 }
 
 // Overload for vector as rhs

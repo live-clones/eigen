@@ -323,8 +323,11 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool predicate_search_sequential(const Seg
 // onto the unit a predicate excludes (ARMv7 NEON, which flushes subnormals, turns grouped float compares into vceq).
 template <typename Search, typename Segment, typename Predicate>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool predicate_search_tail(const Segment& seg, Index i, Predicate pred) {
-  if (predicate_groups_scalars<Predicate>::value) return predicate_search_scalar<Search>(seg, i, pred);
-  return predicate_search_sequential<Search>(seg, i, pred);
+  EIGEN_IF_CONSTEXPR (predicate_groups_scalars<Predicate>::value) {
+    return predicate_search_scalar<Search>(seg, i, pred);
+  } else {
+    return predicate_search_sequential<Search>(seg, i, pred);
+  }
 }
 
 // Scalar blocks OR their tests into an unsigned integer as wide as the scalar. gcc vectorizes that reduction but not an
@@ -346,18 +349,21 @@ struct predicate_search_segment {
   // grouped tests, as for predicate_search_tail.
   template <typename Segment, typename Predicate>
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool run(const Segment& seg, Predicate pred) {
-    if (!predicate_groups_scalars<Predicate>::value) return predicate_search_sequential<Search>(seg, 0, pred);
-    const Index size = seg.size();
-    // The shortest segments first, so they skip the block and group guards.
-    if (EIGEN_PREDICT_FALSE(size < 4)) return predicate_search_upto3<Search>(seg, 0, pred);
-    Index i = 0;
-    using Acc = typename predicate_block_accumulator<typename Segment::Scalar>::type;
-    for (; i + 64 <= size; i += 64) {
-      Acc b = 0;
-      for (Index k = 0; k < 64; ++k) b |= Acc(Search::test_scalar(pred, seg.coeff(i + k)));
-      if EIGEN_PREDICT_FALSE (b != Acc(0)) return true;
+    EIGEN_IF_CONSTEXPR (!predicate_groups_scalars<Predicate>::value) {
+      return predicate_search_sequential<Search>(seg, 0, pred);
+    } else {
+      const Index size = seg.size();
+      // The shortest segments first, so they skip the block and group guards.
+      if (EIGEN_PREDICT_FALSE(size < 4)) return predicate_search_upto3<Search>(seg, 0, pred);
+      Index i = 0;
+      using Acc = typename predicate_block_accumulator<typename Segment::Scalar>::type;
+      for (; i + 64 <= size; i += 64) {
+        Acc b = 0;
+        for (Index k = 0; k < 64; ++k) b |= Acc(Search::test_scalar(pred, seg.coeff(i + k)));
+        if EIGEN_PREDICT_FALSE (b != Acc(0)) return true;
+      }
+      return predicate_search_scalar<Search>(seg, i, pred);
     }
-    return predicate_search_scalar<Search>(seg, i, pred);
   }
   template <typename Segment, typename Predicate>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool run_short(const Segment& seg, Predicate pred) {
@@ -377,7 +383,8 @@ struct predicate_lane_table<Packet, std::index_sequence<Byte...>> {
   alignas(sizeof(Packet)) static constexpr unsigned char table[2 * sizeof(Packet)] = {
       (Byte < sizeof(Packet) ? 0xff : 0)...};
   static EIGEN_STRONG_INLINE Packet first(Index count) {
-    return ploadu<Packet>(reinterpret_cast<const Scalar*>(table + (Size - count) * sizeof(Scalar)));
+    return ploadu<Packet>(
+        reinterpret_cast<const Scalar*>(table + static_cast<std::size_t>(Size - count) * sizeof(Scalar)));
   }
 };
 #if EIGEN_COMP_CXXVER < 17
@@ -501,14 +508,17 @@ struct predicate_reduction {
   using Evaluator = visitor_evaluator<Derived>;
   using Scalar = typename Derived::Scalar;
   static constexpr bool LinearAccess = Evaluator::LinearAccess;
-  // A segment's compile-time length, so a short fixed-size segment uses a packet that fits it, as assignment does.
+  // A segment's compile-time length, so a short fixed-size segment uses a packet that fits it, or no packet where
+  // assignment writes it in scalars.
   static constexpr int SegmentSizeAtCompileTime =
       LinearAccess ? int(Derived::SizeAtCompileTime)
                    : int(Evaluator::IsRowMajor ? Derived::ColsAtCompileTime : Derived::RowsAtCompileTime);
   using Packet = typename find_largest_packet<Scalar, SegmentSizeAtCompileTime>::type;
   static constexpr bool Vectorize = Evaluator::PacketAccess && packet_traits<Scalar>::Vectorizable &&
                                     (unpacket_traits<Packet>::size > 1) &&
-                                    static_cast<bool>(functor_traits<Predicate>::PacketAccess);
+                                    static_cast<bool>(functor_traits<Predicate>::PacketAccess) &&
+                                    !reads_in_scalars<Scalar>(SegmentSizeAtCompileTime, unpacket_traits<Packet>::size,
+                                                              Derived::MaxSizeAtCompileTime, Evaluator::CoeffReadCost);
   using Segment = predicate_segment<Evaluator>;
 
   template <bool Target>

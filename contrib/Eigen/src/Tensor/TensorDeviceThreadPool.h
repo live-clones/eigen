@@ -61,24 +61,18 @@ struct ThreadPoolDevice {
     const size_t kMinBlockSize = 32768;
     // Pure memory op (zero compute) — the cost model's bandwidth saturation
     // cap will limit threads appropriately.
-    const size_t num_threads = CostModel::numThreads(n, TensorOpCost(1.0, 1.0, 0), static_cast<int>(numThreads()));
+    const size_t num_threads =
+        static_cast<size_t>(CostModel::numThreads(static_cast<double>(n), TensorOpCost(1.0, 1.0, 0), numThreads()));
     if (n <= kMinBlockSize || num_threads < 2) {
       ::memcpy(dst, src, n);
     } else {
       const char* src_ptr = static_cast<const char*>(src);
       char* dst_ptr = static_cast<char*>(dst);
       const size_t blocksize = (n + (num_threads - 1)) / num_threads;
-      Barrier barrier(static_cast<int>(num_threads - 1));
-      // Schedule blocks 1..num_threads-1 on worker threads.
-      for (size_t i = 1; i < num_threads; ++i) {
-        pool_->Schedule([n, i, src_ptr, dst_ptr, blocksize, &barrier] {
-          ::memcpy(dst_ptr + i * blocksize, src_ptr + i * blocksize, numext::mini(blocksize, n - (i * blocksize)));
-          barrier.Notify();
-        });
-      }
-      // Run the first block on the calling thread.
-      ::memcpy(dst_ptr, src_ptr, blocksize);
-      barrier.Wait();
+      internal::parallel_blocks(pool_, static_cast<Index>(num_threads), numThreads(), [=](Index i) {
+        size_t offset = static_cast<size_t>(i) * blocksize;
+        ::memcpy(dst_ptr + offset, src_ptr + offset, numext::mini(blocksize, n - offset));
+      });
     }
 #endif
   }
@@ -98,11 +92,11 @@ struct ThreadPoolDevice {
   // be different from the value returned by numThreads().
   EIGEN_STRONG_INLINE int numThreadsInPool() const { return pool_->NumThreads(); }
 
-  EIGEN_STRONG_INLINE size_t firstLevelCacheSize() const { return l1CacheSize(); }
+  EIGEN_STRONG_INLINE size_t firstLevelCacheSize() const { return static_cast<size_t>(l1CacheSize()); }
 
   EIGEN_STRONG_INLINE size_t lastLevelCacheSize() const {
     // The l3 cache size is shared between all the cores.
-    return l3CacheSize() / num_threads_;
+    return static_cast<size_t>(l3CacheSize() / num_threads_);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void synchronize() const {
@@ -152,36 +146,32 @@ struct ThreadPoolDevice {
   // waits for completion. F accepts a half-open interval [first, last). Block
   // size is chosen based on the iteration cost and resulting parallel
   // efficiency. If block_align is not nullptr, it is called to round up the
-  // block size.
+  // block size. The calling thread evaluates blocks too and waits only for
+  // blocks that are already running, so f may itself call parallelFor, and
+  // threads of the pool may. f must not wait for another block.
   void parallelFor(Index n, const TensorOpCost& cost, std::function<Index(Index)> block_align,
                    std::function<void(Index, Index)> f) const {
     if (EIGEN_PREDICT_FALSE(n <= 0)) {
       return;
     }
     // Compute small problems directly in the caller thread.
-    if (n == 1 || numThreads() == 1 || CostModel::numThreads(n, cost, static_cast<int>(numThreads())) == 1) {
+    if (n == 1 || numThreads() == 1 || CostModel::numThreads(static_cast<double>(n), cost, numThreads()) == 1) {
       f(0, n);
       return;
     }
 
     // Compute block size and total count of blocks.
     ParallelForBlock block = CalculateParallelForBlock(n, cost, block_align);
-
-    // Recursively divide size into halves until we reach block_size.
-    // Division code rounds mid to block_size, so we are guaranteed to get
-    // block_count leaves that do actual computations.
-    Barrier barrier(static_cast<unsigned int>(block.count));
-    if (block.count <= numThreads()) {
-      // Avoid a thread hop by running the root of the tree and one block on the
-      // main thread.
-      handleRange(0, n, block.size, &barrier, pool_, f);
-    } else {
-      // Execute the root in the thread pool to avoid running work on more than
-      // numThreads() threads.
-      pool_->Schedule([this, n, &block, &barrier, &f]() { handleRange(0, n, block.size, &barrier, pool_, f); });
+    // A single block schedules nothing, so a throw from it can unwind.
+    if (block.count == 1) {
+      f(0, n);
+      return;
     }
 
-    barrier.Wait();
+    internal::parallel_blocks(pool_, block.count, numThreads(), [&](Index i) {
+      Index first = i * block.size;
+      f(first, first + numext::mini(n - first, block.size));
+    });
   }
 
   // Convenience wrapper for parallelFor that does not align blocks.
@@ -199,7 +189,7 @@ struct ThreadPoolDevice {
   void parallelForAsync(Index n, const TensorOpCost& cost, std::function<Index(Index)> block_align,
                         std::function<void(Index, Index)> f, std::function<void()> done) const {
     // Compute small problems directly in the caller thread.
-    if (n <= 1 || numThreads() == 1 || CostModel::numThreads(n, cost, static_cast<int>(numThreads())) == 1) {
+    if (n <= 1 || numThreads() == 1 || CostModel::numThreads(static_cast<double>(n), cost, numThreads()) == 1) {
       f(0, n);
       done();
       return;
@@ -207,6 +197,12 @@ struct ThreadPoolDevice {
 
     // Compute block size and total count of blocks.
     ParallelForBlock block = CalculateParallelForBlock(n, cost, block_align);
+    // A single block schedules nothing, so a throw from it can unwind.
+    if (block.count == 1) {
+      f(0, n);
+      done();
+      return;
+    }
 
     ParallelForAsyncContext* const ctx =
         new ParallelForAsyncContext(block.count, block.size, pool_, std::move(f), std::move(done));
@@ -237,19 +233,6 @@ struct ThreadPoolDevice {
  private:
   using CostModel = TensorCostModel<ThreadPoolDevice>;
 
-  static void handleRange(Index firstIdx, Index lastIdx, Index granularity, Barrier* barrier, ThreadPoolInterface* pool,
-                          const std::function<void(Index, Index)>& f) {
-    while (lastIdx - firstIdx > granularity) {
-      // Split into halves and schedule the second half on a different thread.
-      const Index midIdx = firstIdx + numext::div_ceil((lastIdx - firstIdx) / 2, granularity) * granularity;
-      pool->Schedule([=, &f]() { handleRange(midIdx, lastIdx, granularity, barrier, pool, f); });
-      lastIdx = midIdx;
-    }
-    // Single block or less, execute directly.
-    f(firstIdx, lastIdx);
-    barrier->Notify();
-  }
-
   // For parallelForAsync we must keep passed in closures on the heap, and
   // delete them only after `done` callback finished.
   struct ParallelForAsyncContext {
@@ -265,9 +248,11 @@ struct ThreadPoolDevice {
     std::function<void()> done;
   };
 
-  // Async counterpart of handleRange: no Barrier, deletes the heap-allocated
-  // context once the final block has run.
-  static void handleRangeAsync(ParallelForAsyncContext* ctx, Index firstIdx, Index lastIdx) {
+  // Recursively divides the range into halves until it is a single block, and
+  // deletes the context once the final block has run. The calling thread
+  // evaluates a block after others are scheduled, and those use the context, so
+  // a throw there terminates, as a throw on a worker does.
+  static void handleRangeAsync(ParallelForAsyncContext* ctx, Index firstIdx, Index lastIdx) noexcept {
     while (lastIdx - firstIdx > ctx->granularity) {
       const Index midIdx = firstIdx + numext::div_ceil((lastIdx - firstIdx) / 2, ctx->granularity) * ctx->granularity;
       ctx->pool->Schedule([ctx, midIdx, lastIdx]() { handleRangeAsync(ctx, midIdx, lastIdx); });
@@ -292,7 +277,8 @@ struct ThreadPoolDevice {
     const double block_size_f = 1.0 / CostModel::taskSize(1, cost);
     const Index max_oversharding_factor = 4;
     Index block_size = numext::mini(
-        n, numext::maxi<Index>(numext::div_ceil<Index>(n, max_oversharding_factor * numThreads()), block_size_f));
+        n, numext::maxi<Index>(numext::div_ceil<Index>(n, max_oversharding_factor * numThreads()),
+                               block_size_f >= static_cast<double>(n) ? n : static_cast<Index>(block_size_f)));
     const Index max_block_size = numext::mini(n, 2 * block_size);
 
     if (block_align) {
@@ -305,8 +291,8 @@ struct ThreadPoolDevice {
 
     // Calculate parallel efficiency as fraction of total CPU time used for
     // computations:
-    double max_efficiency =
-        static_cast<double>(block_count) / (numext::div_ceil<Index>(block_count, numThreads()) * numThreads());
+    double max_efficiency = static_cast<double>(block_count) /
+                            static_cast<double>(numext::div_ceil<Index>(block_count, numThreads()) * numThreads());
 
     // Now try to increase block size up to max_block_size as long as it
     // doesn't decrease parallel efficiency.
@@ -326,8 +312,9 @@ struct ThreadPoolDevice {
       const Index coarser_block_count = numext::div_ceil(n, coarser_block_size);
       eigen_assert(coarser_block_count < prev_block_count);
       prev_block_count = coarser_block_count;
-      const double coarser_efficiency = static_cast<double>(coarser_block_count) /
-                                        (numext::div_ceil<Index>(coarser_block_count, numThreads()) * numThreads());
+      const double coarser_efficiency =
+          static_cast<double>(coarser_block_count) /
+          static_cast<double>(numext::div_ceil<Index>(coarser_block_count, numThreads()) * numThreads());
       if (coarser_efficiency + 0.01 >= max_efficiency) {
         // Taking it.
         block_size = coarser_block_size;

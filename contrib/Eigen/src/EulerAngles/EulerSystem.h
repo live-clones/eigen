@@ -35,7 +35,7 @@ template <typename System, typename Other, int OtherRows = Other::RowsAtCompileT
 struct eulerangles_assign_impl;
 }  // namespace internal
 
-#define EIGEN_EULER_ANGLES_CLASS_STATIC_ASSERT(COND, MSG) using static_assertion_##MSG = char[(COND) ? 1 : -1]
+#define EIGEN_EULER_ANGLES_CLASS_STATIC_ASSERT(COND, MSG) static_assert(COND, #MSG)
 
 /** \brief Representation of a fixed signed rotation axis for EulerSystem.
  *

@@ -18,7 +18,7 @@ static void BM_Packing(benchmark::State& state) {
   const MatrixType b = MatrixType::Random(n, n);
   MatrixType c = MatrixType::Zero(n, n);
   const auto product = [&]() {
-    if (RankUpdate)
+    EIGEN_IF_CONSTEXPR (RankUpdate)
       c.template selfadjointView<Eigen::Lower>().rankUpdate(a);
     else
       c.noalias() += a * b;

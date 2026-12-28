@@ -47,19 +47,22 @@ void assignment_packet_boundaries() {
     for (Index size = 0; size <= 9 * packetSize + 1; ++size) {
       VectorType sourceStorage(size + 2 * packetSize), storage(size + 2 * packetSize);
       MapType source(sourceStorage.data() + (packetSize - offset) % packetSize, size);
-      for (Index i = 0; i < size; ++i) source(i) = Scalar(i % 7 + 1);
+      for (Index i = 0; i < size; ++i) source(i) = internal::scalar_from_index<Scalar>(i % 7 + 1);
       storage.setConstant(Scalar(-1));
       MapType destination(storage.data() + offset, size);
       destination = source;
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), Scalar(i % 7 + 1));
+      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), internal::scalar_from_index<Scalar>(i % 7 + 1));
       destination += source;
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), Scalar(2 * (i % 7 + 1)));
+      for (Index i = 0; i < size; ++i)
+        VERIFY_IS_EQUAL(destination(i), internal::scalar_from_index<Scalar>(2 * (i % 7 + 1)));
       destination -= source;
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), Scalar(i % 7 + 1));
+      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), internal::scalar_from_index<Scalar>(i % 7 + 1));
       destination.array() = source.array().square();
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), Scalar((i % 7 + 1) * (i % 7 + 1)));
+      for (Index i = 0; i < size; ++i)
+        VERIFY_IS_EQUAL(destination(i), internal::scalar_from_index<Scalar>((i % 7 + 1) * (i % 7 + 1)));
       destination.array() += destination.array();
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(destination(i), Scalar(2 * (i % 7 + 1) * (i % 7 + 1)));
+      for (Index i = 0; i < size; ++i)
+        VERIFY_IS_EQUAL(destination(i), internal::scalar_from_index<Scalar>(2 * (i % 7 + 1) * (i % 7 + 1)));
       for (Index i = 0; i < offset; ++i) VERIFY_IS_EQUAL(storage(i), Scalar(-1));
       for (Index i = offset + size; i < storage.size(); ++i) VERIFY_IS_EQUAL(storage(i), Scalar(-1));
     }

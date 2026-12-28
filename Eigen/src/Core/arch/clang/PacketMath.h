@@ -93,6 +93,7 @@ struct generic_float_packet_traits : default_packet_traits {
     HasSqrt = 1,
     HasRsqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
     HasTanh = 1,
     HasErf = 1,
     HasErfc = 1

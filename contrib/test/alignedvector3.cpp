@@ -49,7 +49,12 @@ void alignedvector3() {
   VERIFY_IS_APPROX(m1 * f4, m1 * r4);
   VERIFY_IS_APPROX(f4.transpose() * m1, r4.transpose() * m1);
 
-  VERIFY_IS_APPROX(f2.dot(f3), r2.dot(r3));
+  // The padded and unpadded dot products can sum in different orders and nearly cancel.
+  double dot_magnitude = 0;
+  for (Index i = 0; i < 3; ++i) dot_magnitude += numext::abs(double(r2(i)) * double(r3(i)));
+  const double dot_error = 4 * double(NumTraits<Scalar>::epsilon()) * dot_magnitude;
+  VERIFY((numext::isfinite)(dot_error));
+  VERIFY(numext::abs(double(f2.dot(f3)) - double(r2.dot(r3))) <= dot_error);
   VERIFY_IS_APPROX(f2.cross(f3), r2.cross(r3));
   VERIFY_IS_APPROX(f2.norm(), r2.norm());
 

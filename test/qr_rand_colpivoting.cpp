@@ -73,7 +73,7 @@ void rqr() {
     MatrixType m2, m3;
     Index size = rows;
     m1 = MatrixType::Random(size, size);
-    m1.diagonal().array() += Scalar(2 * size);
+    m1.diagonal().array() += Scalar(RealScalar(2 * size));
     qr.compute(m1);
     MatrixType m1_inv = qr.inverse();
     m3 = m1 * MatrixType::Random(size, cols2);
@@ -118,7 +118,7 @@ void rqr_kahan_matrix() {
 
   MatrixType m1;
   m1.setZero(rows, cols);
-  RealScalar s = std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / rows);
+  RealScalar s = static_cast<RealScalar>(std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / static_cast<double>(rows)));
   RealScalar c_kahan = std::sqrt(1 - s * s);
   RealScalar pow_s_i(1.0);
   for (Index i = 0; i < rows; ++i) {
@@ -152,7 +152,7 @@ void rqr_invertible() {
   MatrixType m1(size, size), m2(size, size), m3(size, size);
   m1 = MatrixType::Random(size, size);
 
-  if (std::is_same<RealScalar, float>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) {
     MatrixType a = MatrixType::Random(size, size * 2);
     m1 += a * a.adjoint();
   }
@@ -506,7 +506,7 @@ void rqr_sv_decay_classes() {
   {
     const Index r = 12;
     RealVectorType svs(n);
-    for (Index i = 0; i < r; ++i) svs(i) = RealScalar(1) - (RealScalar(0.5) * i) / RealScalar(r - 1);
+    for (Index i = 0; i < r; ++i) svs(i) = RealScalar(1) - (RealScalar(0.5) * RealScalar(i)) / RealScalar(r - 1);
     for (Index i = r; i < n; ++i) svs(i) = NumTraits<RealScalar>::epsilon();
     MatrixType m1;
     generateRandomMatrixSvs(svs, n, n, m1);
@@ -662,16 +662,16 @@ EIGEN_DECLARE_TEST(qr_rand_colpivoting) {
     // The panel factorization wraps a block of the stored matrix in a Ref, so it has to follow
     // MatrixType's storage order rather than the workspaces' column-major one.
     CALL_SUBTEST_1((rqr<Matrix<float, Dynamic, Dynamic, RowMajor>>()));
-    CALL_SUBTEST_2((rqr<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
+    CALL_SUBTEST_16((rqr<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
     CALL_SUBTEST_4((rqr_fixedsize<Matrix<float, 8, 10, RowMajor>, 4>()));
 
     CALL_SUBTEST_1(rcod<MatrixXf>());
-    CALL_SUBTEST_2(rcod<MatrixXd>());
+    CALL_SUBTEST_16(rcod<MatrixXd>());
     CALL_SUBTEST_3(rcod<MatrixXcd>());
     CALL_SUBTEST_10((rcod_fixedsize<Matrix<float, 8, 10>, 4>()));
     CALL_SUBTEST_5((rcod_fixedsize<Matrix<double, 12, 6>, 3>()));
 
-    CALL_SUBTEST_2((rcod<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
+    CALL_SUBTEST_18((rcod<Matrix<double, Dynamic, Dynamic, RowMajor>>()));
     CALL_SUBTEST_11((rcod_fixedsize<Matrix<float, 8, 10, RowMajor>, 4>()));
   }
 
@@ -704,26 +704,26 @@ EIGEN_DECLARE_TEST(qr_rand_colpivoting) {
   CALL_SUBTEST_3(rqr_empty_input<MatrixXcd>());
 
   CALL_SUBTEST_1(rqr_kahan_matrix<MatrixXf>());
-  CALL_SUBTEST_2(rqr_kahan_matrix<MatrixXd>());
+  CALL_SUBTEST_17(rqr_kahan_matrix<MatrixXd>());
 
-  CALL_SUBTEST_2(rqr_blocked_path<MatrixXd>());
+  CALL_SUBTEST_17(rqr_blocked_path<MatrixXd>());
   CALL_SUBTEST_3(rqr_blocked_path<MatrixXcd>());
 
   CALL_SUBTEST_1(rqr_rank_in_late_block<MatrixXf>());
-  CALL_SUBTEST_2(rqr_rank_in_late_block<MatrixXd>());
+  CALL_SUBTEST_17(rqr_rank_in_late_block<MatrixXd>());
   CALL_SUBTEST_3(rqr_rank_in_late_block<MatrixXcd>());
 
   CALL_SUBTEST_1(rqr_rank_detection_stress<MatrixXf>());
-  CALL_SUBTEST_2(rqr_rank_detection_stress<MatrixXd>());
+  CALL_SUBTEST_17(rqr_rank_detection_stress<MatrixXd>());
 
   CALL_SUBTEST_1(rqr_threshold_efficiency<MatrixXf>());
-  CALL_SUBTEST_2(rqr_threshold_efficiency<MatrixXd>());
+  CALL_SUBTEST_17(rqr_threshold_efficiency<MatrixXd>());
 
   CALL_SUBTEST_1(rqr_rank_gap_test<MatrixXf>());
-  CALL_SUBTEST_2(rqr_rank_gap_test<MatrixXd>());
+  CALL_SUBTEST_17(rqr_rank_gap_test<MatrixXd>());
 
-  CALL_SUBTEST_2(rqr_sv_decay_classes<MatrixXd>());
+  CALL_SUBTEST_17(rqr_sv_decay_classes<MatrixXd>());
   CALL_SUBTEST_3(rqr_sv_decay_classes<MatrixXcd>());
 
-  CALL_SUBTEST_2(rqr_literature_matrices<MatrixXd>());
+  CALL_SUBTEST_17(rqr_literature_matrices<MatrixXd>());
 }

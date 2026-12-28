@@ -31,20 +31,21 @@ static void BM_Reshape(benchmark::State& state) {
 }
 
 // --- Slice ---
+template <int Layout>
 static void BM_Slice(benchmark::State& state) {
-  const int M = state.range(0);
-  const int N = state.range(1);
+  const Index M = state.range(0);
+  const Index N = state.range(1);
 
-  Tensor<Scalar, 2> A(M, N);
+  Tensor<Scalar, 2, Layout> A(M, N);
   A.setRandom();
 
-  int sliceM = M / 2;
-  int sliceN = N / 2;
+  const Index sliceM = M / 2;
+  const Index sliceN = N / 2;
   Eigen::array<Index, 2> offsets = {0, 0};
   Eigen::array<Index, 2> extents = {sliceM, sliceN};
 
   for (auto _ : state) {
-    Tensor<Scalar, 2> B = A.slice(offsets, extents);
+    Tensor<Scalar, 2, Layout> B = A.slice(offsets, extents);
     benchmark::DoNotOptimize(B.data());
     benchmark::ClobberMemory();
   }
@@ -379,7 +380,8 @@ static void BM_Pad_ThreadPool(benchmark::State& state) {
 // clang-format on
 
 BENCHMARK(BM_Reshape) MORPH_SIZES;
-BENCHMARK(BM_Slice) MORPH_SIZES;
+BENCHMARK_TEMPLATE(BM_Slice, ColMajor) MORPH_SIZES;
+BENCHMARK_TEMPLATE(BM_Slice, RowMajor) MORPH_SIZES;
 BENCHMARK(BM_Chip) CHIP_SIZES;
 BENCHMARK(BM_ChipReduceRead) CHIP_BOUNDARY_SIZES;
 BENCHMARK(BM_ChipContractWrite) CHIP_BOUNDARY_SIZES;

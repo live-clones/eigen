@@ -23,7 +23,7 @@ static void BM_MatMul(benchmark::State& state) {
   for (auto _ : state) {
     benchmark::DoNotOptimize(a.data());
     benchmark::DoNotOptimize(b.data());
-    if (NoAlias)
+    EIGEN_IF_CONSTEXPR (NoAlias)
       c.noalias() = a * b;
     else
       c = a * b;
@@ -37,7 +37,7 @@ static void BM_MatMul(benchmark::State& state) {
 template <typename Scalar, int N, bool NoAlias>
 EIGEN_DONT_INLINE void matmul_out_of_line(Matrix<Scalar, N, N>& c, const Matrix<Scalar, N, N>& a,
                                           const Matrix<Scalar, N, N>& b) {
-  if (NoAlias)
+  EIGEN_IF_CONSTEXPR (NoAlias)
     c.noalias() = a * b;
   else
     c = a * b;

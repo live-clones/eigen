@@ -58,6 +58,8 @@ struct CoeffLoader {
     return m_tensor.template packet<LoadMode>(index);
   }
 
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE const Tensor& evaluator() const { return m_tensor; }
+
  private:
   const Tensor m_tensor;
 };
@@ -128,7 +130,8 @@ class SimpleTensorContractionMapper {
     Index nocontract_val = left ? row : col;
     Index linidx = 0;
     EIGEN_UNROLL_LOOP
-    for (int i = static_cast<int>(array_size<nocontract_t>::value) - 1; i > 0; i--) {
+    for (std::size_t i = array_size<nocontract_t>::value; i > 1;) {
+      --i;
       const Index idx = nocontract_val / m_ij_strides[i];
       linidx += idx * m_nocontract_strides[i];
       nocontract_val -= idx * m_ij_strides[i];
@@ -145,7 +148,8 @@ class SimpleTensorContractionMapper {
     Index contract_val = left ? col : row;
     EIGEN_IF_CONSTEXPR (array_size<contract_t>::value > 0) {
       EIGEN_UNROLL_LOOP
-      for (int i = static_cast<int>(array_size<contract_t>::value) - 1; i > 0; i--) {
+      for (std::size_t i = array_size<contract_t>::value; i > 1;) {
+        --i;
         const Index idx = contract_val / m_k_strides[i];
         linidx += idx * m_contract_strides[i];
         contract_val -= idx * m_k_strides[i];
@@ -169,7 +173,8 @@ class SimpleTensorContractionMapper {
     Index linidx[2] = {0, 0};
     EIGEN_IF_CONSTEXPR (array_size<typename Tensor::Dimensions>::value > array_size<contract_t>::value) {
       EIGEN_UNROLL_LOOP
-      for (int i = static_cast<int>(array_size<nocontract_t>::value) - 1; i > 0; i--) {
+      for (std::size_t i = array_size<nocontract_t>::value; i > 1;) {
+        --i;
         const Index idx0 = nocontract_val[0] / m_ij_strides[i];
         const Index idx1 = nocontract_val[1] / m_ij_strides[i];
         linidx[0] += idx0 * m_nocontract_strides[i];
@@ -190,7 +195,8 @@ class SimpleTensorContractionMapper {
     Index contract_val[2] = {left ? col : row, left ? col : row + distance};
     EIGEN_IF_CONSTEXPR (array_size<contract_t>::value > 0) {
       EIGEN_UNROLL_LOOP
-      for (int i = static_cast<int>(array_size<contract_t>::value) - 1; i > 0; i--) {
+      for (std::size_t i = array_size<contract_t>::value; i > 1;) {
+        --i;
         const Index idx0 = contract_val[0] / m_k_strides[i];
         const Index idx1 = contract_val[1] / m_k_strides[i];
         linidx[0] += idx0 * m_contract_strides[i];
@@ -282,7 +288,7 @@ class BaseTensorContractionMapper
       }
     }
 
-    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketT>::alignment) Scalar data[packet_size];
+    EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<PacketT>::alignment) Scalar data[static_cast<std::size_t>(packet_size)];
 
     data[0] = this->m_tensor.coeff(first);
     EIGEN_UNROLL_LOOP

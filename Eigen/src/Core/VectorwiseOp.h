@@ -109,8 +109,7 @@ EIGEN_MEMBER_FUNCTOR(blueNorm, Size* NumTraits<Scalar>::ReadCost + (2 * Size + 8
 EIGEN_MEMBER_FUNCTOR(
     hypotNorm,
     ((NumTraits<Scalar>::IsComplex ? 2 * Size : Size) - 1) *
-        functor_traits<
-            scalar_hypot_op<typename stable_norm_accumulator<typename NumTraits<Scalar>::Real>::type>>::Cost);
+        functor_traits<scalar_hypot_op<typename scalar_accumulator<typename NumTraits<Scalar>::Real>::type>>::Cost);
 EIGEN_MEMBER_FUNCTOR(all, (Size - 1) * NumTraits<Scalar>::AddCost);
 EIGEN_MEMBER_FUNCTOR(any, (Size - 1) * NumTraits<Scalar>::AddCost);
 EIGEN_MEMBER_FUNCTOR(count, (Size - 1) * NumTraits<Scalar>::AddCost);
@@ -162,6 +161,11 @@ struct partial_squared_norm<ExpressionType, Direction, true> {
                        Direction>;
   EIGEN_DEVICE_FUNC static Type run(const ExpressionType& matrix) { return Type(matrix); }
 };
+
+// XprType, whose scalars are From, or its cast to To if the types differ.
+template <typename XprType, typename From, typename To>
+using cast_expression_t =
+    std::conditional_t<std::is_same<From, To>::value, XprType, CwiseUnaryOp<core_cast_op<From, To>, const XprType>>;
 
 template <int p, typename ResultType, typename Scalar>
 struct member_lpnorm {
@@ -271,6 +275,23 @@ class VectorwiseOp {
   enum { isVertical = (Direction == Vertical) ? 1 : 0, isHorizontal = (Direction == Horizontal) ? 1 : 0 };
 
  protected:
+  // Sums, products and norms reduce the expression cast to Accumulator and round the result once.
+  using Accumulator = typename internal::scalar_accumulator<Scalar>::type;
+  using RealAccumulator = typename NumTraits<Accumulator>::Real;
+  using WideExpression = internal::cast_expression_t<ExpressionType, Scalar, Accumulator>;
+  using WideSum = PartialReduxExpr<WideExpression, internal::member_sum<Accumulator, Accumulator>, Direction>;
+  using WideProd = PartialReduxExpr<WideExpression, internal::member_prod<Accumulator, Accumulator>, Direction>;
+  using WideMean = EIGEN_EXPR_BINARYOP_SCALAR_RETURN_TYPE(WideSum, Accumulator, internal::scalar_quotient_op);
+  using WideNestedCleaned = internal::cast_expression_t<ExpressionTypeNestedCleaned, Scalar, Accumulator>;
+  using WidePartialSquaredNorm = internal::partial_squared_norm<WideNestedCleaned, Direction>;
+  using WideSquaredNorm = typename WidePartialSquaredNorm::Type;
+  using WideNorm = CwiseUnaryOp<internal::scalar_sqrt_op<RealAccumulator>, const WideSquaredNorm>;
+
+  EIGEN_DEVICE_FUNC WideSum wideSum() const { return WideSum(_expression().template cast<Accumulator>()); }
+  EIGEN_DEVICE_FUNC WideSquaredNorm wideSquaredNorm() const {
+    return WidePartialSquaredNorm::run(m_matrix.template cast<Accumulator>());
+  }
+
   template <typename OtherDerived>
   struct ExtendedType {
     using Type = Replicate<OtherDerived, isVertical ? 1 : ExpressionType::RowsAtCompileTime,
@@ -393,17 +414,17 @@ class VectorwiseOp {
 
   using MinCoeffReturnType = typename ReturnType<Eigen::internal::member_minCoeff>::Type;
   using MaxCoeffReturnType = typename ReturnType<Eigen::internal::member_maxCoeff>::Type;
-  using SquaredNormReturnType = typename internal::partial_squared_norm<ExpressionTypeNestedCleaned, Direction>::Type;
-  using NormReturnType = CwiseUnaryOp<internal::scalar_sqrt_op<RealScalar>, const SquaredNormReturnType>;
+  using SquaredNormReturnType = internal::cast_expression_t<WideSquaredNorm, RealAccumulator, RealScalar>;
+  using NormReturnType = internal::cast_expression_t<WideNorm, RealAccumulator, RealScalar>;
   using BlueNormReturnType = typename ReturnType<Eigen::internal::member_blueNorm, RealScalar>::Type;
   using StableNormReturnType = typename ReturnType<Eigen::internal::member_stableNorm, RealScalar>::Type;
   using HypotNormReturnType = typename ReturnType<Eigen::internal::member_hypotNorm, RealScalar>::Type;
-  using SumReturnType = typename ReturnType<Eigen::internal::member_sum>::Type;
-  using MeanReturnType = EIGEN_EXPR_BINARYOP_SCALAR_RETURN_TYPE(SumReturnType, Scalar, internal::scalar_quotient_op);
+  using SumReturnType = internal::cast_expression_t<WideSum, Accumulator, Scalar>;
+  using MeanReturnType = internal::cast_expression_t<WideMean, Accumulator, Scalar>;
   using AllReturnType = typename ReturnType<Eigen::internal::member_all, bool>::Type;
   using AnyReturnType = typename ReturnType<Eigen::internal::member_any, bool>::Type;
   using CountReturnType = PartialReduxExpr<ExpressionType, internal::member_count<Index, Scalar>, Direction>;
-  using ProdReturnType = typename ReturnType<Eigen::internal::member_prod>::Type;
+  using ProdReturnType = internal::cast_expression_t<WideProd, Accumulator, Scalar>;
   using ConstReverseReturnType = Reverse<const ExpressionType, Direction>;
   using ReverseReturnType = Reverse<ExpressionType, Direction>;
 
@@ -454,9 +475,7 @@ class VectorwiseOp {
    * Output: \verbinclude PartialRedux_squaredNorm.out
    *
    * \sa DenseBase::squaredNorm() */
-  EIGEN_DEVICE_FUNC const SquaredNormReturnType squaredNorm() const {
-    return internal::partial_squared_norm<ExpressionTypeNestedCleaned, Direction>::run(m_matrix);
-  }
+  EIGEN_DEVICE_FUNC const SquaredNormReturnType squaredNorm() const { return SquaredNormReturnType(wideSquaredNorm()); }
 
   /** \returns a row (or column) vector expression of the norm
    * of each column (or row) of the referenced expression.
@@ -466,7 +485,7 @@ class VectorwiseOp {
    * Output: \verbinclude PartialRedux_norm.out
    *
    * \sa DenseBase::norm() */
-  EIGEN_DEVICE_FUNC const NormReturnType norm() const { return NormReturnType(squaredNorm()); }
+  EIGEN_DEVICE_FUNC const NormReturnType norm() const { return NormReturnType(WideNorm(wideSquaredNorm())); }
 
   /** \returns a row (or column) vector expression of the norm
    * of each column (or row) of the referenced expression.
@@ -512,13 +531,15 @@ class VectorwiseOp {
    * Output: \verbinclude PartialRedux_sum.out
    *
    * \sa DenseBase::sum() */
-  EIGEN_DEVICE_FUNC const SumReturnType sum() const { return SumReturnType(_expression()); }
+  EIGEN_DEVICE_FUNC const SumReturnType sum() const { return SumReturnType(wideSum()); }
 
   /** \returns a row (or column) vector expression of the mean
    * of each column (or row) of the referenced expression.
    *
    * \sa DenseBase::mean() */
-  EIGEN_DEVICE_FUNC const MeanReturnType mean() const { return sum() / Scalar(redux_length()); }
+  EIGEN_DEVICE_FUNC const MeanReturnType mean() const {
+    return MeanReturnType(wideSum() / internal::scalar_from_index<Accumulator>(redux_length()));
+  }
 
   /** \returns a row (or column) vector expression representing
    * whether \b all coefficients of each respective column (or row) are \c true.
@@ -552,7 +573,9 @@ class VectorwiseOp {
    * Output: \verbinclude PartialRedux_prod.out
    *
    * \sa DenseBase::prod() */
-  EIGEN_DEVICE_FUNC const ProdReturnType prod() const { return ProdReturnType(_expression()); }
+  EIGEN_DEVICE_FUNC const ProdReturnType prod() const {
+    return ProdReturnType(WideProd(_expression().template cast<Accumulator>()));
+  }
 
   /** \returns a matrix expression
    * where each column (or row) are reversed.
@@ -817,9 +840,11 @@ class VectorwiseOp {
   }
 
   using Normalized_NonzeroNormType =
-      CwiseUnaryOp<internal::scalar_replace_zero_with_one_op<Scalar>, const NormReturnType>;
-  using NormalizedReturnType = CwiseBinaryOp<internal::scalar_quotient_op<Scalar>, const ExpressionTypeNestedCleaned,
-                                             const typename OppositeExtendedType<Normalized_NonzeroNormType>::Type>;
+      CwiseUnaryOp<internal::scalar_replace_zero_with_one_op<Accumulator>, const WideNorm>;
+  using NormalizedReturnType =
+      internal::cast_expression_t<CwiseBinaryOp<internal::scalar_quotient_op<Accumulator>, const WideNestedCleaned,
+                                                const typename OppositeExtendedType<Normalized_NonzeroNormType>::Type>,
+                                  Accumulator, Scalar>;
 
   /** \returns an expression where each column (or row) of the referenced matrix are normalized.
    * The referenced matrix is \b not modified.
@@ -830,7 +855,9 @@ class VectorwiseOp {
    * \sa MatrixBase::normalized(), normalize()
    */
   EIGEN_DEVICE_FUNC NormalizedReturnType normalized() const {
-    return m_matrix.cwiseQuotient(extendedToOpposite(Normalized_NonzeroNormType(this->norm())));
+    return m_matrix.template cast<Accumulator>()
+        .cwiseQuotient(extendedToOpposite(Normalized_NonzeroNormType(WideNorm(wideSquaredNorm()))))
+        .template cast<Scalar>();
   }
 
   /** Normalize in-place each row or columns of the referenced matrix.

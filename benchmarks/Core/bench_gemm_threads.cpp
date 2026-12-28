@@ -33,7 +33,7 @@ static void BM_GemmThreads(benchmark::State& state) {
   ThreadPool pool(threads);
   setGemmThreadPool(&pool);
   const int units = nbSmeUnits();
-  if (Uncapped) setNbSmeUnits(0);
+  EIGEN_IF_CONSTEXPR (Uncapped) setNbSmeUnits(0);
   Mat a = Mat::Random(n, n), b = Mat::Random(n, n), c = Mat::Zero(n, n);
   for (auto _ : state) {
     gemm(a, b, c);

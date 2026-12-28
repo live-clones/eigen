@@ -389,6 +389,81 @@ struct Assignment<DstXprType, SrcXprType, Functor, Diagonal2Sparse> {
     dst.derived().diagonal() -= src.diagonal();
   }
 };
+
+struct Permutation2Sparse {};
+
+template <>
+struct AssignmentKind<SparseShape, PermutationShape> {
+  using Kind = Permutation2Sparse;
+};
+
+template <>
+struct AssignmentKind<SparseShape, ScaledPermutationShape> {
+  using Kind = Permutation2Sparse;
+};
+
+template <typename DstXprType, typename SrcXprType, typename Functor>
+struct Assignment<DstXprType, SrcXprType, Functor, Permutation2Sparse> {
+  using Scalar = typename DstXprType::Scalar;
+  using StorageIndex = typename DstXprType::StorageIndex;
+  static constexpr bool IsRowMajor = bool(DstXprType::IsRowMajor);
+  using OwnScalar = typename traits<SrcXprType>::Scalar;
+  // dst += src and dst -= src need a sum of the two scalar types, not a conversion. That of a permutation is void.
+  using TermScalar = std::conditional_t<std::is_void<OwnScalar>::value, Scalar, OwnScalar>;
+  template <typename ValueScalar>
+  using PlainObject = SparseMatrix<ValueScalar, IsRowMajor ? RowMajor : ColMajor, StorageIndex>;
+
+  template <typename ValueScalar, typename Derived>
+  static PlainObject<ValueScalar> toSparse(const PermutationBase<Derived> &src) {
+    return fromEntries<ValueScalar, false>(src.indices(), Matrix<ValueScalar, Dynamic, 1>::Ones(src.rows()));
+  }
+
+  template <typename ValueScalar, typename PermutationType>
+  static PlainObject<ValueScalar> toSparse(const Inverse<PermutationType> &src) {
+    return fromEntries<ValueScalar, true>(src.nestedExpression().indices(),
+                                          Matrix<ValueScalar, Dynamic, 1>::Ones(src.rows()));
+  }
+
+  template <typename ValueScalar, typename Derived>
+  static PlainObject<ValueScalar> toSparse(const ScaledPermutationBase<Derived> &src) {
+    return fromEntries<ValueScalar, false>(src.indices(), src.scales());
+  }
+
+  // The matrix with the coefficients values(k) at (indices(k), k), or at (k, indices(k)) if Transposed.
+  template <typename ValueScalar, bool Transposed, typename Indices, typename Values>
+  static PlainObject<ValueScalar> fromEntries(const Indices &indices, const Values &values) {
+    constexpr bool OuterIsEntry = Transposed == IsRowMajor;
+    const evaluator<Indices> index(indices);
+    const evaluator<Values> value(values);
+    const Index size = indices.size();
+    PlainObject<ValueScalar> result(size, size);
+    result.resizeNonZeros(size);
+    for (Index k = 0; k < size; ++k) {
+      const Index i = convert_index<Index>(index.coeff(k));
+      eigen_assert(i >= 0 && i < size && "invalid permutation index");
+      const Index outer = OuterIsEntry ? k : i;
+      result.outerIndexPtr()[k + 1] = static_cast<StorageIndex>(k + 1);
+      result.innerIndexPtr()[outer] = static_cast<StorageIndex>(OuterIsEntry ? i : k);
+      result.valuePtr()[outer] = value.coeff(k);
+    }
+    return result;
+  }
+
+  template <typename SrcScalar>
+  static void run(DstXprType &dst, const SrcXprType &src, const internal::assign_op<Scalar, SrcScalar> & /*func*/) {
+    dst = toSparse<Scalar>(src);
+  }
+
+  template <typename SrcScalar>
+  static void run(DstXprType &dst, const SrcXprType &src, const internal::add_assign_op<Scalar, SrcScalar> & /*func*/) {
+    dst += toSparse<TermScalar>(src);
+  }
+
+  template <typename SrcScalar>
+  static void run(DstXprType &dst, const SrcXprType &src, const internal::sub_assign_op<Scalar, SrcScalar> & /*func*/) {
+    dst -= toSparse<TermScalar>(src);
+  }
+};
 }  // end namespace internal
 
 }  // end namespace Eigen

@@ -269,7 +269,7 @@ class SparseSolverBase {
     // need the value array conjugated (see csc_upload_values). For general
     // solvers, we must convert to actual RowMajor CSR so cuDSS sees the
     // correct matrix, not A^T.
-    if (Derived::needs_csr_conversion()) {
+    EIGEN_IF_CONSTEXPR (Derived::needs_csr_conversion()) {
       const CsrMat csr(input);
       nnz_ = csr.nonZeros();
       upload_compressed(csr.outerIndexPtr(), csr.innerIndexPtr(), csr.valuePtr());
@@ -339,7 +339,7 @@ class SparseSolverBase {
     Index value_nnz;
     CsrMat csr_tmp;
     SpMat csc_storage;
-    if (Derived::needs_csr_conversion()) {
+    EIGEN_IF_CONSTEXPR (Derived::needs_csr_conversion()) {
       csr_tmp = CsrMat(input);
       value_ptr = csr_tmp.valuePtr();
       value_nnz = csr_tmp.nonZeros();

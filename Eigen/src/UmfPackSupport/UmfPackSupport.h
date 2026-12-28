@@ -610,28 +610,31 @@ template <typename MatrixType>
 template <typename BDerived, typename XDerived>
 bool UmfPackLU<MatrixType>::_solve_impl(const MatrixBase<BDerived> &b, MatrixBase<XDerived> &x) const {
   Index rhsCols = b.cols();
-  eigen_assert((BDerived::Flags & RowMajorBit) == 0 && "UmfPackLU backend does not support non col-major rhs yet");
-  eigen_assert((XDerived::Flags & RowMajorBit) == 0 && "UmfPackLU backend does not support non col-major result yet");
   eigen_assert(b.derived().data() != x.derived().data() && " Umfpack does not support inplace solve");
 
+  // umfpack_solve() takes contiguous columns, which a row-major or strided b or x does not have.
+  const bool copy_b = (BDerived::Flags & RowMajorBit) != 0 || b.innerStride() != 1;
+  const bool copy_x = (XDerived::Flags & RowMajorBit) != 0 || x.innerStride() != 1;
   Scalar *x_ptr = 0;
   Matrix<Scalar, Dynamic, 1> x_tmp;
-  if (x.innerStride() != 1) {
+  if (copy_x) {
     x_tmp.resize(x.rows());
     x_ptr = x_tmp.data();
   }
   Matrix<Scalar, Dynamic, 1> b_tmp;
   for (int j = 0; j < rhsCols; ++j) {
-    if (x.innerStride() == 1) x_ptr = &x.col(j).coeffRef(0);
-    const Scalar *b_ptr = b.derived().data() + j * b.derived().outerStride();
-    if (b.innerStride() != 1) {
+    if (!copy_x) x_ptr = &x.col(j).coeffRef(0);
+    const Scalar* b_ptr;
+    if (copy_b) {
       b_tmp = b.col(j);
       b_ptr = b_tmp.data();
+    } else {
+      b_ptr = b.derived().data() + j * b.derived().outerStride();
     }
     StorageIndex errorCode =
         umfpack_solve(UMFPACK_A, mp_matrix.outerIndexPtr(), mp_matrix.innerIndexPtr(), mp_matrix.valuePtr(), x_ptr,
                       const_cast<Scalar *>(b_ptr), m_numeric, m_control.data(), m_umfpackInfo.data());
-    if (x.innerStride() != 1) x.col(j) = x_tmp;
+    if (copy_x) x.col(j) = x_tmp;
     if (errorCode != 0) return false;
   }
 

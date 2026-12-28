@@ -213,6 +213,19 @@ means that the STL's function \c std::foo will be potentially called if it is co
 </tr>
 <tr>
   <td class="code">
+  \anchor cwisetable_rcbrt
+  a.\link ArrayBase::rcbrt rcbrt\endlink(); \n
+  \link Eigen::rcbrt rcbrt\endlink(a);
+  </td>
+  <td>computes reciprocal cube root (\f$ 1/{\sqrt[3]{ a_i }} \f$)</td>
+  <td class="code">
+  using <a href="http://en.cppreference.com/w/cpp/numeric/math/cbrt">std::cbrt</a>; \n
+  1/cbrt(a[i]); \n
+  </td>
+  <td></td>
+</tr>
+<tr>
+  <td class="code">
   \anchor cwisetable_square
   a.\link ArrayBase::square square\endlink(); \n
   \link Eigen::square square\endlink(a);
@@ -754,6 +767,7 @@ in <tt>test/ulp_accuracy/</tt>.
 <tr><td>sqrt</td>     <td>0</td>     <td>0.000</td> <td>100%</td>  <td>Uses hardware sqrt; \ref CoeffwiseMathFunctionsAccuracy_note7 "7"</td></tr>
 <tr><td>cbrt</td>     <td>1</td>     <td>0.117</td> <td>88.3%</td> <td>\ref CoeffwiseMathFunctionsAccuracy_note6 "6"</td></tr>
 <tr><td>rsqrt</td>    <td>&infin;</td> <td>0.114</td> <td>88.2%</td> <td>\ref CoeffwiseMathFunctionsAccuracy_note4 "4"</td></tr>
+<tr><td>rcbrt</td>    <td>1</td>     <td>0.092</td> <td>90.8%</td> <td>\ref CoeffwiseMathFunctionsAccuracy_note9 "9"</td></tr>
 </table>
 
 \subsection CoeffwiseMathFunctionsAccuracy_double Double precision
@@ -791,6 +805,7 @@ in <tt>test/ulp_accuracy/</tt>.
 <tr><td>sqrt</td>     <td>0</td>       <td>0.000</td> <td>100%</td>  <td>Uses hardware sqrt; \ref CoeffwiseMathFunctionsAccuracy_note7 "7"</td></tr>
 <tr><td>cbrt</td>     <td>1</td>       <td>0.115</td> <td>88.5%</td> <td>\ref CoeffwiseMathFunctionsAccuracy_note6 "6"</td></tr>
 <tr><td>rsqrt</td>    <td>&infin;</td> <td>0.135</td> <td>86.5%</td> <td>\ref CoeffwiseMathFunctionsAccuracy_note4 "4"</td></tr>
+<tr><td>rcbrt</td>    <td>1</td>       <td>0.091</td> <td>90.9%</td> <td>\ref CoeffwiseMathFunctionsAccuracy_note9 "9"</td></tr>
 </table>
 
 \subsection CoeffwiseMathFunctionsAccuracy_notes Notes
@@ -837,7 +852,8 @@ On targets whose packet multiply-add is fused (FMA on x86, NEON on AArch64, SVE,
 packet cbrt uses a compensated residual in the last Halley step. The AVX2/FMA float path had a
 measured maximum error of 1 ULP and rounded correctly on 97.9% of the measured inputs. The four-lane AVX2/FMA
 binary64 specialization uses an inverse cube-root seed and a compensated reconstruction, with
-a round-to-nearest error bound of 0.50000000000001 ULP.
+a round-to-nearest error bound of 0.50000000000001 ULP. The coefficients that do not fill a packet
+also take a packet kernel, not std::cbrt.
 
 \anchor CoeffwiseMathFunctionsAccuracy_note7
 <b>7. sqrt with AVX512:</b>
@@ -855,6 +871,13 @@ in double without FMA (c = 17.71) and 8.2 with FMA (c = 17.66). The maximum erro
 <tt>ulp_accuracy</tt> against MPFR on SSE2: 6 ULP in float (exhaustive over [1e-3, 9.5], at |x| = 4.9) and 10 ULP in
 double, which samples a finer step (1e-8 above |x| = 8, at |x| = 14.2) than the 10<sup>-6</sup> of the other double
 entries. With AVX2 and FMA the same measurements give 5 ULP in float and 8 ULP in double.
+
+\anchor CoeffwiseMathFunctionsAccuracy_note9
+<b>9. rcbrt:</b>
+Scaling x by 8 scales rcbrt(x) by exactly 1/2, so the maximum errors are measured on [1/8, 1]: every float, and 13.9
+million doubles. The other columns are measured over the full range with a step of 10<sup>-5</sup> in float and
+10<sup>-4</sup> in double. With a fused multiply-add (AVX2 or AVX512), 99.1% of the float and 99.98% of the double
+results are exact, and the max error is also 1 ULP. The coefficients that do not fill a packet have the same accuracy.
 
 */
 

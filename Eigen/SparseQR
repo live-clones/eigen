@@ -11,6 +11,7 @@
 #define EIGEN_SPARSEQR_MODULE_H
 
 #include "SparseCore"
+#include "Householder"
 #include "OrderingMethods"
 #include "src/Core/util/DisableStupidWarnings.h"
 

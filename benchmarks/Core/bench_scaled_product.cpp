@@ -9,10 +9,10 @@ using namespace Eigen;
 template <int Operation, typename Mat, typename Vec>
 static void scaled_product(Mat& dst, const Mat& lhs, const Mat& rhs, const Vec& diagonal) {
   using Scalar = typename Mat::Scalar;
-  if (Operation == 0) dst.noalias() = Scalar(2) * (lhs * rhs);
-  if (Operation == 1) dst = Scalar(2) * (lhs * rhs) + Mat::Zero(dst.rows(), dst.cols());
-  if (Operation == 2) dst.noalias() = Scalar(2) * (lhs.template triangularView<Lower>() * rhs);
-  if (Operation == 3) dst.noalias() = Scalar(2) * (diagonal.asDiagonal() * rhs);
+  EIGEN_IF_CONSTEXPR (Operation == 0) dst.noalias() = Scalar(2) * (lhs * rhs);
+  EIGEN_IF_CONSTEXPR (Operation == 1) dst = Scalar(2) * (lhs * rhs) + Mat::Zero(dst.rows(), dst.cols());
+  EIGEN_IF_CONSTEXPR (Operation == 2) dst.noalias() = Scalar(2) * (lhs.template triangularView<Lower>() * rhs);
+  EIGEN_IF_CONSTEXPR (Operation == 3) dst.noalias() = Scalar(2) * (diagonal.asDiagonal() * rhs);
 }
 
 template <typename Scalar, int Order, int Operation>
@@ -29,7 +29,7 @@ static void BM_ScaledProduct(benchmark::State& state) {
     for (Index i = 0; i < n; ++i) {
       Scalar expected = Scalar(0);
       Real magnitude = Real(0);
-      if (Operation == 3) {
+      EIGEN_IF_CONSTEXPR (Operation == 3) {
         expected = diagonal(i) * rhs(i, j);
         magnitude = numext::abs(diagonal(i)) * numext::abs(rhs(i, j));
       } else {

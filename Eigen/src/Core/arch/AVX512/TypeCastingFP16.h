@@ -67,6 +67,11 @@ EIGEN_STRONG_INLINE Packet16f pcast<Packet32h, Packet16f>(const Packet32h& a) {
   Packet16h low = _mm256_castpd_ph(_mm512_extractf64x4_pd(_mm512_castph_pd(a), 0));
   return _mm512_cvtxph_ps(low);
 }
+// The cast evaluator reads four coefficients through a Packet32h.
+template <>
+EIGEN_STRONG_INLINE Packet4f pcast<Packet32h, Packet4f>(const Packet32h& a) {
+  return _mm_cvtxph_ps(_mm512_castph512_ph128(a));
+}
 template <>
 EIGEN_STRONG_INLINE Packet8f pcast<Packet16h, Packet8f>(const Packet16h& a) {
   // Discard second-half of input.

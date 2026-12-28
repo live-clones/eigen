@@ -208,7 +208,8 @@ void cache_sizes_affinity() {
   VERIFY(sched_setaffinity(0, sizeof(restricted), &restricted) == 0);
   const CpuCacheTopology seen = internal::queryCpuCacheTopologySysfs();
   const CpuCacheTopology expected = internal::queryCpuCacheTopologySysfs(
-      "/sys/devices/system/cpu", [&restricted](int cpu) { return cpu < CPU_SETSIZE && CPU_ISSET(cpu, &restricted); });
+      "/sys/devices/system/cpu",
+      [&restricted](int cpu) { return cpu < CPU_SETSIZE && CPU_ISSET(static_cast<std::size_t>(cpu), &restricted); });
   VERIFY(sched_setaffinity(0, sizeof(original), &original) == 0);
   VERIFY(same_topology(seen, expected));
 }

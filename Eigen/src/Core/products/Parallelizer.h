@@ -416,7 +416,7 @@ EIGEN_STRONG_INLINE void parallelize_gemm(const Functor& func, Index rows, Index
       // a blocking wake-up costs a short product) before it blocks on the barrier, which it always passes, also
       // before an exception from its own part leaves this frame.
       std::atomic<int> pending(threads - 1);
-      Barrier done(threads - 1);
+      Barrier done(static_cast<unsigned int>(threads - 1));
       for (int i = 0; i < threads - 1; ++i)
         pool->Schedule([&part, &pending, &done, i] {
           part(i);
@@ -476,7 +476,7 @@ EIGEN_STRONG_INLINE void parallelize_gemm(const Functor& func, Index rows, Index
   }
 
 #elif defined(EIGEN_GEMM_THREADPOOL)
-  Barrier barrier(threads);
+  Barrier barrier(static_cast<unsigned>(threads));
   auto task = [=, &func, &barrier, &task_info](int i) {
     Index actual_threads = threads;
     GemmParallelInfo<Index> info(i, static_cast<int>(actual_threads), task_info);

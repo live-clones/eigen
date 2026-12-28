@@ -26,7 +26,7 @@ template <typename PolynomialType>
 PolynomialType polyder(const PolynomialType& p) {
   using Scalar = typename PolynomialType::Scalar;
   PolynomialType res(p.size());
-  for (Index i = 1; i < p.size(); ++i) res[i - 1] = p[i] * Scalar(i);
+  for (Index i = 1; i < p.size(); ++i) res[i - 1] = p[i] * Scalar(typename NumTraits<Scalar>::Real(i));
   res[p.size() - 1] = 0.;
   return res;
 }
@@ -66,7 +66,7 @@ bool aux_evalSolver(const POLYNOMIAL& pols, SOLVER& psolve) {
     cerr << endl;
   }
 
-  std::vector<RealScalar> rootModuli(roots.size());
+  std::vector<RealScalar> rootModuli(static_cast<std::size_t>(roots.size()));
   Map<EvalRootsType> aux(&rootModuli[0], roots.size());
   aux = roots.array().abs();
   std::sort(rootModuli.begin(), rootModuli.end());
@@ -264,7 +264,7 @@ void polynomialsolver_refinement_accuracy(int deg) {
   for (Index i = 0; i < deg; ++i)
     VERIFY(root_backward_error<WideReal>(pols, solver.roots()[i]) <= WideReal(4 * deg) * eps);
 
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     for (Index i = 0; i < deg; ++i) {
       if (numext::imag(solver.roots()[i]) == RealScalar(0)) continue;
       bool paired = false;
@@ -404,8 +404,8 @@ void polynomialsolver_separated_roots() {
       roots.push_back(candidate);
       if (complexPairs && static_cast<Index>(roots.size()) < degree + degree % 2) roots.push_back(std::conj(candidate));
     }
-    Matrix<std::complex<double>, Dynamic, 1> rootVector(roots.size()), monic;
-    for (Index i = 0; i < rootVector.size(); ++i) rootVector[i] = roots[i];
+    Matrix<std::complex<double>, Dynamic, 1> rootVector(internal::convert_index<Index>(roots.size())), monic;
+    std::copy(roots.begin(), roots.end(), rootVector.data());
     roots_to_monicPolynomial(rootVector, monic);
     const VectorXd pols = monic.real();
     PolynomialSolver<double, Dynamic> solver(pols, true);
@@ -448,9 +448,9 @@ void polynomialsolver_separated_roots() {
 inline void polynomialsolver_multiple_roots_as_a_set(const std::vector<double>& rootSet) {
   using LongComplex = std::complex<long double>;
   const double eps = NumTraits<double>::epsilon();
-  const Index n = rootSet.size();
+  const Index n = internal::convert_index<Index>(rootSet.size());
   Matrix<std::complex<double>, Dynamic, 1> roots(n), monic;
-  for (Index i = 0; i < n; ++i) roots[i] = rootSet[i];
+  std::copy(rootSet.begin(), rootSet.end(), roots.data());
   roots_to_monicPolynomial(roots, monic);
   const VectorXd poly = monic.real();
   const PolynomialSolver<double, Dynamic> solver(poly);
@@ -469,7 +469,7 @@ inline void polynomialsolver_multiple_roots_as_a_set(const std::vector<double>& 
   VERIFY(numext::abs(mean - 1.0) <= 32 * eps);  // measured at most 3 eps
 
   // The polynomial with the computed roots, in long double.
-  std::vector<LongComplex> rebuilt(n + 1, LongComplex(0));
+  VectorX<LongComplex> rebuilt = VectorX<LongComplex>::Zero(n + 1);
   rebuilt[0] = 1;
   for (Index i = 0; i < n; ++i) {  // multiply by (x - r_i)
     const LongComplex r(static_cast<long double>(solver.roots()[i].real()),
@@ -610,12 +610,12 @@ EIGEN_DECLARE_TEST(polynomialsolver) {
   }
   CALL_SUBTEST_15(polynomialsolver_complex_pair_kept<>());
   CALL_SUBTEST_15(polynomialsolver_tiny_root<>());
-  CALL_SUBTEST_15(polynomialsolver_zero_cluster<>());
-  CALL_SUBTEST_15(polynomialsolver_root_bound<>());
-  CALL_SUBTEST_15(polynomialsolver_separated_roots<>());
-  CALL_SUBTEST_15(polynomialsolver_multiple_roots<>());
-  CALL_SUBTEST_15(polynomialsolver_companion_failure<double>());
-  CALL_SUBTEST_15(polynomialsolver_companion_failure<std::complex<double>>());
+  CALL_SUBTEST_27(polynomialsolver_zero_cluster<>());
+  CALL_SUBTEST_27(polynomialsolver_root_bound<>());
+  CALL_SUBTEST_26(polynomialsolver_separated_roots<>());
+  CALL_SUBTEST_26(polynomialsolver_multiple_roots<>());
+  CALL_SUBTEST_26(polynomialsolver_companion_failure<double>());
+  CALL_SUBTEST_26(polynomialsolver_companion_failure<std::complex<double>>());
   CALL_SUBTEST_16(polynomialsolver_real_part_is_another_root<float>());
   CALL_SUBTEST_23(polynomialsolver_real_part_is_another_root<double>());
   CALL_SUBTEST_24(polynomialsolver_real_part_is_another_root<std::complex<double>>());

@@ -286,15 +286,15 @@ EIGEN_DECLARE_TEST(matrix_function) {
 
   CALL_SUBTEST_1(testInPlace(Matrix<float, 1, 1>()));
   CALL_SUBTEST_2(testInPlace(Matrix3cf()));
-  CALL_SUBTEST_3(testInPlace(MatrixXf(8, 8)));
+  CALL_SUBTEST_8(testInPlace(MatrixXf(8, 8)));
   CALL_SUBTEST_4(testInPlace(Matrix2d()));
-  CALL_SUBTEST_5(testInPlace(Matrix<double, 5, 5, RowMajor>()));
+  CALL_SUBTEST_10(testInPlace(Matrix<double, 5, 5, RowMajor>()));
   CALL_SUBTEST_6(testInPlace(Matrix4cd()));
   CALL_SUBTEST_7(testInPlace(MatrixXd(13, 13)));
 
   CALL_SUBTEST_1(testMapRef(Matrix<float, 1, 1>()));
   CALL_SUBTEST_2(testMapRef(Matrix3cf()));
-  CALL_SUBTEST_3(testMapRef(MatrixXf(8, 8)));
+  CALL_SUBTEST_9(testMapRef(MatrixXf(8, 8)));
   CALL_SUBTEST_7(testMapRef(MatrixXd(13, 13)));
 
   CALL_SUBTEST_3(testMatrixLogarithmSingular<MatrixXf>());

@@ -182,7 +182,7 @@ class RandomSetter {
     const Index innerSize = SwapStorage ? target.outerSize() : target.innerSize();
     m_outerPackets = outerSize >> OuterPacketBits;
     if (outerSize & OuterPacketMask) m_outerPackets += 1;
-    m_hashmaps = new HashMapType[m_outerPackets];
+    m_hashmaps = new HashMapType[static_cast<std::size_t>(m_outerPackets)];
     // compute number of bits needed to store inner indices
     Index aux = innerSize - 1;
     m_keyBitsOffset = 0;
@@ -206,7 +206,7 @@ class RandomSetter {
     // arrays: compacting an uncompressed target with the new offsets would read stale data.
     m_target->setZero();
     m_target->makeCompressed();
-    if (!SwapStorage)  // also means the map is sorted
+    EIGEN_IF_CONSTEXPR (!SwapStorage)  // also means the map is sorted
     {
       m_target->reserve(nonZeros());
       Index prevOuter = -1;

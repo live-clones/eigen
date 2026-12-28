@@ -285,7 +285,7 @@ void test_dense_quaternion_gemv_scales() {
   MatrixType matrix = MatrixType::Constant(Left ? depth : size, Left ? size : depth, Q(1, 2, 3, 4));
   Vector vector = Vector::Constant(depth, Q(2, 1, 0, 1));
   Result result(Left ? 1 : size, Left ? size : 1);
-  if (Left)
+  EIGEN_IF_CONSTEXPR (Left)
     result.noalias() = alpha * ((p * vector.transpose()) * matrix);
   else
     result.noalias() = alpha * ((p * matrix) * vector);
@@ -296,7 +296,7 @@ void test_dense_quaternion_gemv_scales() {
     const double scale = large ? 1e200 : 1e-200;
     matrix.setConstant(Q(1 / scale));
     vector.setConstant(Q(1));
-    if (Left)
+    EIGEN_IF_CONSTEXPR (Left)
       result.noalias() = Q(scale) * ((Q(scale) * vector.transpose()) * matrix);
     else
       result.noalias() = Q(scale) * ((Q(scale) * matrix) * vector);
@@ -422,6 +422,7 @@ void product_extra(const MatrixType& m) {
 }
 
 // Regression test for bug reported at http://forum.kde.org/viewtopic.php?f=74&t=96947
+template <int>
 void mat_mat_scalar_scalar_product() {
   Eigen::Matrix2Xd dNdxy(2, 3);
   dNdxy << -0.5, 0.5, 0, -0.3, 0, 0.3;
@@ -685,6 +686,11 @@ void array_destination_products() {
   VERIFY_IS_APPROX(trmmRight.matrix(), b * lower);
   const ArrayXd trmv = (2.0 * a).triangularView<UnitUpper>() * v;
   VERIFY_IS_APPROX(trmv.matrix(), upper * v);
+  const MatrixXd ua = a.triangularView<Upper>(), la = a.triangularView<Lower>();
+  const ArrayXXd upperUpper = a.triangularView<Upper>() * (2.0 * a).triangularView<UnitUpper>();
+  VERIFY_IS_APPROX(upperUpper.matrix(), ua * upper);
+  const ArrayXXd lowerLower = (2.0 * a).triangularView<UnitLower>() * a.triangularView<Lower>();
+  VERIFY_IS_APPROX(lowerLower.matrix(), lower * la);
 }
 
 template <int>
@@ -1430,10 +1436,10 @@ void fixed_gemm_workspace() {
 template <typename Scalar, int Order>
 void quaternion_transposed_product() {
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic, Order>;
-  const MatrixType a =
-      MatrixType::NullaryExpr(3, 2, [](Index i, Index j) { return Scalar(i + 1, 2 * j - 1, i - j, 1); });
-  const MatrixType b =
-      MatrixType::NullaryExpr(2, 4, [](Index i, Index j) { return Scalar(3 - j, i + j, 1 - i, j * j); });
+  const MatrixType a = MatrixType::NullaryExpr(
+      3, 2, [](Index i, Index j) { return Scalar(double(i + 1), double(2 * j - 1), double(i - j), 1); });
+  const MatrixType b = MatrixType::NullaryExpr(
+      2, 4, [](Index i, Index j) { return Scalar(double(3 - j), double(i + j), double(1 - i), double(j * j)); });
   MatrixType expected(a.rows(), b.cols()), expectedT(b.cols(), a.rows()), expectedH(b.cols(), a.rows());
   for (Index i = 0; i < a.rows(); ++i) {
     for (Index j = 0; j < b.cols(); ++j) {
@@ -1468,6 +1474,7 @@ void commutative_transposed_product_expression() {
                              Product<TransposeType, TransposeType, DefaultProduct>>::value));
 }
 
+template <int>
 void noncommutative_transposed_product_expression() {
   using QMatrix = Matrix<noncommutative_scalar::Quaternion, Dynamic, Dynamic>;
   using QProduct = Product<QMatrix, QMatrix, DefaultProduct>;
@@ -1476,6 +1483,7 @@ void noncommutative_transposed_product_expression() {
 
 // A scalar factor is folded into a structured lhs only when the view can represent it; a complex factor on a real
 // triangular view times a complex vector is evaluated through the unfolded product instead.
+template <int>
 void scaled_real_structured_complex_vector() {
   using Cf = std::complex<float>;
   const Index n = 7;
@@ -1541,7 +1549,7 @@ void ordered_gemv_scale_cost() {
   Result result(Left ? 1 : size, Left ? size : 1);
   internal::set_is_malloc_allowed(false);
   unannotated_product::multiplications = 0;
-  if (Left)
+  EIGEN_IF_CONSTEXPR (Left)
     result.noalias() = Scalar(0.5) * (vector.transpose() * matrix);
   else
     result.noalias() = Scalar(0.5) * (matrix * vector);
@@ -1564,7 +1572,7 @@ void ordered_gemv_stack_buffer_in_loop() {
   const Vector vector = Vector::Constant(depth, Q(2, 1, 0, 1));
   Result result = Result::Zero(Left ? 1 : size, Left ? size : 1);
   for (Index iteration = 0; iteration < iterations; ++iteration) {
-    if (Left) {
+    EIGEN_IF_CONSTEXPR (Left) {
       result.noalias() -= vector.transpose() * matrix;
       result.noalias() -= (p * vector.transpose()) * matrix;
     } else {
@@ -1653,12 +1661,12 @@ void constant_factor_shape() {
 }
 
 EIGEN_DECLARE_TEST(product_extra) {
-  CALL_SUBTEST_20(scaled_real_structured_complex_vector());
+  CALL_SUBTEST_20(scaled_real_structured_complex_vector<0>());
   CALL_SUBTEST_20((quaternion_transposed_product<noncommutative_scalar::Quaternion, ColMajor>()));
   CALL_SUBTEST_20((quaternion_transposed_product<noncommutative_scalar::Quaternion, RowMajor>()));
   CALL_SUBTEST_20(commutative_transposed_product_expression<double>());
   CALL_SUBTEST_20(commutative_transposed_product_expression<std::complex<double>>());
-  CALL_SUBTEST_20(noncommutative_transposed_product_expression());
+  CALL_SUBTEST_20(noncommutative_transposed_product_expression<0>());
   CALL_SUBTEST_20((ordered_gemv_stack_buffer_in_loop<ColMajor, false>()));
   CALL_SUBTEST_20((ordered_gemv_stack_buffer_in_loop<RowMajor, false>()));
   CALL_SUBTEST_20((ordered_gemv_stack_buffer_in_loop<ColMajor, true>()));
@@ -1717,7 +1725,7 @@ EIGEN_DECLARE_TEST(product_extra) {
         MatrixXf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_2(product_extra(
         MatrixXd(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
-    CALL_SUBTEST_2(mat_mat_scalar_scalar_product());
+    CALL_SUBTEST_2(mat_mat_scalar_scalar_product<0>());
     CALL_SUBTEST_3(product_extra(MatrixXcf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2),
                                            internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2))));
     CALL_SUBTEST_4(product_extra(MatrixXcd(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2),

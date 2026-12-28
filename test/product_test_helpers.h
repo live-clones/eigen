@@ -112,11 +112,14 @@ double frobenius_norm_in_double(const MatrixBase<Derived>& M) {
 // in Scalar, that rounding is one of the k+2 operations the bound already counts.
 template <typename Scalar, typename Accumulator, typename Derived>
 double result_rounding_bound(const MatrixBase<Derived>& expected, int num_products) {
-  if (std::is_same<product_accumulator_t<Scalar, Accumulator>, Scalar>::value) return 0.0;
-  return 0.5 * double(num_products) *
-         (static_cast<double>(NumTraits<Scalar>::epsilon()) * frobenius_norm_in_double(expected) +
-          static_cast<double>((std::numeric_limits<typename NumTraits<Scalar>::Real>::denorm_min)()) *
-              numext::sqrt(double(expected.size())));
+  EIGEN_IF_CONSTEXPR (std::is_same<product_accumulator_t<Scalar, Accumulator>, Scalar>::value) {
+    return 0.0;
+  } else {
+    return 0.5 * double(num_products) *
+           (static_cast<double>(NumTraits<Scalar>::epsilon()) * frobenius_norm_in_double(expected) +
+            static_cast<double>((std::numeric_limits<typename NumTraits<Scalar>::Real>::denorm_min)()) *
+                numext::sqrt(double(expected.size())));
+  }
 }
 
 // Returns true if ||actual - expected||_F <= bound.
@@ -195,6 +198,16 @@ bool bitwise_equal(const DenseBase<A>& a, const DenseBase<B>& b) {
     for (Index i = 0; i < a.rows(); ++i)
       if (!test::biteq(a.derived().coeff(i, j), b.derived().coeff(i, j))) return false;
   return true;
+}
+
+// Sets the coefficients that the triangular view of the given Mode does not own, including implicit diagonals, to NaN.
+template <int Mode, typename MatrixType>
+void poison_outside_triangle(MatrixType& a) {
+  using Scalar = typename MatrixType::Scalar;
+  for (Index j = 0; j < a.cols(); ++j)
+    for (Index i = 0; i < a.rows(); ++i)
+      if (((Mode & Lower) ? i < j : i > j) || ((Mode & (UnitDiag | ZeroDiag)) && i == j))
+        a(i, j) = Scalar(NumTraits<typename NumTraits<Scalar>::Real>::quiet_NaN());
 }
 
 // Returns true if every coefficient of `backing` outside the block that a strided Map placed on it addresses

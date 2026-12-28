@@ -69,6 +69,7 @@ limitations under the License.
   FUNCTION(PACKET_F, PACKET_BF16, plog10)                                               \
   FUNCTION(PACKET_F, PACKET_BF16, preciprocal)                                          \
   FUNCTION(PACKET_F, PACKET_BF16, pcbrt)                                                \
+  FUNCTION(PACKET_F, PACKET_BF16, prcbrt)                                               \
   FUNCTION(PACKET_F, PACKET_BF16, ptanh)
 
 #define EIGEN_INSTANTIATE_GENERIC_MATH_FUNCS_BF16(PACKET_F, PACKET_BF16) \
@@ -432,7 +433,7 @@ EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator>=(const bfloat16& a, const b
 #else
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC int16_t bfloat16_map_to_signed(numext::uint16_t bits) {
   constexpr numext::uint16_t kAbsMask = 0x7fff;
-  return (bits >> 15) ? -(bits & kAbsMask) : bits;
+  return static_cast<int16_t>((bits >> 15) ? -(bits & kAbsMask) : bits);
 }
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool bfloat16_is_ordered(numext::uint16_t a, numext::uint16_t b) {
   constexpr numext::uint16_t kAbsMask = 0x7fff;
@@ -841,6 +842,24 @@ struct random_impl<bfloat16> {
   }
 };
 
+// Plain min and max of the backends whose packets order 16-bit floats as integers, so that the packet lanes and the
+// scalar tail of an expression agree: -NaN < -inf < ... < -0 < +0 < ... < +inf < +NaN.
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE numext::int32_t float16_total_order(numext::int32_t bits) {
+  return bits ^ static_cast<numext::int32_t>(static_cast<numext::uint32_t>(bits) >> 17);
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmin_float16_scalar(const Scalar& a, const Scalar& b) {
+  numext::int16_t x = numext::bit_cast<numext::int16_t>(a);
+  numext::int16_t y = numext::bit_cast<numext::int16_t>(b);
+  return numext::bit_cast<Scalar>(float16_total_order(y) < float16_total_order(x) ? y : x);
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmax_float16_scalar(const Scalar& a, const Scalar& b) {
+  numext::int16_t x = numext::bit_cast<numext::int16_t>(a);
+  numext::int16_t y = numext::bit_cast<numext::int16_t>(b);
+  return numext::bit_cast<Scalar>(float16_total_order(x) < float16_total_order(y) ? y : x);
+}
+
 }  // namespace internal
 
 template <>
@@ -889,6 +908,12 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool(isinf)(const Eigen::bfloat16& h) {
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bool(isfinite)(const Eigen::bfloat16& h) {
   return (bfloat16_impl::isfinite)(h);
+}
+
+// Rounds once, as the packet version does.
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC Eigen::bfloat16 rcbrt(const Eigen::bfloat16& a) {
+  return Eigen::bfloat16(numext::rcbrt(static_cast<float>(a)));
 }
 
 template <>

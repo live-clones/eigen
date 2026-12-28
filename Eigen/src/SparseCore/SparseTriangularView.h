@@ -182,12 +182,6 @@ struct unary_evaluator<TriangularView<ArgType, Mode>, IteratorBased> : evaluator
 
 }  // end namespace internal
 
-template <typename Derived>
-template <int Mode>
-inline const TriangularView<const Derived, Mode> SparseMatrixBase<Derived>::triangularView() const {
-  return TriangularView<const Derived, Mode>(derived());
-}
-
 }  // end namespace Eigen
 
 #endif  // EIGEN_SPARSE_TRIANGULARVIEW_H

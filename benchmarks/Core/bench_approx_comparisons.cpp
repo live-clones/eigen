@@ -17,12 +17,16 @@ static void BM_ApproxComparison(benchmark::State& state) {
   const Real precision = Real(0.125);
   Vector x = Vector::Constant(size, Scalar(scale));
   Vector y = x * (Real(1) + precision / Real(2));
-  if (Operation != 0) x *= precision / Real(4);
+  EIGEN_IF_CONSTEXPR (Operation != 0) x *= precision / Real(4);
   const Real reference = Real(4) * scale;
   const auto compare = [&]() {
-    if (Operation == 0) return x.isApprox(y, precision);
-    if (Operation == 1) return x.isMuchSmallerThan(y, precision);
-    return x.isMuchSmallerThan(reference, precision);
+    EIGEN_IF_CONSTEXPR (Operation == 0) {
+      return x.isApprox(y, precision);
+    } else EIGEN_IF_CONSTEXPR (Operation == 1) {
+      return x.isMuchSmallerThan(y, precision);
+    } else {
+      return x.isMuchSmallerThan(reference, precision);
+    }
   };
   // The scalar reference has room for at most 256 coefficients at this scale.
   const bool expected = Operation != 2 || size <= 256;

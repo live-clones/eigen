@@ -14,6 +14,7 @@
 #include <Eigen/SVD>
 #include "solverbase.h"
 #include "fp_control.h"
+#include "qr_test_helpers.h"
 
 template <typename MatrixType>
 void cod() {
@@ -166,7 +167,7 @@ void qr() {
     Index size = rows;
     // Create a random diagonally dominant (thus invertible) matrix.
     m1 = MatrixType::Random(size, size);
-    m1.diagonal().array() += Scalar(2 * size);
+    m1.diagonal().array() += Scalar(RealScalar(2 * size));
     qr.compute(m1);
     MatrixType m1_inv = qr.inverse();
     m3 = m1 * MatrixType::Random(size, cols2);
@@ -233,7 +234,7 @@ void qr_kahan_matrix() {
 
   MatrixType m1;
   m1.setZero(rows, cols);
-  RealScalar s = std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / rows);
+  RealScalar s = static_cast<RealScalar>(std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / static_cast<double>(rows)));
   RealScalar c = std::sqrt(1 - s * s);
   RealScalar pow_s_i(1.0);  // pow(s,i)
   for (Index i = 0; i < rows; ++i) {
@@ -272,7 +273,7 @@ void qr_invertible() {
   MatrixType m1(size, size), m2(size, size), m3(size, size);
   m1 = MatrixType::Random(size, size);
 
-  if (std::is_same<RealScalar, float>::value) {
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) {
     // let's build a matrix more stable to inverse
     MatrixType a = MatrixType::Random(size, size * 2);
     m1 += a * a.adjoint();
@@ -446,15 +447,6 @@ void qr_empty() {
 
 // Column norms and the rank threshold must not square the entries: pivoting and rank detection have to work for entries
 // whose squares overflow or underflow.
-template <typename MatrixType>
-void qr_configure_blocking(ColPivHouseholderQR<MatrixType>&) {}
-template <typename QRType>
-void qr_configure_blocking(QRType&) {}
-template <typename MatrixType>
-void qr_configure_blocking(RandColPivHouseholderQR<MatrixType>& qr) {
-  qr.setBlockSize(4).setSeed(0x5ca1e);
-}
-
 template <typename QRType>
 void qr_extreme_scale() {
   using MatrixType = typename QRType::MatrixType;
@@ -540,13 +532,12 @@ void qr_flush_band() {
   const RealScalar maxnorm = A.colwise().norm().maxCoeff();
   for (const RealScalar factor : {RealScalar(2e4), RealScalar(3e4), RealScalar(4.5e4)}) {
     const MatrixType scaled = A * Scalar(factor * numext::sqrt((std::numeric_limits<RealScalar>::min)()) / maxnorm);
-    for (const FlushToZeroMode mode : {FlushToZeroMode::None, FlushToZeroMode::Both}) {
-      ScopedFlushToZero flush(mode);
+    forEachFlushToZeroMode([&](FlushToZeroMode) {
       QRType qr;
       EIGEN_IF_CONSTEXPR (Blocked) qr_configure_blocking(qr);
       qr.compute(scaled);
       VERIFY_IS_EQUAL(qr.rank(), cols);
-    }
+    });
   }
 }
 
@@ -670,6 +661,7 @@ EIGEN_DECLARE_TEST(qr_colpivoting) {
   // Test problem size constructors
   CALL_SUBTEST_9(ColPivHouseholderQR<MatrixXf>(10, 20));
   CALL_SUBTEST_2(qr_empty<MatrixXd>());
+
   CALL_SUBTEST_2((qr_empty_rhs<ColPivHouseholderQR<MatrixXd>, MatrixXd>()));
   CALL_SUBTEST_2((qr_empty_rhs<CompleteOrthogonalDecomposition<MatrixXd>, MatrixXd>()));
   CALL_SUBTEST_3((qr_empty_rhs<ColPivHouseholderQR<MatrixXcd>, MatrixXcd>()));
@@ -689,6 +681,25 @@ EIGEN_DECLARE_TEST(qr_colpivoting) {
   CALL_SUBTEST_3((qr_flush_band<ColPivHouseholderQR<MatrixXcf>, false>()));
   CALL_SUBTEST_10((qr_flush_band<ColPivHouseholderQR<Matrix<float, Dynamic, Dynamic, RowMajor>>, false>()));
   CALL_SUBTEST_10((qr_flush_band<RandColPivHouseholderQR<Matrix<float, Dynamic, Dynamic, RowMajor>>, true>()));
+
+  // Test subnormal matrices
+  CALL_SUBTEST_1(qr_subnormal_tests<RandColPivHouseholderQR<MatrixXf>>());
+  CALL_SUBTEST_2(qr_subnormal_tests<RandColPivHouseholderQR<MatrixXd>>());
+  CALL_SUBTEST_3(qr_subnormal_tests<RandColPivHouseholderQR<MatrixXcd>>());
+  CALL_SUBTEST_1(qr_subnormal_tests<RandCompleteOrthogonalDecomposition<MatrixXf>>());
+  CALL_SUBTEST_2(qr_subnormal_tests<RandCompleteOrthogonalDecomposition<MatrixXd>>());
+  CALL_SUBTEST_3(qr_subnormal_tests<RandCompleteOrthogonalDecomposition<MatrixXcd>>());
+
+// The LAPACKE path of ColPivHouseholderQR omits Eigen's underflow scaling.
+#ifndef EIGEN_USE_LAPACKE
+  CALL_SUBTEST_1(qr_subnormal_tests<ColPivHouseholderQR<MatrixXf>>());
+  CALL_SUBTEST_2(qr_subnormal_tests<ColPivHouseholderQR<MatrixXd>>());
+  CALL_SUBTEST_3(qr_subnormal_tests<ColPivHouseholderQR<MatrixXcd>>());
+  CALL_SUBTEST_1(qr_subnormal_tests<CompleteOrthogonalDecomposition<MatrixXf>>());
+  CALL_SUBTEST_2(qr_subnormal_tests<CompleteOrthogonalDecomposition<MatrixXd>>());
+  CALL_SUBTEST_3(qr_subnormal_tests<CompleteOrthogonalDecomposition<MatrixXcd>>());
+#endif
+
   CALL_SUBTEST_1(cod_extreme_scale<MatrixXf>());
   CALL_SUBTEST_2(cod_extreme_scale<MatrixXd>());
   CALL_SUBTEST_2(cod_set_threshold_after_compute<MatrixXd>());

@@ -336,7 +336,7 @@ EIGEN_ALWAYS_INLINE T sme_min(T a, T b) __arm_streaming_compatible EIGEN_SME_ZA_
 // through uintptr_t.
 template <typename T>
 EIGEN_ALWAYS_INLINE T* sme_offset(T* p, Index n) __arm_streaming_compatible EIGEN_SME_ZA_AGNOSTIC {
-  return reinterpret_cast<T*>(uintptr_t(p) + ptrdiff_t(n) * sizeof(T));
+  return reinterpret_cast<T*>(uintptr_t(p) + static_cast<uintptr_t>(n) * sizeof(T));
 }
 
 // ZA tile access. A tile number is an instruction immediate, hence a template parameter; a slice

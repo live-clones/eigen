@@ -31,7 +31,7 @@ void diagonal(const MatrixType& m) {
     enum { N1 = MatrixType::RowsAtCompileTime > 2 ? 2 : 0, N2 = MatrixType::RowsAtCompileTime > 1 ? -1 : 0 };
 
     // check sub/super diagonal
-    if (MatrixType::SizeAtCompileTime != Dynamic) {
+    EIGEN_IF_CONSTEXPR (MatrixType::SizeAtCompileTime != Dynamic) {
       VERIFY(m1.template diagonal<N1>().RowsAtCompileTime == m1.diagonal(N1).size());
       VERIFY(m1.template diagonal<N2>().RowsAtCompileTime == m1.diagonal(N2).size());
     }

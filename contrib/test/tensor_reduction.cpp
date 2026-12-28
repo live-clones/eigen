@@ -98,7 +98,7 @@ static void test_scalar_reduction_conversion() {
   const Scalar mean = tensor.mean();
   const Scalar expected_mean = expected_sum / static_cast<Scalar>(tensor.size());
 
-  if (NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger) {
     VERIFY_IS_EQUAL(sum, expected_sum);
     VERIFY_IS_EQUAL(sum_from_dims, expected_sum);
     VERIFY_IS_EQUAL(prod, expected_prod);
@@ -716,7 +716,7 @@ static void test_dynamic_innermost_dims() {
       static_axes_4d;
   Tensor<float, 2, DataLayout> out_4d_static = in_4d.sum(static_axes_4d);
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     for (int i = 0; i < 19; ++i) {
       for (int j = 0; j < 23; ++j) {
         VERIFY_IS_EQUAL(out_4d_dyn(i, j), out_4d_static(i, j));

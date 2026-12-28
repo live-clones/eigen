@@ -49,8 +49,8 @@ struct checkIdx {
   static inline int doCheck_(const ArrType& e, int flags, int dummy, std::set<uint64_t>& found,
                              std::map<uint64_t, int> const& expected) {
     // use decimal representation of value
-    uint64_t value = e[0];
-    for (std::size_t i = 1; i < e.size(); i++) value = value * 10 + e[i];
+    uint64_t value = static_cast<uint64_t>(e[0]);
+    for (std::size_t i = 1; i < e.size(); i++) value = value * 10 + static_cast<uint64_t>(e[i]);
 
     // we want to make sure that we find each element
     auto it = expected.find(value);
@@ -78,7 +78,36 @@ struct checkIdx {
   }
 };
 
+template <typename Group>
+static void check_group_moves(Group& group) {
+  const Group copy(group);
+  Group moved(std::move(group));
+  if (isDynGroup(copy)) {
+    // A copy of the dynamic base would leave the source permutations intact.
+    VERIFY_IS_EQUAL(group.size(), 0u);  // NOLINT(bugprone-use-after-move)
+  }
+  group = std::move(moved);
+  VERIFY_IS_EQUAL(group.size(), copy.size());
+  VERIFY_IS_EQUAL(group.globalFlags(), copy.globalFlags());
+  moved = copy;
+  VERIFY_IS_EQUAL(moved.size(), copy.size());
+}
+
 static void test_symgroups_dynamic() {
+  // Extending the group needs the original generators, not just the stored permutations.
+  {
+    DynamicSGroup source;
+    source.addSymmetry(0, 1);
+    DynamicSGroup moved(std::move(source));
+    moved.addSymmetry(1, 2);
+    VERIFY_IS_EQUAL(moved.size(), 6u);
+
+    DynamicSGroup assigned;
+    assigned = std::move(moved);
+    assigned.addSymmetry(2, 3);
+    VERIFY_IS_EQUAL(assigned.size(), 24u);
+  }
+
   std::vector<int> identity;
   for (int i = 0; i <= 6; i++) identity.push_back(i);
 
@@ -87,6 +116,12 @@ static void test_symgroups_dynamic() {
   group.add(0, 1, NegationFlag);
   group.add(0, 2, ConjugationFlag);
 
+  check_group_moves(group);
+  DynamicSGroup moved(std::move(group));
+  group.addSymmetry(1, 2);  // NOLINT(bugprone-use-after-move): exercise reuse of the moved-from group.
+  VERIFY_IS_EQUAL(group.size(), 2u);
+  VERIFY_IS_EQUAL(group.globalFlags(), 0);
+  group = std::move(moved);
   VERIFY_IS_EQUAL(group.size(), 6u);
   VERIFY_IS_EQUAL(group.globalFlags(), GlobalImagFlag);
 
@@ -130,6 +165,7 @@ static void test_symgroups_selection() {
     expected[2013456] = ConjugationFlag | NegationFlag;
     expected[213456] = ConjugationFlag;
 
+    check_group_moves(group);
     VERIFY(!isDynGroup(group));
     VERIFY_IS_EQUAL(group.size(), 6u);
     VERIFY_IS_EQUAL(group.globalFlags(), GlobalImagFlag);
@@ -183,6 +219,7 @@ static void test_symgroups_selection() {
     expected[1032547689] = 0;
     expected[1032547698] = 0;
 
+    check_group_moves(group);
     VERIFY(isDynGroup(group));
     VERIFY_IS_EQUAL(group.size(), 32u);
     VERIFY_IS_EQUAL(group.globalFlags(), 0);

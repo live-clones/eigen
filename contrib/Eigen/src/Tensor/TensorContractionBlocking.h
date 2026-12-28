@@ -45,7 +45,7 @@ class TensorContractionBlocking {
 #endif
   TensorContractionBlocking(StorageIndex k, StorageIndex m, StorageIndex n, StorageIndex num_threads = 1)
       : kc_(k), mc_(m), nc_(n) {
-    if (ShardingType == ShardByCol) {
+    EIGEN_IF_CONSTEXPR (ShardingType == ShardByCol) {
       computeProductBlockingSizes<LhsScalar, RhsScalar, 1>(kc_, mc_, nc_, num_threads);
     } else {
       computeProductBlockingSizes<LhsScalar, RhsScalar, 1>(kc_, nc_, mc_, num_threads);

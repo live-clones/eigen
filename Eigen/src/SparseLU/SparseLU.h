@@ -46,11 +46,24 @@ class SparseLUTransposeView : public SparseSolverBase<SparseLUTransposeView<Conj
   void setIsInitialized(const bool isInitialized) { this->m_isInitialized = isInitialized; }
   void setSparseLU(SparseLUType* sparseLU) { m_sparseLU = sparseLU; }
   using APIBase::_solve_impl;
-  template <typename Rhs, typename Dest>
+  // The supernodal solves need a column-major array, so a row-major destination is filled from a temporary.
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) != 0, int> = 0>
+  bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
+    Matrix<typename Dest::Scalar, Dynamic, Dynamic, ColMajor> x(B.rows(), B.cols());
+    const bool ok = _solve_impl(B, x);
+    X_base = x;
+    return ok;
+  }
+
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) == 0, int> = 0>
   bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
     Dest& X(X_base.derived());
     eigen_assert(m_sparseLU->info() == Success && "The matrix should be factorized first");
-    EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
+    // Where assertions are off, the factors of a failed factorization go unread and the solution is zero.
+    if (m_sparseLU->info() != Success) {
+      X.setZero();
+      return false;
+    }
 
     // const_cast_derived() is needed to enable aliasing detection when applying the permutations.
     for (Index j = 0; j < B.cols(); ++j) {
@@ -206,6 +219,9 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    *
    * Call analyzePattern() followed by factorize()
    *
+   * \warning Check info() before calling solve(). Unless it reports \c Success, solve() asserts, and where assertions
+   * are off the solution is zero.
+   *
    * \sa analyzePattern(), factorize()
    */
   void compute(const MatrixType& matrix) {
@@ -273,7 +289,11 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    * y = b; matrixL().solveInPlace(y);
    * \endcode
    */
-  SparseLUMatrixLReturnType<SCMatrix> matrixL() const { return SparseLUMatrixLReturnType<SCMatrix>(m_Lstore); }
+  SparseLUMatrixLReturnType<SCMatrix> matrixL() const {
+    // The factors of a factorization that did not complete point into buffers that a later factorize() reallocates.
+    eigen_assert(m_factorizationIsOk && "The matrix should be factorized first.");
+    return SparseLUMatrixLReturnType<SCMatrix>(m_Lstore);
+  }
   /** \brief Give the MatrixU
    *
    * \returns an expression of the matrix U,
@@ -283,6 +303,7 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    * \endcode
    */
   SparseLUMatrixUReturnType<SCMatrix, Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>> matrixU() const {
+    eigen_assert(m_factorizationIsOk && "The matrix should be factorized first.");
     return SparseLUMatrixUReturnType<SCMatrix, Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>>(m_Lstore, m_Ustore);
   }
 
@@ -339,11 +360,25 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    */
   std::string lastErrorMessage() const { return m_lastError; }
 
-  template <typename Rhs, typename Dest>
+  // The supernodal solves need a column-major array, so a row-major destination is filled from a temporary.
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) != 0, int> = 0>
+  bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
+    Matrix<typename Dest::Scalar, Dynamic, Dynamic, ColMajor> x(B.rows(), B.cols());
+    const bool ok = _solve_impl(B, x);
+    X_base = x;
+    return ok;
+  }
+
+  template <typename Rhs, typename Dest, std::enable_if_t<(Dest::Flags & RowMajorBit) == 0, int> = 0>
   bool _solve_impl(const MatrixBase<Rhs>& B, MatrixBase<Dest>& X_base) const {
     Dest& X(X_base.derived());
     eigen_assert(m_factorizationIsOk && "The matrix should be factorized first");
-    EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
+    // A failed factorization, as of a singular matrix, leaves the factors and the row permutation incomplete. Where
+    // assertions are off, they go unread and the solution is zero.
+    if (!m_factorizationIsOk) {
+      X.setZero();
+      return false;
+    }
 
     // Permute the right hand side to form X = Pr*B
     // on return, X is overwritten by the computed solution
@@ -628,6 +663,11 @@ void SparseLU<MatrixType, OrderingType>::factorize(const MatrixType& matrix) {
   m_info = NumericalIssue;
   m_factorizationIsOk = false;
   m_lastError.clear();
+  // Where assertions are off: an analysis that did not complete leaves nothing consistent to factorize with.
+  if (!m_analysisIsOk) {
+    m_info = InvalidInput;
+    return;
+  }
 
   // Apply the column permutation computed in analyzepattern()
   m_mat = matrix;
@@ -812,8 +852,10 @@ void SparseLU<MatrixType, OrderingType>::factorize(const MatrixType& matrix) {
   // Create supernode matrix L
   m_Lstore.setInfos(m, n, m_glu.lusup, m_glu.xlusup, m_glu.lsub, m_glu.xlsub, m_glu.supno, m_glu.xsup);
   // Create the column major upper sparse matrix  U;
-  new (&m_Ustore) Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>(m, n, m_nnzU, m_glu.xusub.data(), m_glu.usub.data(),
-                                                                    m_glu.ucol.data());
+  // The map holds the entries in ucol and usub, xusub(n) of them, which fit StorageIndex. m_nnzU also counts the
+  // triangular blocks of the supernodes in lusup, and can exceed StorageIndex.
+  new (&m_Ustore) Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>(m, n, m_glu.xusub(n), m_glu.xusub.data(),
+                                                                    m_glu.usub.data(), m_glu.ucol.data());
 
   m_info = Success;
   m_factorizationIsOk = true;

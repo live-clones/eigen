@@ -19,9 +19,6 @@ namespace Eigen {
 
 namespace internal {
 
-template <int Side, typename TriangularType, typename Rhs>
-struct triangular_solve_retval;
-
 template <typename MatrixType, unsigned int Mode, bool IsSelfAdjoint = (int(Mode) & int(SelfAdjoint)) != 0>
 struct triangular_base_return_types {
   using MatrixConjugateReturnType = internal::remove_all_t<typename MatrixType::ConjugateReturnType>;
@@ -69,8 +66,8 @@ struct traits<TriangularDenseView<ViewType>> : traits<typename traits<ViewType>:
  * Dense expression of a triangular or self-adjoint view, for coefficient-wise expressions that mix the view with a
  * dense operand. With the view's triangle \f$ T \f$ and nested expression \f$ A \f$, coefficient \f$ (i,j) \f$ is
  * \f$ A_{ij} \f$ in the strict part of \f$ T \f$, and outside \f$ T \f$ it is 0 for a triangular view and
- * \f$ \overline{A_{ji}} \f$ for a self-adjoint one. The diagonal is \f$ A_{ii} \f$, or the implicit 1 or 0 of
- * the #UnitDiag and #ZeroDiag modes. The view is not copied to a dense matrix.
+ * \f$ \overline{A_{ji}} \f$ for a self-adjoint one. Self-adjoint views use the real part of the stored diagonal.
+ * #UnitDiag and #ZeroDiag have an implicit 1 and 0 respectively. No dense copy is formed.
  */
 template <typename ViewType>
 class TriangularDenseView : public MatrixBase<TriangularDenseView<ViewType>> {
@@ -86,6 +83,126 @@ class TriangularDenseView : public MatrixBase<TriangularDenseView<ViewType>> {
 
  protected:
   const ViewType m_view;
+};
+
+// A scalar folded into a self-adjoint view multiplies the completed matrix, as in the
+// product kernels. Mirroring or projecting the diagonal after scaling would change the factor.
+template <typename View, bool Scaled = (int(View::Mode) & SelfAdjoint) != 0 &&
+                                       NumTraits<typename View::Scalar>::IsComplex &&
+                                       blas_traits<typename View::NestedExpression>::HasScalarFactor>
+struct triangular_view_read {
+  static constexpr bool HasFactor = false;
+  EIGEN_DEVICE_FUNC static const View& unscaled(const View& view) { return view; }
+  EIGEN_DEVICE_FUNC explicit triangular_view_read(const View&) {}
+  EIGEN_DEVICE_FUNC static typename View::Scalar apply(const typename View::Scalar& value) { return value; }
+  template <typename DstScalar>
+  EIGEN_DEVICE_FUNC static auto assignment(const View&) {
+    return assign_op<DstScalar, typename View::Scalar>();
+  }
+  EIGEN_DEVICE_FUNC static decltype(auto) normInput(const View& view) { return view.nestedExpression(); }
+  template <typename Real>
+  EIGEN_DEVICE_FUNC static Real rescaleNorm(const View&, const Real& norm) {
+    return norm;
+  }
+};
+
+template <typename View>
+struct triangular_view_read<View, true> {
+  using Traits = blas_traits<typename View::NestedExpression>;
+  using Scalar = typename View::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  static constexpr bool HasFactor = true;
+  EIGEN_DEVICE_FUNC static auto unscaled(const View& view) {
+    constexpr unsigned int UpLo = unsigned(int(View::Mode) & int(Upper | Lower));
+    return Traits::extract(view.nestedExpression())
+        .template conjugateIf<bool(Traits::NeedToConjugate)>()
+        .template selfadjointView<UpLo>();
+  }
+  EIGEN_DEVICE_FUNC explicit triangular_view_read(const View& view)
+      : factor(Traits::extractScalarFactor(view.nestedExpression())) {}
+  // A real factor scales the two parts of a coefficient separately, as the coefficient-wise -A and r * A do: the
+  // complex product would turn an infinite part into NaN through 0 * inf, and -A would not be an exact negation.
+  EIGEN_DEVICE_FUNC Scalar apply(const Scalar& value) const {
+    if (numext::imag(factor) == RealScalar(0)) return internal::mul(numext::real(factor), value);
+    return factor * value;
+  }
+  EIGEN_DEVICE_FUNC void assignCoeff(Scalar& dst, const Scalar& src) const { dst = apply(src); }
+  template <typename DstScalar>
+  EIGEN_DEVICE_FUNC static auto assignment(const View& view) {
+    return triangular_view_read(view);
+  }
+  // ||s H||_1 = c * ||(|s| / c) H||_1, with c = 2 when |s| overflows and c = 1 otherwise: |s / 2| is finite for a
+  // finite s. The matrix is scaled before the summation, so that a column sum which s brings into range does not
+  // overflow. The phase and conjugation do not affect magnitudes, and a real scale leaves the two parts of a
+  // coefficient independent.
+  EIGEN_DEVICE_FUNC static auto normInput(const View& view) {
+    const Scalar factor = Traits::extractScalarFactor(view.nestedExpression());
+    return Traits::extract(view.nestedExpression()) * numext::abs(factor / normDivisor(factor));
+  }
+  EIGEN_DEVICE_FUNC static RealScalar rescaleNorm(const View& view, const RealScalar& norm) {
+    return normDivisor(Traits::extractScalarFactor(view.nestedExpression())) * norm;
+  }
+
+ private:
+  EIGEN_DEVICE_FUNC static RealScalar normDivisor(const Scalar& factor) {
+    return (numext::isinf)(numext::abs(factor)) ? RealScalar(2) : RealScalar(1);
+  }
+
+  Scalar factor;
+};
+
+// A complex diagonal or scale can break self-adjointness.
+template <typename View, typename Diagonal,
+          bool Dense = (int(View::Mode) & SelfAdjoint) != 0 &&
+                       (NumTraits<typename Diagonal::Scalar>::IsComplex || triangular_view_read<View>::HasFactor)>
+struct triangular_diagonal_sum {
+  EIGEN_DEVICE_FUNC static decltype(auto) operand(const View& view) {
+    return view.nestedExpression();
+  }
+
+  template <typename Sum>
+  EIGEN_DEVICE_FUNC static auto result(const Sum& sum) {
+    return make_triangular_base_cwise_view<View::Mode>(sum);
+  }
+};
+
+template <typename View, typename Diagonal>
+struct triangular_diagonal_sum<View, Diagonal, true> {
+  EIGEN_DEVICE_FUNC static auto operand(const View& view) { return TriangularDenseView<View>(view); }
+
+  template <typename Sum>
+  EIGEN_DEVICE_FUNC static Sum result(const Sum& sum) {
+    return sum;
+  }
+};
+
+// A view with a folded factor is not the view of its nested expression, so its sum with another view is not the
+// view of the nested sum.
+template <typename Lhs, typename Rhs,
+          bool Dense = triangular_view_read<Lhs>::HasFactor || triangular_view_read<Rhs>::HasFactor>
+struct triangular_view_sum {
+  template <typename View>
+  EIGEN_DEVICE_FUNC static decltype(auto) operand(const View& view) {
+    return view.nestedExpression();
+  }
+
+  template <typename Sum>
+  EIGEN_DEVICE_FUNC static auto result(const Sum& sum) {
+    return make_triangular_base_cwise_view<Lhs::Mode>(sum);
+  }
+};
+
+template <typename Lhs, typename Rhs>
+struct triangular_view_sum<Lhs, Rhs, true> {
+  template <typename View>
+  EIGEN_DEVICE_FUNC static auto operand(const View& view) {
+    return TriangularDenseView<View>(view);
+  }
+
+  template <typename Sum>
+  EIGEN_DEVICE_FUNC static Sum result(const Sum& sum) {
+    return sum;
+  }
 };
 
 }  // namespace internal
@@ -247,9 +364,19 @@ class TriangularBase : public EigenBase<Derived> {
 
   /** \returns the dense matrix product of \c *this by the triangular or self-adjoint view \a rhs.
    *
-   * The right factor is evaluated into a dense temporary and the product runs the kernel of \c *this times a
-   * dense matrix. The result is a plain dense expression even when the structure would be preserved, as for
-   * two upper triangular factors.
+   * The product of two triangular views of the same side, upper or lower, and the same scalar type is triangular. It is
+   * a dense expression whose other side is zero, computed in \f$ n^3/6 \f$ multiply-adds, and it keeps the triangular
+   * interface: \c solve() and \c solveInPlace() solve with the two factors in turn, and its product with a further view
+   * of that side, or with another such product, is triangular again. Assigning it to a triangular view of that side, as
+   * in <tt>R.triangularView<Upper>() = U1 * U2</tt>, does not access the other side of \c R. Views of matrices with
+   * direct access and a unit inner stride need no dense temporary, except for a scaled right factor, as in
+   * <tt>A.triangularView<Upper>() * (t*B).triangularView<Upper>()</tt>, and for a scaled left factor if its diagonal is
+   * unit, its scalars do not commute or the destination is a triangular view. The triangle of any other expression,
+   * such as \c A+B, is evaluated into one, and so is all of a dense product, such as \c A*B. A destination without
+   * direct access, such as \c R.reverse(), also needs a dense temporary.
+   *
+   * For any other pair of views, one factor is evaluated into a dense temporary and the product runs the kernel of the
+   * other one times a dense matrix.
    */
   template <typename OtherDerived>
   EIGEN_DEVICE_FUNC const Product<Derived, OtherDerived> operator*(const TriangularBase<OtherDerived>& rhs) const {
@@ -259,53 +386,54 @@ class TriangularBase : public EigenBase<Derived> {
   template <typename OtherDerived,
             std::enable_if_t<int(Mode) == int(OtherDerived::Mode) && (int(Mode) & int(UnitDiag)) == 0, int> = 0>
   EIGEN_DEVICE_FUNC inline auto operator+(const TriangularBase<OtherDerived>& other) const {
-    return internal::make_triangular_base_cwise_view<Mode>(derived().nestedExpression() +
-                                                           other.derived().nestedExpression());
+    using Sum = internal::triangular_view_sum<Derived, OtherDerived>;
+    return Sum::result(Sum::operand(derived()) + Sum::operand(other.derived()));
   }
 
   template <typename OtherDerived,
             std::enable_if_t<int(Mode) == int(OtherDerived::Mode) && (int(Mode) & int(UnitDiag)) == 0, int> = 0>
   EIGEN_DEVICE_FUNC inline auto operator-(const TriangularBase<OtherDerived>& other) const {
-    return internal::make_triangular_base_cwise_view<Mode>(derived().nestedExpression() -
-                                                           other.derived().nestedExpression());
+    using Sum = internal::triangular_view_sum<Derived, OtherDerived>;
+    return Sum::result(Sum::operand(derived()) - Sum::operand(other.derived()));
   }
 
-  // Sums with a diagonal matrix keep the view's structure: the result is the same view of the lazy dense sum.
+  // Sums with a diagonal matrix keep the view's structure when possible.
   // A unit or zero diagonal is implicit in the view and would swallow the diagonal term, so those modes have
   // no such operator; a self-adjoint view needs a real diagonal to stay self-adjoint.
 
   // The Mode_ = Mode parameter makes the condition depend on the operator's own template parameters, so an
   // excluded mode removes the overload instead of failing the class instantiation.
 
-  /** \returns the view of mode \c Mode of the sum of the nested expression and the diagonal matrix \a other */
+  /** \returns the lazy sum of this view and the diagonal matrix \a other */
   template <typename OtherDerived, unsigned int Mode_ = Mode,
             std::enable_if_t<(int(Mode_) & (int(UnitDiag) | int(ZeroDiag))) == 0, int> = 0>
   EIGEN_DEVICE_FUNC inline auto operator+(const DiagonalBase<OtherDerived>& other) const {
-    return internal::make_triangular_base_cwise_view<Mode>(derived().nestedExpression() + other.derived());
+    using Sum = internal::triangular_diagonal_sum<Derived, OtherDerived>;
+    return Sum::result(Sum::operand(derived()) + other.derived());
   }
 
-  /** \returns the view of mode \c Mode of the difference of the nested expression and the diagonal matrix \a other
-   */
+  /** \returns the lazy difference of this view and the diagonal matrix \a other */
   template <typename OtherDerived, unsigned int Mode_ = Mode,
             std::enable_if_t<(int(Mode_) & (int(UnitDiag) | int(ZeroDiag))) == 0, int> = 0>
   EIGEN_DEVICE_FUNC inline auto operator-(const DiagonalBase<OtherDerived>& other) const {
-    return internal::make_triangular_base_cwise_view<Mode>(derived().nestedExpression() - other.derived());
+    using Sum = internal::triangular_diagonal_sum<Derived, OtherDerived>;
+    return Sum::result(Sum::operand(derived()) - other.derived());
   }
 
-  /** \returns the view of mode \c Mode of the sum of the diagonal matrix \a lhs and the nested expression of \a rhs
-   */
+  /** \returns the lazy sum of the diagonal matrix \a lhs and the view \a rhs */
   template <typename OtherDerived, unsigned int Mode_ = Mode,
             std::enable_if_t<(int(Mode_) & (int(UnitDiag) | int(ZeroDiag))) == 0, int> = 0>
   friend EIGEN_DEVICE_FUNC inline auto operator+(const DiagonalBase<OtherDerived>& lhs, const Derived& rhs) {
-    return internal::make_triangular_base_cwise_view<Mode>(lhs.derived() + rhs.nestedExpression());
+    using Sum = internal::triangular_diagonal_sum<Derived, OtherDerived>;
+    return Sum::result(lhs.derived() + Sum::operand(rhs));
   }
 
-  /** \returns the view of mode \c Mode of the difference of the diagonal matrix \a lhs and the nested expression of
-   * \a rhs */
+  /** \returns the lazy difference of the diagonal matrix \a lhs and the view \a rhs */
   template <typename OtherDerived, unsigned int Mode_ = Mode,
             std::enable_if_t<(int(Mode_) & (int(UnitDiag) | int(ZeroDiag))) == 0, int> = 0>
   friend EIGEN_DEVICE_FUNC inline auto operator-(const DiagonalBase<OtherDerived>& lhs, const Derived& rhs) {
-    return internal::make_triangular_base_cwise_view<Mode>(lhs.derived() - rhs.nestedExpression());
+    using Sum = internal::triangular_diagonal_sum<Derived, OtherDerived>;
+    return Sum::result(lhs.derived() - Sum::operand(rhs));
   }
 
   // Sums with a dense matrix are dense and lazy: the view is read through internal::TriangularDenseView, which
@@ -678,7 +806,7 @@ class TriangularViewImpl<MatrixType_, Mode_, Dense> : public TriangularBase<Tria
    * \sa TriangularView::solveInPlace()
    */
   template <int Side, typename Other>
-  inline const internal::triangular_solve_retval<Side, TriangularViewType, Other> solve(
+  EIGEN_DEVICE_FUNC inline const internal::triangular_solve_retval<Side, TriangularViewType, Other> solve(
       const MatrixBase<Other>& other) const;
 
   /** "in-place" version of TriangularView::solve() where the result is written in \a other
@@ -751,6 +879,39 @@ class TriangularViewImpl<MatrixType_, Mode_, Dense> : public TriangularBase<Tria
   EIGEN_DEFAULT_COPY_CONSTRUCTOR(TriangularViewImpl)
   EIGEN_DEFAULT_EMPTY_CONSTRUCTOR_AND_DESTRUCTOR(TriangularViewImpl)
 };
+
+/***************************************************************************
+ * Products of three or more triangular views of the same side
+ ***************************************************************************/
+
+// The product of two views of one side is a dense expression. As a factor of a further product with a view of that
+// side it is read as a triangular view, which keeps the whole chain triangular. These overloads are preferred to the
+// MatrixBase ones because triangular_product_base is derived from MatrixBase.
+
+template <
+    typename MatrixType, unsigned int Mode, typename Lhs, typename Rhs, int Option, unsigned int UpLo,
+    std::enable_if_t<
+        UpLo != 0 && internal::triangular_product_side<TriangularView<MatrixType, Mode>, Lhs>::value == UpLo, int> = 0>
+EIGEN_DEVICE_FUNC auto operator*(const TriangularView<MatrixType, Mode>& lhs,
+                                 const internal::triangular_product_base<Lhs, Rhs, Option, UpLo>& rhs) {
+  return lhs * rhs.derived().template triangularView<UpLo>();
+}
+
+template <
+    typename Lhs, typename Rhs, int Option, unsigned int UpLo, typename MatrixType, unsigned int Mode,
+    std::enable_if_t<
+        UpLo != 0 && internal::triangular_product_side<TriangularView<MatrixType, Mode>, Lhs>::value == UpLo, int> = 0>
+EIGEN_DEVICE_FUNC auto operator*(const internal::triangular_product_base<Lhs, Rhs, Option, UpLo>& lhs,
+                                 const TriangularView<MatrixType, Mode>& rhs) {
+  return lhs.derived().template triangularView<UpLo>() * rhs;
+}
+
+template <typename Lhs1, typename Rhs1, int Option1, typename Lhs2, typename Rhs2, int Option2, unsigned int UpLo,
+          std::enable_if_t<UpLo != 0 && internal::triangular_product_side<Lhs1, Lhs2>::value == UpLo, int> = 0>
+EIGEN_DEVICE_FUNC auto operator*(const internal::triangular_product_base<Lhs1, Rhs1, Option1, UpLo>& lhs,
+                                 const internal::triangular_product_base<Lhs2, Rhs2, Option2, UpLo>& rhs) {
+  return lhs.derived().template triangularView<UpLo>() * rhs.derived().template triangularView<UpLo>();
+}
 
 /***************************************************************************
  * Implementation of triangular evaluation/assignment
@@ -911,12 +1072,28 @@ struct unary_evaluator<TriangularView<MatrixType, Mode>, IndexBased> : evaluator
   EIGEN_DEVICE_FUNC unary_evaluator(const XprType& xpr) : Base(xpr.nestedExpression()) {}
 };
 
+// Read the stored triangle or its conjugate transpose once, then project just the diagonal onto the real axis.
+template <unsigned int Mode, typename Scalar, typename Evaluator>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar selfadjoint_coeff(const Evaluator& matrix, Index row, Index col) {
+  const bool stored = (Mode & Upper) != 0 ? row <= col : row >= col;
+  const Scalar value = stored ? Scalar(matrix.coeff(row, col)) : Scalar(numext::conj(matrix.coeff(col, row)));
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+    if (row == col) return Scalar(numext::real(value));
+  }
+  return value;
+}
+
 // Index-based evaluator of the dense expression of a view. Coefficients outside the stored triangle are
 // synthesized, so there is no packet, direct, or linear access.
 template <typename ViewType>
-struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDenseView<ViewType>> {
+struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDenseView<ViewType>>,
+                                                  private triangular_view_read<ViewType> {
+  using Read = triangular_view_read<ViewType>;
+  // The view itself by reference, or the view of the operand of a folded factor by value.
+  using UnscaledNested = decltype(Read::unscaled(std::declval<const ViewType&>()));
+  using Unscaled = remove_all_t<UnscaledNested>;
   using XprType = TriangularDenseView<ViewType>;
-  using NestedExpression = typename ViewType::NestedExpression;
+  using NestedExpression = typename Unscaled::NestedExpression;
   using Scalar = typename XprType::Scalar;
   using CoeffReturnType = Scalar;
 
@@ -934,18 +1111,27 @@ struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDense
       traits<XprType>::Flags | (evaluator<NestedExpression>::Flags & EvalBeforeNestingBit);
   static constexpr int Alignment = 0;
 
-  EIGEN_DEVICE_FUNC explicit evaluator(const XprType& xpr) : m_nested(xpr.nestedView().nestedExpression()) {
+  EIGEN_DEVICE_FUNC explicit evaluator(const XprType& xpr)
+      : Read(xpr.nestedView()), m_unscaled(Read::unscaled(xpr.nestedView())), m_nested(m_unscaled.nestedExpression()) {
     EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
   }
 
   EIGEN_DEVICE_FUNC Scalar coeff(Index row, Index col) const {
-    if (row == col)
-      return (Mode & UnitDiag) != 0 ? Scalar(1) : (Mode & ZeroDiag) != 0 ? Scalar(0) : Scalar(m_nested.coeff(row, col));
-    if ((Mode & Upper) != 0 ? row < col : row > col) return m_nested.coeff(row, col);
-    return (Mode & SelfAdjoint) != 0 ? Scalar(numext::conj(m_nested.coeff(col, row))) : Scalar(0);
+    EIGEN_IF_CONSTEXPR ((Mode & SelfAdjoint) != 0) {
+      return Read::apply(selfadjoint_coeff<Mode, Scalar>(m_nested, row, col));
+    } else {
+      if (row == col)
+        return (Mode & UnitDiag) != 0   ? Scalar(1)
+               : (Mode & ZeroDiag) != 0 ? Scalar(0)
+                                        : Scalar(m_nested.coeff(row, col));
+      if ((Mode & Upper) != 0 ? row < col : row > col) return m_nested.coeff(row, col);
+      return Scalar(0);
+    }
   }
 
  protected:
+  // Declared before m_nested: an evaluator may keep a reference to its expression (IndexedView does).
+  UnscaledNested m_unscaled;
   NestedEvaluator m_nested;
 };
 
@@ -1035,8 +1221,8 @@ struct triangular_assignment_unrolls {
  * functions. \tparam UpLo must be either Lower or Upper \tparam Mode must be either 0, UnitDiag, ZeroDiag, or
  * SelfAdjoint
  */
-template <int UpLo, int Mode, int SetOpposite, typename DstEvaluatorTypeT, typename SrcEvaluatorTypeT, typename Functor,
-          int Version = Specialized>
+template <unsigned int UpLo, unsigned int Mode, int SetOpposite, typename DstEvaluatorTypeT, typename SrcEvaluatorTypeT,
+          typename Functor, int Version = Specialized>
 class triangular_dense_assignment_kernel
     : public generic_dense_assignment_kernel<DstEvaluatorTypeT, SrcEvaluatorTypeT, Functor, Version> {
  protected:
@@ -1084,7 +1270,7 @@ class triangular_dense_assignment_kernel
   }
 };
 
-template <int Mode, bool SetOpposite, typename DstXprType, typename SrcXprType, typename Functor>
+template <unsigned int Mode, bool SetOpposite, typename DstXprType, typename SrcXprType, typename Functor>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void call_triangular_assignment_loop(DstXprType& dst, const SrcXprType& src,
                                                                            const Functor& func) {
   using DstEvaluatorType = evaluator<DstXprType>;
@@ -1102,11 +1288,17 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void call_triangular_assignment_loop(DstXp
   Kernel kernel(dstEvaluator, srcEvaluator, func, dst.const_cast_derived());
 
   constexpr bool unroll = triangular_assignment_unrolls<DstEvaluatorType, SrcEvaluatorType>::value;
-  triangular_assignment_loop<Kernel, Mode, unroll ? int(DstXprType::SizeAtCompileTime) : Dynamic, SetOpposite>::run(
-      kernel);
+  using Loop =
+      triangular_assignment_loop<Kernel, Mode, unroll ? int(DstXprType::SizeAtCompileTime) : Dynamic, SetOpposite>;
+#if EIGEN_GCC15_FMADDSUB_BUG
+  EIGEN_IF_CONSTEXPR (Kernel::AffectedByGcc15Bug)
+    gcc15_run_without_slp<Loop>(kernel);
+  else
+#endif
+    Loop::run(kernel);
 }
 
-template <int Mode, bool SetOpposite, typename DstXprType, typename SrcXprType>
+template <unsigned int Mode, bool SetOpposite, typename DstXprType, typename SrcXprType>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void call_triangular_assignment_loop(DstXprType& dst, const SrcXprType& src) {
   call_triangular_assignment_loop<Mode, SetOpposite>(
       dst, src, internal::assign_op<typename DstXprType::Scalar, typename SrcXprType::Scalar>());
@@ -1228,8 +1420,8 @@ struct triangular_assignment_loop<Kernel, Mode, Dynamic, SetOpposite> {
   // Compile-time outer/inner to row/col mapping. These constant-fold away entirely:
   // ColMajor: row(outer,i) -> i, col(outer,i) -> outer
   // RowMajor: row(outer,i) -> outer, col(outer,i) -> i
-  static constexpr Index row(Index outer, Index inner) { return IsRowMajor ? outer : inner; }
-  static constexpr Index col(Index outer, Index inner) { return IsRowMajor ? inner : outer; }
+  EIGEN_DEVICE_FUNC static constexpr Index row(Index outer, Index inner) { return IsRowMajor ? outer : inner; }
+  EIGEN_DEVICE_FUNC static constexpr Index col(Index outer, Index inner) { return IsRowMajor ? inner : outer; }
 
   // Iterates in outer/inner order matching the storage layout for cache friendliness.
   // Unlike the old code (which always iterated outer=col, inner=row), this gives
@@ -1273,9 +1465,11 @@ template <typename Derived>
 template <typename DenseDerived>
 EIGEN_DEVICE_FUNC void TriangularBase<Derived>::evalToLazy(MatrixBase<DenseDerived>& other) const {
   other.derived().resize(this->rows(), this->cols());
+  using Read = internal::triangular_view_read<Derived>;
   internal::call_triangular_assignment_loop<Derived::Mode,
                                             (int(Derived::Mode) & int(SelfAdjoint)) == 0 /* SetOpposite */>(
-      other.derived(), derived().nestedExpression());
+      other.derived(), Read::unscaled(derived()).nestedExpression(),
+      Read::template assignment<typename DenseDerived::Scalar>(derived()));
 }
 
 namespace internal {
@@ -1283,7 +1477,8 @@ namespace internal {
 template <bool UseTriangularAssignmentLoop>
 struct triangular_product_assignment_dispatcher {
   template <typename DstXprType, typename SrcXprType, typename Functor, typename Scalar>
-  static void run(DstXprType& dst, const SrcXprType& src, const Functor&, const Scalar& alpha, bool beta) {
+  static EIGEN_DEVICE_FUNC void run(DstXprType& dst, const SrcXprType& src, const Functor&, const Scalar& alpha,
+                                    bool beta) {
     if (!beta) {
       Index dstRows = src.rows();
       Index dstCols = src.cols();
@@ -1351,8 +1546,8 @@ template <typename DstXprType, typename Lhs, typename Rhs, typename Scalar>
 struct Assignment<DstXprType, Product<Lhs, Rhs, DefaultProduct>,
                   internal::assign_op<Scalar, typename Product<Lhs, Rhs, DefaultProduct>::Scalar>, Dense2Triangular> {
   using SrcXprType = Product<Lhs, Rhs, DefaultProduct>;
-  static void run(DstXprType& dst, const SrcXprType& src,
-                  const internal::assign_op<Scalar, typename SrcXprType::Scalar>& func) {
+  static EIGEN_DEVICE_FUNC void run(DstXprType& dst, const SrcXprType& src,
+                                    const internal::assign_op<Scalar, typename SrcXprType::Scalar>& func) {
     enum { UseTriangularAssignmentLoop = is_dense_structured_diagonal_product<Lhs, Rhs>::value };
     triangular_product_assignment_dispatcher<UseTriangularAssignmentLoop>::run(dst, src, func, Scalar(1), false);
   }
@@ -1364,8 +1559,8 @@ struct Assignment<DstXprType, Product<Lhs, Rhs, DefaultProduct>,
                   internal::add_assign_op<Scalar, typename Product<Lhs, Rhs, DefaultProduct>::Scalar>,
                   Dense2Triangular> {
   using SrcXprType = Product<Lhs, Rhs, DefaultProduct>;
-  static void run(DstXprType& dst, const SrcXprType& src,
-                  const internal::add_assign_op<Scalar, typename SrcXprType::Scalar>& func) {
+  static EIGEN_DEVICE_FUNC void run(DstXprType& dst, const SrcXprType& src,
+                                    const internal::add_assign_op<Scalar, typename SrcXprType::Scalar>& func) {
     enum { UseTriangularAssignmentLoop = is_dense_structured_diagonal_product<Lhs, Rhs>::value };
     triangular_product_assignment_dispatcher<UseTriangularAssignmentLoop>::run(dst, src, func, Scalar(1), true);
   }
@@ -1377,8 +1572,8 @@ struct Assignment<DstXprType, Product<Lhs, Rhs, DefaultProduct>,
                   internal::sub_assign_op<Scalar, typename Product<Lhs, Rhs, DefaultProduct>::Scalar>,
                   Dense2Triangular> {
   using SrcXprType = Product<Lhs, Rhs, DefaultProduct>;
-  static void run(DstXprType& dst, const SrcXprType& src,
-                  const internal::sub_assign_op<Scalar, typename SrcXprType::Scalar>& func) {
+  static EIGEN_DEVICE_FUNC void run(DstXprType& dst, const SrcXprType& src,
+                                    const internal::sub_assign_op<Scalar, typename SrcXprType::Scalar>& func) {
     enum { UseTriangularAssignmentLoop = is_dense_structured_diagonal_product<Lhs, Rhs>::value };
     triangular_product_assignment_dispatcher<UseTriangularAssignmentLoop>::run(dst, src, func, Scalar(-1), true);
   }

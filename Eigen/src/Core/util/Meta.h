@@ -191,16 +191,21 @@ struct array_size {
   static constexpr Index value = Dynamic;
 };
 
+// GCC 5.1 diagnoses a nonstatic member outside SFINAE if the constant
+// expression is checked directly in the partial specialization.
+template <typename T, Index = T::SizeAtCompileTime>
+void check_array_size();
+
 template <typename T>
-struct array_size<T, std::enable_if_t<((T::SizeAtCompileTime & 0) == 0)>> {
+struct array_size<T, decltype(check_array_size<T>())> {
   static constexpr Index value = T::SizeAtCompileTime;
 };
 
-template <typename T, int N>
+template <typename T, std::size_t N>
 struct array_size<const T (&)[N]> {
   static constexpr Index value = N;
 };
-template <typename T, int N>
+template <typename T, std::size_t N>
 struct array_size<T (&)[N]> {
   static constexpr Index value = N;
 };
@@ -240,9 +245,9 @@ constexpr auto index_list_size(const T& x) {
   return static_cast<R>(x.size());
 }
 
-template <typename T, std::ptrdiff_t N>
+template <typename T, std::size_t N>
 constexpr std::ptrdiff_t index_list_size(const T (&)[N]) {
-  return N;
+  return static_cast<std::ptrdiff_t>(N);
 }
 #endif
 
@@ -593,13 +598,18 @@ constexpr bool enum_ge_not_dynamic(A a, B b) {
 constexpr bool logical_xor(bool a, bool b) { return a != b; }
 
 /// \internal Calculate logical IMPLIES at compile time
-constexpr bool check_implication(bool a, bool b) { return !a || b; }
+EIGEN_DEVICE_FUNC constexpr bool check_implication(bool a, bool b) { return !a || b; }
 
 /// \internal Provide fallback for std::is_constant_evaluated for pre-C++20.
 #if EIGEN_COMP_CXXVER >= 20 && defined(__cpp_lib_is_constant_evaluated) && __cpp_lib_is_constant_evaluated >= 201811L
-using std::is_constant_evaluated;
+#if defined(EIGEN_GPUCC)
+// Without --expt-relaxed-constexpr, nvcc cannot call the std:: function in device code: its result is undefined there.
+EIGEN_DEVICE_FUNC constexpr bool is_constant_evaluated() noexcept { return __builtin_is_constant_evaluated(); }
 #else
-constexpr bool is_constant_evaluated() { return false; }
+using std::is_constant_evaluated;
+#endif
+#else
+EIGEN_DEVICE_FUNC constexpr bool is_constant_evaluated() { return false; }
 #endif
 
 template <typename Scalar>

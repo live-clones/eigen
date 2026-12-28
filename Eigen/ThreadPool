@@ -26,9 +26,11 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 
+#include <algorithm>
 #include <vector>
 #include <atomic>
 #include <condition_variable>
@@ -70,6 +72,9 @@
 #include "src/ThreadPool/ThreadEnvironment.h"
 #include "src/ThreadPool/Barrier.h"
 #include "src/ThreadPool/NonBlockingThreadPool.h"
+#include "src/ThreadPool/QueuedHelper.h"
+#include "src/ThreadPool/ParallelBlocks.h"
+#include "src/ThreadPool/TaskGroup.h"
 #include "src/ThreadPool/CoreThreadPoolDevice.h"
 #include "src/ThreadPool/ForkJoin.h"
 // IWYU pragma: end_exports

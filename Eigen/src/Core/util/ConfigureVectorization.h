@@ -572,7 +572,9 @@ static_assert((EIGEN_ARM64_SVE_VL >= 128) && (EIGEN_ARM64_SVE_VL <= 2048) &&
 #endif
 #endif
 
-#if defined(__riscv_zvfbfwma)
+// clang before 22 crashes mangling fixed-length (riscv_rvv_vector_bits) bfloat16 vector types, which the packets are
+// built on: https://github.com/llvm/llvm-project/issues/171873
+#if defined(__riscv_zvfbfwma) && !EIGEN_CLANG_STRICT_LESS_THAN(22, 0, 0)
 #define EIGEN_VECTORIZE_RVV10BF16
 #endif
 

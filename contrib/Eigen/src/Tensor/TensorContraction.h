@@ -74,9 +74,10 @@ struct TensorContractionBlockMemAllocator {
     eigen_assert(lhs_block);
     eigen_assert(rhs_block);
     BlockSizes sz = ComputeLhsRhsBlockSizes(bm, bk, bn);
-    char* block_mem = static_cast<char*>(d.allocate(sz.lhs_size + sz.rhs_size));
-    *lhs_block = static_cast<LhsScalar*>(static_cast<void*>(block_mem));
-    *rhs_block = static_cast<RhsScalar*>(static_cast<void*>(block_mem + sz.lhs_size));
+    void* block_mem = d.allocate(combinedBytes(sz.lhs_size, sz.rhs_size));
+    void* rhs_mem = static_cast<char*>(block_mem) + sz.lhs_size;
+    *lhs_block = static_cast<LhsScalar*>(block_mem);
+    *rhs_block = static_cast<RhsScalar*>(rhs_mem);
     return block_mem;
   }
 
@@ -90,20 +91,27 @@ struct TensorContractionBlockMemAllocator {
     eigen_assert(num_lhs == 0 || lhs_blocks);
     eigen_assert(num_rhs == 0 || rhs_blocks);
     BlockSizes sz = ComputeLhsRhsBlockSizes(bm, bk, bn);
-    void* block_mem = d.allocate((num_lhs * sz.lhs_size + num_rhs * sz.rhs_size) * num_slices);
+    const auto lhs_bytes = checked_extent_product<std::size_t>(num_lhs, sz.lhs_size);
+    const auto rhs_bytes = checked_extent_product<std::size_t>(num_rhs, sz.rhs_size);
+    const auto bytes = checked_extent_product<std::size_t>(combinedBytes(lhs_bytes, rhs_bytes), num_slices);
+    void* block_mem = d.allocate(allocation_bytes<char>(bytes));
     eigen_assert(block_mem);
-    char* mem = static_cast<char*>(block_mem);
+    void* mem = block_mem;
 
     for (Index x = 0; x < num_slices; x++) {
-      if (num_lhs > 0) lhs_blocks[x].resize(num_lhs);
-      for (Index m = 0; m < num_lhs; m++) {
-        lhs_blocks[x][m] = static_cast<LhsScalar*>(static_cast<void*>(mem));
-        mem += sz.lhs_size;
+      if (num_lhs > 0) {
+        lhs_blocks[x].resize(static_cast<std::size_t>(num_lhs));
+        for (auto& block : lhs_blocks[x]) {
+          block = static_cast<LhsScalar*>(mem);
+          mem = static_cast<char*>(mem) + sz.lhs_size;
+        }
       }
-      if (num_rhs > 0) rhs_blocks[x].resize(num_rhs);
-      for (Index n = 0; n < num_rhs; n++) {
-        rhs_blocks[x][n] = static_cast<RhsScalar*>(static_cast<void*>(mem));
-        mem += sz.rhs_size;
+      if (num_rhs > 0) {
+        rhs_blocks[x].resize(static_cast<std::size_t>(num_rhs));
+        for (auto& block : rhs_blocks[x]) {
+          block = static_cast<RhsScalar*>(mem);
+          mem = static_cast<char*>(mem) + sz.rhs_size;
+        }
       }
     }
 
@@ -116,15 +124,25 @@ struct TensorContractionBlockMemAllocator {
   }
 
  private:
+  EIGEN_DEVICE_FUNC static std::size_t combinedBytes(std::size_t lhs, std::size_t rhs) {
+    constexpr auto limit = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
+    if (lhs > limit || rhs > limit - lhs) throw_std_bad_alloc();
+    return lhs + rhs;
+  }
+
   struct BlockSizes {
-    Index lhs_size;
-    Index rhs_size;
+    std::size_t lhs_size;
+    std::size_t rhs_size;
   };
   EIGEN_DEVICE_FUNC static BlockSizes ComputeLhsRhsBlockSizes(const Index bm, const Index bk, const Index bn) {
-    Index align = numext::maxi(EIGEN_MAX_ALIGN_BYTES, 1);
+    const std::size_t align = numext::maxi(EIGEN_MAX_ALIGN_BYTES, 1);
     BlockSizes sz;
-    sz.lhs_size = numext::div_ceil<Index>(bm * bk * sizeof(LhsScalar), align) * align;
-    sz.rhs_size = numext::div_ceil<Index>(bn * bk * sizeof(RhsScalar), align) * align;
+    sz.lhs_size =
+        numext::div_ceil<std::size_t>(allocation_bytes<LhsScalar>(checked_extent_product<Index>(bm, bk)), align) *
+        align;
+    sz.rhs_size =
+        numext::div_ceil<std::size_t>(allocation_bytes<RhsScalar>(checked_extent_product<Index>(bn, bk)), align) *
+        align;
     return sz;
   }
 };
@@ -137,8 +155,8 @@ struct TensorContractionBlockMemAllocator<LhsScalar, RhsScalar, true> {
 
   struct BlockMemHandle {
     void* mem = nullptr;
-    Index lhs_block_size = 0;
-    Index rhs_block_size = 0;
+    std::size_t lhs_block_size = 0;
+    std::size_t rhs_block_size = 0;
     std::vector<LhsScalar*> lhs_blocks;
     std::vector<RhsScalar*> rhs_blocks;
   };
@@ -151,7 +169,7 @@ struct TensorContractionBlockMemAllocator<LhsScalar, RhsScalar, true> {
     EIGEN_TRY {
       handle.lhs_blocks.push_back(*lhs_block);
       handle.rhs_blocks.push_back(*rhs_block);
-      construct(handle, bm * bk, bn * bk);
+      construct(handle, bm, bk, bn);
     }
     EIGEN_CATCH(...) {
       RawAllocator::deallocate(d, handle.mem);
@@ -171,7 +189,7 @@ struct TensorContractionBlockMemAllocator<LhsScalar, RhsScalar, true> {
         if (num_lhs > 0) handle.lhs_blocks.insert(handle.lhs_blocks.end(), lhs_blocks[x].begin(), lhs_blocks[x].end());
         if (num_rhs > 0) handle.rhs_blocks.insert(handle.rhs_blocks.end(), rhs_blocks[x].begin(), rhs_blocks[x].end());
       }
-      construct(handle, bm * bk, bn * bk);
+      construct(handle, bm, bk, bn);
     }
     EIGEN_CATCH(...) {
       RawAllocator::deallocate(d, handle.mem);
@@ -189,7 +207,10 @@ struct TensorContractionBlockMemAllocator<LhsScalar, RhsScalar, true> {
 
  private:
   // If a constructor throws, the blocks constructed so far are destructed before the exception propagates.
-  static void construct(BlockMemHandle& handle, const Index lhs_block_size, const Index rhs_block_size) {
+  static void construct(BlockMemHandle& handle, Index bm, Index bk, Index bn) {
+    // RawAllocator has already checked both products in Index and their byte counts.
+    const auto lhs_block_size = static_cast<std::size_t>(bm * bk);
+    const auto rhs_block_size = static_cast<std::size_t>(bn * bk);
     std::size_t lhs_done = 0;
     std::size_t rhs_done = 0;
     EIGEN_TRY {
@@ -514,9 +535,9 @@ struct TensorContractionEvaluatorBase {
   static constexpr int ContractDims = internal::array_size<Indices>::value;
   static constexpr int NumDims = LDims + RDims - 2 * ContractDims;
 
-  using contract_t = array<Index, ContractDims>;
-  using left_nocontract_t = array<Index, LDims - ContractDims>;
-  using right_nocontract_t = array<Index, RDims - ContractDims>;
+  using contract_t = array<Index, static_cast<std::size_t>(ContractDims)>;
+  using left_nocontract_t = array<Index, static_cast<std::size_t>(LDims - ContractDims)>;
+  using right_nocontract_t = array<Index, static_cast<std::size_t>(RDims - ContractDims)>;
 
   using Dimensions = DSizes<Index, NumDims>;
 
@@ -536,40 +557,40 @@ struct TensorContractionEvaluatorBase {
 
     DSizes<Index, LDims> eval_left_dims;
     DSizes<Index, RDims> eval_right_dims;
-    array<IndexPair<Index>, ContractDims> eval_op_indices;
+    array<IndexPair<Index>, static_cast<std::size_t>(ContractDims)> eval_op_indices;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       // For ColMajor, we keep using the existing dimensions
-      for (int i = 0; i < LDims; i++) {
+      for (std::size_t i = 0; i < LDims; i++) {
         eval_left_dims[i] = m_leftImpl.dimensions()[i];
       }
-      for (int i = 0; i < RDims; i++) {
+      for (std::size_t i = 0; i < RDims; i++) {
         eval_right_dims[i] = m_rightImpl.dimensions()[i];
       }
       // We keep the pairs of contracting indices.
-      for (int i = 0; i < ContractDims; i++) {
+      for (std::size_t i = 0; i < ContractDims; i++) {
         eval_op_indices[i].first = op.indices()[i].first;
         eval_op_indices[i].second = op.indices()[i].second;
       }
     } else {
       // For RowMajor, we need to reverse the existing dimensions
-      for (int i = 0; i < LDims; i++) {
+      for (std::size_t i = 0; i < LDims; i++) {
         eval_left_dims[i] = m_leftImpl.dimensions()[LDims - i - 1];
       }
-      for (int i = 0; i < RDims; i++) {
+      for (std::size_t i = 0; i < RDims; i++) {
         eval_right_dims[i] = m_rightImpl.dimensions()[RDims - i - 1];
       }
       // We need to flip all the pairs of contracting indices as well as
       // reversing the dimensions.
-      for (int i = 0; i < ContractDims; i++) {
-        eval_op_indices[i].first = LDims - 1 - op.indices()[ContractDims - 1 - i].second;
-        eval_op_indices[i].second = RDims - 1 - op.indices()[ContractDims - 1 - i].first;
+      for (std::size_t i = 0; i < ContractDims; i++) {
+        eval_op_indices[i].first = LDims - 1 - op.indices()[ContractDims - i - 1].second;
+        eval_op_indices[i].second = RDims - 1 - op.indices()[ContractDims - i - 1].first;
       }
     }
 
     // Check for duplicate axes and make sure the first index in eval_op_indices
     // is increasing. Using O(n^2) sorting is OK since ContractDims is small
-    for (int i = 0; i < ContractDims; i++) {
-      for (int j = i + 1; j < ContractDims; j++) {
+    for (std::size_t i = 0; i < ContractDims; ++i) {
+      for (std::size_t j = i + 1; j < ContractDims; ++j) {
         eigen_assert(eval_op_indices[j].first != eval_op_indices[i].first &&
                      eval_op_indices[j].second != eval_op_indices[i].second && "contraction axes should be unique");
         if (eval_op_indices[j].first < eval_op_indices[i].first) {
@@ -578,25 +599,28 @@ struct TensorContractionEvaluatorBase {
       }
     }
 
-    const DSizes<Index, LDims> lhs_strides = internal::strides<ColMajor>(eval_left_dims);
-    const DSizes<Index, RDims> rhs_strides = internal::strides<ColMajor>(eval_right_dims);
-
-    m_i_size = 1;
-    m_j_size = 1;
-    m_k_size = 1;
+    // An operand without coefficients is never read, and the partial products of its extents can overflow, as for
+    // the extents (65536, 65536, 0) and a 32-bit Index. Its strides stay zero.
+    const bool lhs_empty = eval_left_dims.TotalSize() == 0;
+    const bool rhs_empty = eval_right_dims.TotalSize() == 0;
+    const DSizes<Index, LDims> lhs_strides =
+        lhs_empty ? DSizes<Index, LDims>() : internal::strides<ColMajor>(eval_left_dims);
+    const DSizes<Index, RDims> rhs_strides =
+        rhs_empty ? DSizes<Index, RDims>() : internal::strides<ColMajor>(eval_right_dims);
 
     // To compute the dimension, we simply concatenate the non-contracting
     // dimensions of the left and then the right tensor. Additionally, we also
     // compute the strides corresponding to the left non-contracting
     // dimensions and right non-contracting dimensions.
     m_lhs_inner_dim_contiguous = true;
-    int dim_idx = 0;
-    Index nocontract_idx = 0;
+    std::size_t dim_idx = 0;
+    std::size_t nocontract_idx = 0;
 
     for (int i = 0; i < LDims; i++) {
+      const auto i_idx = static_cast<std::size_t>(i);
       // find if we are contracting on index i of left tensor
       bool contracting = false;
-      for (int j = 0; j < ContractDims; j++) {
+      for (std::size_t j = 0; j < ContractDims; j++) {
         if (eval_op_indices[j].first == i) {
           contracting = true;
           break;
@@ -604,85 +628,91 @@ struct TensorContractionEvaluatorBase {
       }
       if (!contracting) {
         // add dimension size to output dimensions
-        m_dimensions[dim_idx] = eval_left_dims[i];
-        m_left_nocontract_strides[nocontract_idx] = lhs_strides[i];
-        if (dim_idx != i) {
+        m_dimensions[dim_idx] = eval_left_dims[i_idx];
+        m_left_nocontract_strides[nocontract_idx] = lhs_strides[i_idx];
+        if (dim_idx != i_idx) {
           m_lhs_inner_dim_contiguous = false;
         }
-        m_i_strides[nocontract_idx] = m_i_size;
-        m_i_size *= eval_left_dims[i];
         dim_idx++;
         nocontract_idx++;
       }
     }
+    const std::size_t num_left_dims = dim_idx;
 
     nocontract_idx = 0;
     for (int i = 0; i < RDims; i++) {
+      const auto i_idx = static_cast<std::size_t>(i);
       bool contracting = false;
       // find if we are contracting on index i of right tensor
-      for (int j = 0; j < ContractDims; j++) {
+      for (std::size_t j = 0; j < ContractDims; j++) {
         if (eval_op_indices[j].second == i) {
           contracting = true;
           break;
         }
       }
       if (!contracting) {
-        m_dimensions[dim_idx] = eval_right_dims[i];
-        m_j_strides[nocontract_idx] = m_j_size;
-        m_j_size *= eval_right_dims[i];
-        m_right_nocontract_strides[nocontract_idx] = rhs_strides[i];
+        m_dimensions[dim_idx] = eval_right_dims[i_idx];
+        m_right_nocontract_strides[nocontract_idx] = rhs_strides[i_idx];
         dim_idx++;
         nocontract_idx++;
       }
     }
+
+    // The output has m_i_size * m_j_size coefficients, which can exceed the Index range even when both operands fit.
+    // Validate it before forming a product of extents: with an empty operand, the partial products of m_i_size,
+    // m_j_size and m_k_size can overflow although the output fits, or is empty and never evaluated.
+    const bool output_empty = internal::checked_array_prod(m_dimensions) == 0;
+    // An empty output has an empty operand. Its sizes and strides are all set to 0: m_i_size or m_j_size is 0, and
+    // the other one need not fit in an Index.
+    m_i_size = m_j_size = output_empty ? 0 : 1;
+    for (std::size_t i = 0; i < num_left_dims; ++i) {
+      m_i_strides[i] = m_i_size;
+      m_i_size *= m_dimensions[i];
+    }
+    for (std::size_t i = num_left_dims; i < dim_idx; ++i) {
+      m_j_strides[i - num_left_dims] = m_j_size;
+      m_j_size *= m_dimensions[i];
+    }
+    // A non-empty output with an empty operand contracts over an extent of 0.
+    m_k_size = lhs_empty || rhs_empty ? 0 : 1;
 
     // Now compute the strides corresponding to the contracting dimensions. We
     // assumed above that non-contracting axes are represented in the same order
     // in the matrix as they are in the tensor. This is not the case for
     // contracting axes. As the contracting axes must be of the same size in
     // each tensor, we'll only look at the first tensor here.
+    // After sorting by LHS axis, check for leading or trailing contracted axes for direct GEMV.
+    m_lhs_contracted_dims_leading = true;
+    m_rhs_contracted_dims_trailing = true;
+    constexpr int rhs_trail_start = RDims - ContractDims;
     m_rhs_inner_dim_contiguous = true;
     m_rhs_inner_dim_reordered = false;
     for (int i = 0; i < ContractDims; i++) {
-      Index left = eval_op_indices[i].first;
-      Index right = eval_op_indices[i].second;
+      const auto i_idx = static_cast<std::size_t>(i);
+      Index left = eval_op_indices[i_idx].first;
+      Index right = eval_op_indices[i_idx].second;
 
-      Index size = eval_left_dims[left];
-      eigen_assert(size == eval_right_dims[right] && "Contraction axes must be same size");
+      Index size = eval_left_dims[static_cast<std::size_t>(left)];
+      eigen_assert(size == eval_right_dims[static_cast<std::size_t>(right)] && "Contraction axes must be same size");
 
-      m_k_strides[i] = m_k_size;
+      m_k_strides[i_idx] = m_k_size;
       m_k_size *= size;
-      m_left_contracting_strides[i] = lhs_strides[left];
-      m_right_contracting_strides[i] = rhs_strides[right];
+      m_left_contracting_strides[i_idx] = lhs_strides[static_cast<std::size_t>(left)];
+      m_right_contracting_strides[i_idx] = rhs_strides[static_cast<std::size_t>(right)];
 
-      if (i > 0 && right < eval_op_indices[i - 1].second) {
+      if (i > 0 && right < eval_op_indices[i_idx - 1].second) {
         m_rhs_inner_dim_reordered = true;
       }
-      if (right != i) {
-        m_rhs_inner_dim_contiguous = false;
-      }
+      if (left != i) m_lhs_contracted_dims_leading = false;
+      if (right != i) m_rhs_inner_dim_contiguous = false;
+      if (right != rhs_trail_start + i) m_rhs_contracted_dims_trailing = false;
     }
     eigen_assert(!m_rhs_inner_dim_reordered || (ContractDims > 1 && !m_rhs_inner_dim_contiguous));
 
-    // After the sort above, eval_op_indices[*].first is in ascending order. The
-    // contracted LHS dims are the contiguous prefix of storage iff that prefix
-    // is exactly {0, 1, ..., ContractDims-1}. Similarly for the RHS — and we
-    // also detect the "contracted dims at the trailing end" case, which
-    // matters when LHS/RHS were swapped at the type level for RowMajor inputs.
-    m_lhs_contracted_dims_leading = true;
-    m_rhs_contracted_dims_leading = true;
-    m_rhs_contracted_dims_trailing = true;
-    const int rhs_trail_start = RDims - ContractDims;
-    for (int i = 0; i < ContractDims; i++) {
-      if (eval_op_indices[i].first != i) m_lhs_contracted_dims_leading = false;
-      if (eval_op_indices[i].second != i) m_rhs_contracted_dims_leading = false;
-      if (eval_op_indices[i].second != rhs_trail_start + i) m_rhs_contracted_dims_trailing = false;
-    }
-
     // If the layout is RowMajor, we need to reverse the m_dimensions
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(RowMajor)) {
-      for (int i = 0, j = NumDims - 1; i < j; i++, j--) {
-        numext::swap(m_dimensions[i], m_dimensions[j]);
+      for (std::size_t i = 0; i != NumDims / 2; ++i) {
+        numext::swap(m_dimensions[i], m_dimensions[NumDims - i - 1]);
       }
     }
 
@@ -703,15 +733,7 @@ struct TensorContractionEvaluatorBase {
       m_leftImpl.cleanup();
       EIGEN_THROW;
     }
-    EIGEN_TRY {
-      if (data) {
-        evalTo(data);
-      } else {
-        m_result = static_cast<EvaluatorPointerType>(m_device.allocate(dimensions().TotalSize() * sizeof(Scalar)));
-        constructResult();
-        evalTo(m_result);
-      }
-    }
+    EIGEN_TRY { evalTo(data ? data : allocateResult()); }
     EIGEN_CATCH(...) {
       cleanup();
       EIGEN_THROW;
@@ -725,12 +747,7 @@ struct TensorContractionEvaluatorBase {
     m_leftImpl.evalSubExprsIfNeededAsync(nullptr, [this, done, dest](bool) {
       m_rightImpl.evalSubExprsIfNeededAsync(nullptr, [this, done, dest](bool) {
         const bool need_assign = (dest == nullptr);
-        EvaluatorPointerType buffer = dest;
-        if (need_assign) {
-          m_result = static_cast<EvaluatorPointerType>(m_device.allocate(dimensions().TotalSize() * sizeof(Scalar)));
-          constructResult();
-          buffer = m_result;
-        }
+        EvaluatorPointerType buffer = need_assign ? allocateResult() : dest;
         // One callback type for both branches: each distinct closure type instantiates the whole evalProductAsync tree.
         evalToAsync(buffer, [done, need_assign]() { done(need_assign); });
       });
@@ -782,41 +799,47 @@ struct TensorContractionEvaluatorBase {
     // Gemv-shape contractions (output is a vector) get a direct GEMV kernel
     // call when the operand layout admits one. There are four shapes:
     //
-    //   m_j_size == 1: ColMajor inputs. m_leftImpl is the matrix.
+    //   m_j_size == 1: m_leftImpl is the matrix.
     //     (A) lhs_inner_dim_contiguous: contracted dims at non-contiguous end
-    //         of LHS. Existing evalGemv via TensorContractionInputMapper.
+    //         of LHS. ColMajor (RowMajor if m_i_size == 1) when direct and in-order, else evalGemv.
     //     (B) m_lhs_contracted_dims_leading: contracted dims at contiguous end.
     //         RowMajor view of LHS via const_blas_data_mapper.
     //
-    //   m_i_size == 1: RowMajor inputs (lines 431-434 swap LHS/RHS at the type
-    //         level, so the matrix is m_rightImpl).
-    //     (C) m_rhs_contracted_dims_leading: contracted dims at contiguous end
+    //   m_i_size == 1: m_rightImpl is the matrix (single-row ColMajor, or swapped single-column RowMajor).
+    //     (C) m_rhs_inner_dim_contiguous: contracted dims at contiguous end
     //         of (eval-)RHS. RowMajor view of m_rightImpl.
     //     (D) m_rhs_contracted_dims_trailing: contracted dims at non-contiguous
     //         end. ColMajor view of m_rightImpl.
     //
-    // Cases B/C/D require direct memory (data() != nullptr) on both impls.
+    // Direct views require matching scalars (modulo const) and data() != nullptr on both impls.
     // Anything else falls back to evalGemm.
-    constexpr bool types_match = std::is_same<typename EvalLeftArgType::Scalar, Scalar>::value &&
-                                 std::is_same<typename EvalRightArgType::Scalar, Scalar>::value;
+    constexpr bool types_match = std::is_same<std::remove_const_t<typename EvalLeftArgType::Scalar>, Scalar>::value &&
+                                 std::is_same<std::remove_const_t<typename EvalRightArgType::Scalar>, Scalar>::value;
     if (this->m_j_size == 1) {
-      if (lhs_inner_dim_contiguous) {
-        this->template evalGemv<lhs_inner_dim_contiguous, rhs_inner_dim_contiguous, rhs_inner_dim_reordered, Alignment>(
-            buffer);
-        return;
-      }
-      EIGEN_IF_CONSTEXPR (types_match) {
+      EIGEN_IF_CONSTEXPR (types_match && !rhs_inner_dim_reordered) {
         // The vector is read with unit stride, which needs the RHS contracted dims in LHS order.
-        if (m_lhs_contracted_dims_leading && !rhs_inner_dim_reordered && m_leftImpl.data() != nullptr &&
-            m_rightImpl.data() != nullptr) {
-          if (internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer)) {
+        if (m_leftImpl.data() != nullptr && m_rightImpl.data() != nullptr) {
+          EIGEN_IF_CONSTEXPR (lhs_inner_dim_contiguous) {
+            if (m_i_size == 1) {
+              internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer);
+            } else {
+              internal::GemvDirectDispatcher<types_match, ColMajor, false>::run(this, buffer);
+            }
+            return;
+          } else if (m_lhs_contracted_dims_leading) {
+            internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer);
             return;
           }
         }
       }
+      EIGEN_IF_CONSTEXPR (lhs_inner_dim_contiguous) {
+        this->template evalGemv<lhs_inner_dim_contiguous, rhs_inner_dim_contiguous, rhs_inner_dim_reordered, Alignment>(
+            buffer);
+        return;
+      }
     } else if (this->m_i_size == 1 && m_leftImpl.data() != nullptr && m_rightImpl.data() != nullptr) {
       EIGEN_IF_CONSTEXPR (types_match) {
-        if (m_rhs_contracted_dims_leading) {
+        if (m_rhs_inner_dim_contiguous) {
           if (internal::GemvDirectDispatcher<types_match, RowMajor, true>::run(this, buffer)) {
             return;
           }
@@ -861,7 +884,7 @@ struct TensorContractionEvaluatorBase {
     LhsMapper lhs(m_leftImpl, m_left_nocontract_strides, m_i_strides, m_left_contracting_strides, m_k_strides);
     RhsMapper rhs(m_rightImpl, m_right_nocontract_strides, m_j_strides, m_right_contracting_strides, m_k_strides);
 
-    const Scalar alpha(1);
+    const RhsScalar alpha(1);
     const Index resIncr(1);
 
     // zero out the result buffer (which must be of size at least rows * sizeof(Scalar)
@@ -907,7 +930,9 @@ struct TensorContractionEvaluatorBase {
     eigen_assert(mat_data != nullptr && vec_data != nullptr);
 
     using LhsMapper = internal::const_blas_data_mapper<MatScalar, Index, StorageOrder>;
-    using RhsMapper = internal::const_blas_data_mapper<VecScalar, Index, ColMajor>;
+    // Either order reads the vector with unit stride, but the BLAS and SME kernels match only the matrix's opposite.
+    using RhsMapper =
+        internal::const_blas_data_mapper<VecScalar, Index, (StorageOrder == RowMajor) ? ColMajor : RowMajor>;
     LhsMapper lhs(mat_data, mat_stride);
     RhsMapper rhs(vec_data, /*stride=*/1);
 
@@ -917,8 +942,8 @@ struct TensorContractionEvaluatorBase {
                                             false>::run(rows, cols, lhs, rhs, buffer, /*resIncr=*/1, Scalar(1));
 
     using OutputMapper = internal::blas_data_mapper<Scalar, Index, ColMajor>;
-    m_output_kernel(OutputMapper(buffer, rows), m_tensor_contraction_params, static_cast<Index>(0),
-                    static_cast<Index>(0), rows, static_cast<Index>(1));
+    m_output_kernel(OutputMapper(buffer, m_i_size), m_tensor_contraction_params, static_cast<Index>(0),
+                    static_cast<Index>(0), m_i_size, m_j_size);
   }
 
   template <bool lhs_inner_dim_contiguous, bool rhs_inner_dim_contiguous, bool rhs_inner_dim_reordered, int Alignment>
@@ -956,7 +981,7 @@ struct TensorContractionEvaluatorBase {
     if (m == 0 || n == 0) return;
     if (k_slice == 0) {
       this->m_device.fill(buffer, buffer + m * n, Scalar(0));
-      if (use_output_kernel) {
+      EIGEN_IF_CONSTEXPR (use_output_kernel) {
         using OutputMapper = internal::blas_data_mapper<Scalar, Index, ColMajor>;
         m_output_kernel(OutputMapper(buffer, m), m_tensor_contraction_params, static_cast<Index>(0),
                         static_cast<Index>(0), m, n);
@@ -1094,9 +1119,11 @@ struct TensorContractionEvaluatorBase {
   // The temporary result is written by assignment (fill, gebp), so scalars that require initialization must be
   // constructed first. The GPU evaluator allocates m_result itself without constructing it, so cleanup() destructs only
   // what was constructed here.
-  EIGEN_STRONG_INLINE void constructResult() {
+  EIGEN_STRONG_INLINE EvaluatorPointerType allocateResult() {
+    const Index count = internal::checked_array_prod(dimensions());
+    m_result = static_cast<EvaluatorPointerType>(m_device.allocate(internal::allocation_bytes<Scalar>(count)));
     EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      EIGEN_TRY { internal::default_construct_elements_of_array(m_result, dimensions().TotalSize()); }
+      EIGEN_TRY { internal::default_construct_elements_of_array(m_result, static_cast<std::size_t>(count)); }
       EIGEN_CATCH(...) {
         m_device.deallocate(m_result);
         m_result = nullptr;
@@ -1104,12 +1131,14 @@ struct TensorContractionEvaluatorBase {
       }
       m_result_constructed = true;
     }
+    return m_result;
   }
 
   EIGEN_STRONG_INLINE void releaseResult() {
     if (m_result != nullptr) {
       EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-        if (m_result_constructed) internal::destruct_elements_of_array(m_result, dimensions().TotalSize());
+        if (m_result_constructed)
+          internal::destruct_elements_of_array(m_result, static_cast<std::size_t>(dimensions().TotalSize()));
         m_result_constructed = false;
       }
       m_device.deallocate(m_result);
@@ -1130,7 +1159,6 @@ struct TensorContractionEvaluatorBase {
   // form a contiguous block at the leading or trailing end of storage. Used
   // by evalProductSequential to pick a direct GEMV path when applicable.
   bool m_lhs_contracted_dims_leading;
-  bool m_rhs_contracted_dims_leading;
   bool m_rhs_contracted_dims_trailing;
 
   left_nocontract_t m_i_strides{};
@@ -1181,9 +1209,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       internal::array_size<typename TensorEvaluator<EvalRightArgType, Device>::Dimensions>::value;
   static constexpr int ContractDims = internal::array_size<Indices>::value;
 
-  using contract_t = array<Index, ContractDims>;
-  using left_nocontract_t = array<Index, LDims - ContractDims>;
-  using right_nocontract_t = array<Index, RDims - ContractDims>;
+  using contract_t = array<Index, static_cast<std::size_t>(ContractDims)>;
+  using left_nocontract_t = array<Index, static_cast<std::size_t>(LDims - ContractDims)>;
+  using right_nocontract_t = array<Index, static_cast<std::size_t>(RDims - ContractDims)>;
 
   static constexpr int NumDims = LDims + RDims - 2 * ContractDims;
 

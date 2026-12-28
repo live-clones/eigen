@@ -262,6 +262,11 @@ void CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevea
     // [R11 R12] = [T11 0] * Z, where T11 is r-by-r upper triangular and
     // Z = Z(0) * Z(1) ... Z(r-1) is an n-by-n orthogonal matrix.
     // We store the data representing Z in R12 and m_zCoeffs.
+    //
+    // Scaled where [R11 R12] is tiny, so that the reflectors' products do not flush. Z does not depend on the scale,
+    // and scaled back, T11's diagonal stays nonzero: |t_kk| >= |r_kk|, and rounding is monotonic.
+    internal::pivoted_qr_scaling<RealScalar> scaling;
+    scaling.apply_upper(m_cpqr.m_qr.topRows(rank));
     for (Index k = rank - 1; k >= 0; --k) {
       if (k != rank - 1) {
         // Given the API for Householder reflectors, it is more convenient if
@@ -285,6 +290,7 @@ void CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevea
         m_cpqr.m_qr.col(k).head(k + 1).swap(m_cpqr.m_qr.col(rank - 1).head(k + 1));
       }
     }
+    scaling.undo_upper(m_cpqr.m_qr.topLeftCorner(rank, rank));
   }
 }
 
@@ -334,7 +340,7 @@ template <typename MatrixType, typename PermutationIndex, template <typename, ty
 template <typename RhsType, typename DstType>
 void CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevealingQR_>::_solve_impl(
     const RhsType& rhs, DstType& dst) const {
-  const Index rank = this->rank();
+  const Index rank = pivoted_qr_solve_pivots(matrixT(), this->rank());
   if (rank == 0) {
     dst.setZero();
     return;
@@ -348,12 +354,10 @@ void CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevea
   dst.topRows(rank) = matrixT().topLeftCorner(rank, rank).template triangularView<Upper>().solve(c.topRows(rank));
 
   const Index cols = this->cols();
-  if (rank < cols) {
-    // Compute y = Z^* * [ z ]
-    //                   [ 0 ]
-    dst.bottomRows(cols - rank).setZero();
-    applyZAdjointOnTheLeftInPlace(dst);
-  }
+  if (rank < cols) dst.bottomRows(cols - rank).setZero();
+  // Compute y = Z^* * [ z ]
+  //                   [ 0 ]
+  if (this->rank() < cols) applyZAdjointOnTheLeftInPlace(dst);
 
   // Undo permutation to get x = P^{-1} * y.
   dst = colsPermutation() * dst;
@@ -363,7 +367,7 @@ template <typename MatrixType, typename PermutationIndex, template <typename, ty
 template <bool Conjugate, typename RhsType, typename DstType>
 void CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevealingQR_>::_solve_impl_transposed(
     const RhsType& rhs, DstType& dst) const {
-  const Index rank = this->rank();
+  const Index rank = pivoted_qr_solve_pivots(matrixT(), this->rank());
 
   if (rank == 0) {
     dst.setZero();
@@ -372,7 +376,7 @@ void CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevea
 
   typename RhsType::PlainObject c(colsPermutation().transpose() * rhs);
 
-  if (rank < cols()) {
+  if (this->rank() < cols()) {
     applyZOnTheLeftInPlace<!Conjugate>(c);
   }
 
@@ -416,6 +420,9 @@ CompleteOrthogonalDecompositionImpl<MatrixType, PermutationIndex, RankRevealingQ
  * by using Householder transformations. Here, \b P is a permutation matrix,
  * \b Q and \b Z are unitary matrices and \b T an upper triangular matrix of
  * size rank-by-rank. \b A may be rank deficient.
+ *
+ * solve() stops at the first diagonal entry of \b T that is zero in the active arithmetic mode, including subnormal
+ * entries when subnormal inputs are flushed to zero.
  *
  * Internally backed by ColPivHouseholderQR. For large matrices, see
  * RandCompleteOrthogonalDecomposition, which uses a randomized blocked
@@ -486,7 +493,7 @@ class CompleteOrthogonalDecomposition
  * \brief Complete orthogonal decomposition (COD) of a matrix, backed by
  * RandColPivHouseholderQR.
  *
- * Same factorization as CompleteOrthogonalDecomposition, but the rank-revealing
+ * Same factorization and solve as CompleteOrthogonalDecomposition, but the rank-revealing
  * QR step uses the randomized blocked column-pivoted Householder QR
  * (BQRRP framework). On large matrices this is faster than the classical
  * Businger-Golub pivoting in CompleteOrthogonalDecomposition because almost

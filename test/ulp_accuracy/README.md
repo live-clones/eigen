@@ -128,7 +128,7 @@ Signed ULP error histogram [-10, +10]:
 | Hyperbolic | sinh, cosh, tanh, asinh, acosh, atanh |
 | Exponential/Log | exp, exp2, expm1, log, log1p, log10, log2 |
 | Error/Gamma | erf, erfc, lgamma |
-| Other | logistic, sqrt, cbrt, rsqrt |
+| Other | logistic, sqrt, cbrt, rsqrt, rcbrt |
 
 ## File organization
 

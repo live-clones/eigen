@@ -140,7 +140,7 @@ void test_cwise_real(const MatrixType& m) {
   VERIFY_IS_CWISE_APPROX(m1.cwiseCbrt(), cwise_ref(m1, [](const Scalar& x) { return Eigen::numext::cbrt(x); }));
   // For integers, avoid division by zero.
   m2 = m1;
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     m2 = m1.unaryExpr([](const Scalar& x) { return Eigen::numext::equal_strict(x, Scalar(0)) ? Scalar(1) : x; });
   }
   VERIFY_IS_CWISE_APPROX(m2.cwiseInverse(), cwise_ref(m2, [](const Scalar& x) { return Scalar(Scalar(1) / x); }));
@@ -148,7 +148,7 @@ void test_cwise_real(const MatrixType& m) {
   // Only take sqrt of positive values.
   // For signed integers, abs(min_value) overflows, so clamp it first.
   m2 = m1;
-  if (Eigen::NumTraits<Scalar>::IsInteger && std::is_signed<Scalar>::value) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger && std::is_signed<Scalar>::value) {
     m2 = m1.unaryExpr([](const Scalar& x) {
       return x == (std::numeric_limits<Scalar>::min)() ? (std::numeric_limits<Scalar>::max)() : x;
     });
@@ -197,7 +197,7 @@ void test_cwise_real(const MatrixType& m) {
   // For products, avoid integer overflow by limiting the input < sqrt(max).
   m3 = m1;
   m4 = m2;
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     const Scalar kMax = Eigen::numext::sqrt(Eigen::NumTraits<Scalar>::highest());
     m3 = m1 - ((m1 / kMax) * kMax);
     m4 = m2 - ((m2 / kMax) * kMax);
@@ -206,13 +206,13 @@ void test_cwise_real(const MatrixType& m) {
                          cwise_ref(m3, m4, [](const Scalar& x, const Scalar& y) { return Scalar(x * y); }));
   // For quotients involving integers, avoid division by zero.
   m4 = m2;
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     m4 = m2.unaryExpr([](const Scalar& x) { return Eigen::numext::equal_strict(x, Scalar(0)) ? Scalar(1) : x; });
   }
   VERIFY_IS_CWISE_APPROX(m1.cwiseQuotient(m4),
                          cwise_ref(m1, m4, [](const Scalar& x, const Scalar& y) { return Scalar(x / y); }));
   // For equality comparisons, limit range to increase number of equalities.
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (Eigen::NumTraits<Scalar>::IsInteger) {
     const Scalar kMax = Scalar(10);
     m3 = m1 - ((m1 / kMax) * kMax);
     m4 = m2 - ((m2 / kMax) * kMax);

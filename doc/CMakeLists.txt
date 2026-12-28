@@ -45,7 +45,6 @@ set(EIGEN_DOXY_OUTPUT_DIRECTORY_SUFFIX  "/contrib")
 set(EIGEN_DOXY_INPUT                    "\"${Eigen_SOURCE_DIR}/contrib/doc\" \"${Eigen_SOURCE_DIR}/contrib/Eigen\"")
 set(EIGEN_DOXY_HTML_COLORSTYLE_HUE      "0")
 set(EIGEN_DOXY_TAGFILES                 "\"${Eigen_BINARY_DIR}/doc/Eigen.doxytags=..\"")
-#set(EIGEN_DOXY_TAGFILES                 "")
 
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in
@@ -71,9 +70,6 @@ configure_file(
   ${Eigen_SOURCE_DIR}/contrib/doc/eigendoxy_layout.xml.in
   ${Eigen_BINARY_DIR}/doc/contrib/eigendoxy_layout.xml
 )
-
-set(examples_targets "")
-set(snippets_targets "")
 
 add_definitions("-DEIGEN_MAKING_DOCS")
 add_custom_target(all_examples)

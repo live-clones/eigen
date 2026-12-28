@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: The Eigen Authors
 // SPDX-License-Identifier: MPL-2.0
 
+#include <sstream>
+#include <string>
+
 #include "packetmath_test_shared.h"
 #include <Eigen/Geometry>
 #include <Eigen/SparseCore>
@@ -121,6 +124,47 @@ void packet_comparison_helpers() {
   VERIFY(!test::areApprox(&one, &near, 1));
 }
 
+template <typename T, typename U>
+std::string comparison_output(const T& actual, const U& expected, bool expect_equal = true) {
+  std::ostringstream stream;
+  print_comparison(stream, actual, expected, expect_equal);
+  return stream.str();
+}
+
+template <typename T, typename U>
+std::string operands_output(const T& actual, const U& expected, const std::string& relation = "= ") {
+  std::ostringstream stream;
+  stream << "\n    actual   = " << actual << "\n    expected " << relation << expected << "\n\n";
+  return stream.str();
+}
+
+void failed_comparison_output() {
+  VERIFY(comparison_output(1, 2) == operands_output(1, 2));
+  MatrixXi a = MatrixXi::Zero(8, 8), b = a;
+  b(7, 7) = 3;
+  VERIFY(comparison_output(a, b) == operands_output(a, b));
+
+  // Large operands: the block around the first mismatch, moved inside the matrix at its borders.
+  a = MatrixXi::Random(100, 200);
+  b = a;
+  b(50, 198) = a(50, 198) / 2 + 1;
+  b(99, 199) = a(99, 199) / 2 + 1;
+  VERIFY(comparison_output(a, b) ==
+         "\n    2 of 20000 coefficients differ, the first at (50, 198). Showing the 8 x 8 block at (46, 192) of 100 x "
+         "200:" +
+             operands_output(a.block(46, 192, 8, 8), b.block(46, 192, 8, 8)));
+  // An array expression that VERIFY_IS_NOT_EQUAL expects to differ, but that does not.
+  VERIFY(comparison_output(a.array().transpose(), a.array().transpose(), false) ==
+         "\n    0 of 20000 coefficients differ. Showing the 8 x 8 block at (0, 0) of 200 x 100:" +
+             operands_output(a.topLeftCorner(8, 8).transpose(), a.topLeftCorner(8, 8).transpose(), "!="));
+  // NaN differs from itself.
+  RowVectorXf v = RowVectorXf::Zero(20);
+  v(9) = NumTraits<float>::quiet_NaN();
+  VERIFY(comparison_output(v, v) ==
+         "\n    1 of 20 coefficients differ, the first at (0, 9). Showing the 1 x 8 block at (0, 5) of 1 x 20:" +
+             operands_output(v.segment(5, 8), v.segment(5, 8)));
+}
+
 EIGEN_DECLARE_TEST(numerical_test_helpers) {
   comparison_helpers<float>();
   comparison_helpers<double>();
@@ -129,4 +173,5 @@ EIGEN_DECLARE_TEST(numerical_test_helpers) {
   scaled_comparison_helpers<float>();
   scaled_comparison_helpers<double>();
   packet_comparison_helpers();
+  failed_comparison_output();
 }

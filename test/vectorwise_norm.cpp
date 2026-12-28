@@ -129,7 +129,7 @@ void vectorwise_norm_layout() {
   STATIC_CHECK((internal::is_same<typename InnerInput::Scalar, InnerScalar>::value));
   using OuterReduction =
       typename VectorwiseOp<const MatrixType, Order == RowMajor ? Vertical : Horizontal>::SquaredNormReturnType;
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     VERIFY(bool(internal::evaluator<OuterReduction>::Flags & PacketAccessBit) ==
            bool(internal::evaluator<MatrixType>::Flags & PacketAccessBit));
   }
@@ -182,7 +182,7 @@ void vectorwise_norm_layout() {
   const Matrix<Real, 1, Dynamic> zeros = matrix.colwise().squaredNorm();
   for (Index i = 0; i < zeros.size(); ++i) {
     VERIFY_IS_EQUAL(zeros(i), Real(0));
-    VERIFY(!numext::signbit(zeros(i)));
+    VERIFY(numext::signbit(zeros(i)) == Real(0));
   }
   matrix(3, 5) = Scalar(NumTraits<Real>::infinity());
   VERIFY((numext::isinf)(matrix.colwise().norm()(5)));

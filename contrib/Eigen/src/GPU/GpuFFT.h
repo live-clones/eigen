@@ -84,9 +84,9 @@ class FFT {
     const int n = internal::to_blas_int(input.size());
     if (n == 0) return ComplexVector(0);
 
-    ensure_buffers(n * sizeof(Complex), n * sizeof(Complex));
-    EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(d_in_.get(), input.data(), n * sizeof(Complex), cudaMemcpyHostToDevice, ctx_->stream()));
+    const auto bytes = Eigen::internal::allocation_bytes<Complex>(n);
+    ensure_buffers(bytes, bytes);
+    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_in_.get(), input.data(), bytes, cudaMemcpyHostToDevice, ctx_->stream()));
 
     cufftHandle plan = get_plan_1d(n, internal::cufft_c2c_type<Scalar>::value);
     EIGEN_CUFFT_CHECK(internal::cufftExecC2C_dispatch(plan, static_cast<Complex*>(d_in_.get()),
@@ -94,7 +94,7 @@ class FFT {
 
     ComplexVector result(n);
     EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(result.data(), d_out_.get(), n * sizeof(Complex), cudaMemcpyDeviceToHost, ctx_->stream()));
+        cudaMemcpyAsync(result.data(), d_out_.get(), bytes, cudaMemcpyDeviceToHost, ctx_->stream()));
     EIGEN_CUDA_RUNTIME_CHECK(cudaStreamSynchronize(ctx_->stream()));
     return result;
   }
@@ -107,9 +107,9 @@ class FFT {
     const int n = internal::to_blas_int(input.size());
     if (n == 0) return ComplexVector(0);
 
-    ensure_buffers(n * sizeof(Complex), n * sizeof(Complex));
-    EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(d_in_.get(), input.data(), n * sizeof(Complex), cudaMemcpyHostToDevice, ctx_->stream()));
+    const auto bytes = Eigen::internal::allocation_bytes<Complex>(n);
+    ensure_buffers(bytes, bytes);
+    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_in_.get(), input.data(), bytes, cudaMemcpyHostToDevice, ctx_->stream()));
 
     cufftHandle plan = get_plan_1d(n, internal::cufft_c2c_type<Scalar>::value);
     EIGEN_CUFFT_CHECK(internal::cufftExecC2C_dispatch(plan, static_cast<Complex*>(d_in_.get()),
@@ -121,7 +121,7 @@ class FFT {
 
     ComplexVector result(n);
     EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(result.data(), d_out_.get(), n * sizeof(Complex), cudaMemcpyDeviceToHost, ctx_->stream()));
+        cudaMemcpyAsync(result.data(), d_out_.get(), bytes, cudaMemcpyDeviceToHost, ctx_->stream()));
     EIGEN_CUDA_RUNTIME_CHECK(cudaStreamSynchronize(ctx_->stream()));
     return result;
   }
@@ -134,17 +134,19 @@ class FFT {
     if (n == 0) return ComplexVector(0);
 
     const int n_complex = n / 2 + 1;
-    ensure_buffers(n * sizeof(Scalar), n_complex * sizeof(Complex));
+    const auto real_bytes = Eigen::internal::allocation_bytes<Scalar>(n);
+    const auto complex_bytes = Eigen::internal::allocation_bytes<Complex>(n_complex);
+    ensure_buffers(real_bytes, complex_bytes);
     EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(d_in_.get(), input.data(), n * sizeof(Scalar), cudaMemcpyHostToDevice, ctx_->stream()));
+        cudaMemcpyAsync(d_in_.get(), input.data(), real_bytes, cudaMemcpyHostToDevice, ctx_->stream()));
 
     cufftHandle plan = get_plan_1d(n, internal::cufft_r2c_type<Scalar>::value);
     EIGEN_CUFFT_CHECK(
         internal::cufftExecR2C_dispatch(plan, static_cast<Scalar*>(d_in_.get()), static_cast<Complex*>(d_out_.get())));
 
     ComplexVector result(n_complex);
-    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(result.data(), d_out_.get(), n_complex * sizeof(Complex),
-                                             cudaMemcpyDeviceToHost, ctx_->stream()));
+    EIGEN_CUDA_RUNTIME_CHECK(
+        cudaMemcpyAsync(result.data(), d_out_.get(), complex_bytes, cudaMemcpyDeviceToHost, ctx_->stream()));
     EIGEN_CUDA_RUNTIME_CHECK(cudaStreamSynchronize(ctx_->stream()));
     return result;
   }
@@ -160,10 +162,12 @@ class FFT {
     eigen_assert(n == 0 || input.size() == n_complex);
     if (n == 0) return RealVector(0);
 
-    ensure_buffers(n_complex * sizeof(Complex), n * sizeof(Scalar));
+    const auto complex_bytes = Eigen::internal::allocation_bytes<Complex>(n_complex);
+    const auto real_bytes = Eigen::internal::allocation_bytes<Scalar>(n);
+    ensure_buffers(complex_bytes, real_bytes);
     // cuFFT C2R may overwrite the input, so we copy to d_in_.
-    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_in_.get(), input.data(), n_complex * sizeof(Complex),
-                                             cudaMemcpyHostToDevice, ctx_->stream()));
+    EIGEN_CUDA_RUNTIME_CHECK(
+        cudaMemcpyAsync(d_in_.get(), input.data(), complex_bytes, cudaMemcpyHostToDevice, ctx_->stream()));
 
     cufftHandle plan = get_plan_1d(n, internal::cufft_c2r_type<Scalar>::value);
     EIGEN_CUFFT_CHECK(
@@ -175,7 +179,7 @@ class FFT {
 
     RealVector result(n);
     EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(result.data(), d_out_.get(), n * sizeof(Scalar), cudaMemcpyDeviceToHost, ctx_->stream()));
+        cudaMemcpyAsync(result.data(), d_out_.get(), real_bytes, cudaMemcpyDeviceToHost, ctx_->stream()));
     EIGEN_CUDA_RUNTIME_CHECK(cudaStreamSynchronize(ctx_->stream()));
     return result;
   }
@@ -286,9 +290,9 @@ class FFT {
     prepare_out(d_X, d_x, n, 1);
     if (n == 0) return;
     // Stage through d_in_: cuFFT C2R may overwrite the input array.
-    ensure_buffers(static_cast<size_t>(n_complex) * sizeof(Complex), 0);
-    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_in_.get(), d_X.data(), n_complex * sizeof(Complex),
-                                             cudaMemcpyDeviceToDevice, ctx_->stream()));
+    const auto bytes = Eigen::internal::allocation_bytes<Complex>(n_complex);
+    ensure_buffers(bytes, 0);
+    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_in_.get(), d_X.data(), bytes, cudaMemcpyDeviceToDevice, ctx_->stream()));
     cufftHandle plan = get_plan_1d(n, internal::cufft_c2r_type<Scalar>::value);
     EIGEN_CUFFT_CHECK(internal::cufftExecC2R_dispatch(plan, static_cast<Complex*>(d_in_.get()), d_x.data()));
     EIGEN_CUBLAS_CHECK(internal::cublasXscal(ctx_->cublasHandle(), n, Scalar(1) / Scalar(n), d_x.data(), 1));

@@ -44,7 +44,7 @@ void linearStructure(const MatrixType& m) {
   VERIFY_IS_APPROX(m1 + m2 - m1, m2);
   VERIFY_IS_APPROX(-m2 + m1 + m2, m1);
   VERIFY_IS_APPROX(m1 * s1, s1 * m1);
-  if (NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger) {
     // Bounded integer arithmetic is exactly distributive.
     VERIFY_IS_APPROX((m1 + m2) * s1, s1 * m1 + s1 * m2);
     VERIFY_IS_APPROX((-m1 + m2) * s1, -s1 * m1 + s1 * m2);
@@ -64,7 +64,7 @@ void linearStructure(const MatrixType& m) {
   m3 = m2;
   m3 *= s1;
   VERIFY_IS_APPROX(m3, s1 * m2);
-  if (!NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) {
     m3 = m2;
     m3 /= s1;
     VERIFY_IS_APPROX(m3, m2 / s1);
@@ -76,7 +76,7 @@ void linearStructure(const MatrixType& m) {
   VERIFY_IS_APPROX((m1 + m2)(r, c), (m1(r, c)) + (m2(r, c)));
   VERIFY_IS_APPROX((s1 * m1)(r, c), s1 * (m1(r, c)));
   VERIFY_IS_APPROX((m1 * s1)(r, c), (m1(r, c)) * s1);
-  if (!NumTraits<Scalar>::IsInteger) VERIFY_IS_APPROX((m1 / s1)(r, c), (m1(r, c)) / s1);
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) VERIFY_IS_APPROX((m1 / s1)(r, c), (m1(r, c)) / s1);
 
   // use .block to disable vectorization and compare to the vectorized version
   VERIFY_IS_APPROX(m1 + m1.block(0, 0, rows, cols), m1 + m1);

@@ -18,14 +18,6 @@ namespace Eigen {
 
 namespace internal {
 
-// GCC 15.1 and 15.2 at -O3 with AVX2 miscompile run() for a real matrix times a complex vector: the SLP vectorizer
-// breaks copies of it specialized for a constant size (#3214); see EIGEN_GCC15_SLP_BUG.
-#if EIGEN_GCC15_SLP_BUG
-#define EIGEN_TRMV_DONT_INLINE EIGEN_DONT_INLINE __attribute__((optimize("no-tree-slp-vectorize")))
-#else
-#define EIGEN_TRMV_DONT_INLINE EIGEN_DONT_INLINE
-#endif
-
 template <typename Index, int Mode, typename LhsScalar, bool ConjLhs, typename RhsScalar, bool ConjRhs,
           int StorageOrder, int Version = Specialized>
 struct triangular_matrix_vector_product;
@@ -36,9 +28,10 @@ struct triangular_matrix_vector_product<Index, Mode, LhsScalar, ConjLhs, RhsScal
   static constexpr bool IsLower = (Mode & Lower) == Lower;
   static constexpr bool HasUnitDiag = (Mode & UnitDiag) == UnitDiag;
   static constexpr bool HasZeroDiag = (Mode & ZeroDiag) == ZeroDiag;
-  static EIGEN_TRMV_DONT_INLINE void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
-                                         const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_, Index resIncr,
-                                         const RhsScalar& alpha);
+  // GCC 15.1 and 15.2 miscompile the copies of run() that they specialize for a constant size (#3214).
+  static EIGEN_DONT_INLINE EIGEN_GCC15_NO_SLP void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
+                                                       const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_,
+                                                       Index resIncr, const RhsScalar& alpha);
 };
 
 template <typename Index, int Mode, typename LhsScalar, bool ConjLhs, typename RhsScalar, bool ConjRhs, int Version>
@@ -159,9 +152,9 @@ struct triangular_matrix_vector_product<Index, Mode, LhsScalar, ConjLhs, RhsScal
   static constexpr bool IsLower = (Mode & Lower) == Lower;
   static constexpr bool HasUnitDiag = (Mode & UnitDiag) == UnitDiag;
   static constexpr bool HasZeroDiag = (Mode & ZeroDiag) == ZeroDiag;
-  static EIGEN_TRMV_DONT_INLINE void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
-                                         const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_, Index resIncr,
-                                         const ResScalar& alpha);
+  static EIGEN_DONT_INLINE EIGEN_GCC15_NO_SLP void run(Index _rows, Index _cols, const LhsScalar* lhs_, Index lhsStride,
+                                                       const RhsScalar* rhs_, Index rhsIncr, ResScalar* res_,
+                                                       Index resIncr, const ResScalar& alpha);
 };
 
 template <typename Index, int Mode, typename LhsScalar, bool ConjLhs, typename RhsScalar, bool ConjRhs, int Version>
@@ -221,8 +214,6 @@ EIGEN_DONT_INLINE void triangular_matrix_vector_product<Index, Mode, LhsScalar, 
     }
   }
 }
-
-#undef EIGEN_TRMV_DONT_INLINE
 
 /***************************************************************************
  * Wrapper to product_triangular_vector
@@ -304,7 +295,8 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void trmv_correct_unit_diagonal(const Lhs&
   EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == UnitDiag) {
     if (!numext::is_exactly_one(lhs_alpha)) {
       Index diagSize = (std::min)(lhs.rows(), lhs.cols());
-      dest.matrix().col(0).head(diagSize) -= (alpha * (lhs_alpha - LhsScalar(1))) * rhs.head(diagSize);
+      dest.matrix().col(0).head(diagSize) -=
+          (alpha * (lhs_alpha - LhsScalar(1))) * as_vector<Vertical>(rhs).head(diagSize);
     }
   }
 }
@@ -318,7 +310,7 @@ struct trmv_selector<Mode, ColMajor> {
     using ResScalar = typename Dest::Scalar;
 
     using LhsBlasTraits = internal::blas_traits<Lhs>;
-    using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhsType = outer_stride_access_t<Lhs>;
     using RhsBlasTraits = internal::blas_traits<Rhs>;
     using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
 
@@ -329,6 +321,7 @@ struct trmv_selector<Mode, ColMajor> {
     ResScalar actualAlpha = alpha * lhs_alpha * rhs_alpha;
     add_const_on_value_type_t<ActualLhsType> actualLhs = LhsBlasTraits::extract(lhs);
     add_const_on_value_type_t<ActualRhsType> actualRhs = RhsBlasTraits::extract(rhs);
+    const auto& rhsColumn = as_vector<Vertical>(actualRhs);
 
     // FIXME find a way to allow an inner stride on the result if packet_traits<Scalar>::size==1
     // On the other hand, it is good for the cache to pack the vector anyways...
@@ -351,8 +344,8 @@ struct trmv_selector<Mode, ColMajor> {
     internal::triangular_matrix_vector_product<Index, Mode, LhsScalar, LhsBlasTraits::NeedToConjugate, RhsScalar,
                                                RhsBlasTraits::NeedToConjugate,
                                                ColMajor>::run(actualLhs.rows(), actualLhs.cols(), actualLhs.data(),
-                                                              actualLhs.outerStride(), actualRhs.data(),
-                                                              actualRhs.innerStride(), actualDestPtr, 1,
+                                                              actualLhs.outerStride(), rhsColumn.data(),
+                                                              rhsColumn.innerStride(), actualDestPtr, 1,
                                                               destPolicy.compatible_alpha());
 
     destPolicy.copy_back(dest, actualDestPtr);
@@ -383,10 +376,9 @@ struct trmv_selector<Mode, RowMajor> {
     using ResScalar = typename Dest::Scalar;
 
     using LhsBlasTraits = internal::blas_traits<Lhs>;
-    using ActualLhsType = typename LhsBlasTraits::DirectLinearAccessType;
+    using ActualLhsType = outer_stride_access_t<Lhs>;
     using RhsBlasTraits = internal::blas_traits<Rhs>;
     using ActualRhsType = typename RhsBlasTraits::DirectLinearAccessType;
-    using ActualRhsTypeCleaned = internal::remove_all_t<ActualRhsType>;
 
     if (is_identically_zero(alpha)) return;
     LhsScalar lhs_alpha = LhsBlasTraits::extractScalarFactor(lhs);
@@ -395,6 +387,8 @@ struct trmv_selector<Mode, RowMajor> {
     ResScalar actualAlpha = alpha * lhs_alpha * rhs_alpha;
     std::add_const_t<ActualLhsType> actualLhs = LhsBlasTraits::extract(lhs);
     std::add_const_t<ActualRhsType> actualRhs = RhsBlasTraits::extract(rhs);
+    const auto& rhsColumn = as_vector<Vertical>(actualRhs);
+    using ActualRhsTypeCleaned = internal::remove_all_t<decltype(rhsColumn)>;
 
     constexpr bool DirectlyUseRhs = ActualRhsTypeCleaned::InnerStrideAtCompileTime == 1;
 
@@ -403,10 +397,10 @@ struct trmv_selector<Mode, RowMajor> {
         static_rhs;
 
     ei_declare_aligned_stack_constructed_variable(
-        RhsScalar, actualRhsPtr, actualRhs.size(),
-        DirectlyUseRhs ? const_cast<RhsScalar*>(actualRhs.data()) : static_rhs.data());
+        RhsScalar, actualRhsPtr, rhsColumn.size(),
+        DirectlyUseRhs ? const_cast<RhsScalar*>(rhsColumn.data()) : static_rhs.data());
 
-    gemv_prepare_rhs<DirectlyUseRhs>(actualRhs, actualRhsPtr);
+    gemv_prepare_rhs<DirectlyUseRhs>(rhsColumn, actualRhsPtr);
 
     internal::triangular_matrix_vector_product<Index, Mode, LhsScalar, LhsBlasTraits::NeedToConjugate, RhsScalar,
                                                RhsBlasTraits::NeedToConjugate, RowMajor>::run(actualLhs.rows(),

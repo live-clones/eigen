@@ -312,7 +312,7 @@ template <bool UnitDiag, typename MatrixW, typename MatrixTri>
 void apply_triangular_right_upper(MatrixW& W, const MatrixTri& U) {
   const Eigen::Index k = W.cols();
   for (Eigen::Index j = k - 1; j >= 1; --j) {
-    if (!UnitDiag) {
+    EIGEN_IF_CONSTEXPR (!UnitDiag) {
       W.col(j) *= U(j, j);
     }
     W.col(j).noalias() += W.leftCols(j) * U.col(j).head(j);
@@ -327,7 +327,7 @@ void apply_triangular_right_lower(MatrixW& W, const MatrixTri& L) {
   const Eigen::Index k = W.cols();
   for (Eigen::Index j = 0; j < k - 1; ++j) {
     const Eigen::Index tail_len = k - 1 - j;
-    if (!UnitDiag) {
+    EIGEN_IF_CONSTEXPR (!UnitDiag) {
       W.col(j) *= L(j, j);
     }
     W.col(j).noalias() += W.rightCols(tail_len) * L.col(j).tail(tail_len);
@@ -343,7 +343,7 @@ void apply_triangular_right_upper_adjoint(MatrixW& W, const MatrixTri& U) {
   const Eigen::Index k = W.cols();
   for (Eigen::Index j = 0; j < k - 1; ++j) {
     const Eigen::Index tail_len = k - 1 - j;
-    if (!UnitDiag) {
+    EIGEN_IF_CONSTEXPR (!UnitDiag) {
       W.col(j) *= Eigen::numext::conj(U(j, j));
     }
     W.col(j).noalias() += W.rightCols(tail_len) * U.row(j).tail(tail_len).adjoint();
@@ -358,7 +358,7 @@ void apply_triangular_right_lower_adjoint(MatrixW& W, const MatrixTri& L) {
   // L^H is upper triangular.
   const Eigen::Index k = W.cols();
   for (Eigen::Index j = k - 1; j >= 1; --j) {
-    if (!UnitDiag) {
+    EIGEN_IF_CONSTEXPR (!UnitDiag) {
       W.col(j) *= Eigen::numext::conj(L(j, j));
     }
     W.col(j).noalias() += W.leftCols(j) * L.row(j).head(j).adjoint();

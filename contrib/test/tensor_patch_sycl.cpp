@@ -33,7 +33,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   IndexType sizeDim4 = 7;
   array<IndexType, 4> tensorRange = {{sizeDim1, sizeDim2, sizeDim3, sizeDim4}};
   array<IndexType, 5> patchTensorRange;
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     patchTensorRange = {{1, 1, 1, 1, sizeDim1 * sizeDim2 * sizeDim3 * sizeDim4}};
   } else {
     patchTensorRange = {{sizeDim1 * sizeDim2 * sizeDim3 * sizeDim4, 1, 1, 1, 1}};
@@ -62,7 +62,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   gpu_no_patch.device(sycl_device) = gpu_tensor.extract_patches(patch_dims);
   sycl_device.memcpyDeviceToHost(no_patch.data(), gpu_data_no_patch, patchTensorBuffSize);
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     VERIFY_IS_EQUAL(no_patch.dimension(0), 1);
     VERIFY_IS_EQUAL(no_patch.dimension(1), 1);
     VERIFY_IS_EQUAL(no_patch.dimension(2), 1);
@@ -85,7 +85,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   patch_dims[2] = 5;
   patch_dims[3] = 7;
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     patchTensorRange = {{sizeDim1, sizeDim2, sizeDim3, sizeDim4, 1}};
   } else {
     patchTensorRange = {{1, sizeDim1, sizeDim2, sizeDim3, sizeDim4}};
@@ -98,7 +98,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   gpu_single_patch.device(sycl_device) = gpu_tensor.extract_patches(patch_dims);
   sycl_device.memcpyDeviceToHost(single_patch.data(), gpu_data_single_patch, patchTensorBuffSize);
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     VERIFY_IS_EQUAL(single_patch.dimension(0), 2);
     VERIFY_IS_EQUAL(single_patch.dimension(1), 3);
     VERIFY_IS_EQUAL(single_patch.dimension(2), 5);
@@ -120,7 +120,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   patch_dims[2] = 2;
   patch_dims[3] = 1;
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     patchTensorRange = {{1, 2, 2, 1, 2 * 2 * 4 * 7}};
   } else {
     patchTensorRange = {{2 * 2 * 4 * 7, 1, 2, 2, 1}};
@@ -133,7 +133,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   gpu_twod_patch.device(sycl_device) = gpu_tensor.extract_patches(patch_dims);
   sycl_device.memcpyDeviceToHost(twod_patch.data(), gpu_data_twod_patch, patchTensorBuffSize);
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     VERIFY_IS_EQUAL(twod_patch.dimension(0), 1);
     VERIFY_IS_EQUAL(twod_patch.dimension(1), 2);
     VERIFY_IS_EQUAL(twod_patch.dimension(2), 2);
@@ -152,14 +152,14 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
       for (int k = 0; k < 4; ++k) {
         for (int l = 0; l < 7; ++l) {
           int patch_loc;
-          if (DataLayout == ColMajor) {
+          EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
             patch_loc = i + 2 * (j + 2 * (k + 4 * l));
           } else {
             patch_loc = l + 7 * (k + 4 * (j + 2 * i));
           }
           for (int x = 0; x < 2; ++x) {
             for (int y = 0; y < 2; ++y) {
-              if (DataLayout == ColMajor) {
+              EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
                 VERIFY_IS_EQUAL(tensor(i, j + x, k + y, l), twod_patch(0, x, y, 0, patch_loc));
               } else {
                 VERIFY_IS_EQUAL(tensor(i, j + x, k + y, l), twod_patch(patch_loc, 0, x, y, 0));
@@ -176,7 +176,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   patch_dims[2] = 3;
   patch_dims[3] = 5;
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     patchTensorRange = {{1, 2, 3, 5, 2 * 2 * 3 * 3}};
   } else {
     patchTensorRange = {{2 * 2 * 3 * 3, 1, 2, 3, 5}};
@@ -189,7 +189,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
   gpu_threed_patch.device(sycl_device) = gpu_tensor.extract_patches(patch_dims);
   sycl_device.memcpyDeviceToHost(threed_patch.data(), gpu_data_threed_patch, patchTensorBuffSize);
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     VERIFY_IS_EQUAL(threed_patch.dimension(0), 1);
     VERIFY_IS_EQUAL(threed_patch.dimension(1), 2);
     VERIFY_IS_EQUAL(threed_patch.dimension(2), 3);
@@ -208,7 +208,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
       for (int k = 0; k < 3; ++k) {
         for (int l = 0; l < 3; ++l) {
           int patch_loc;
-          if (DataLayout == ColMajor) {
+          EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
             patch_loc = i + 2 * (j + 2 * (k + 3 * l));
           } else {
             patch_loc = l + 3 * (k + 3 * (j + 2 * i));
@@ -216,7 +216,7 @@ static void test_simple_patch_sycl(const Eigen::SyclDevice& sycl_device) {
           for (int x = 0; x < 2; ++x) {
             for (int y = 0; y < 3; ++y) {
               for (int z = 0; z < 5; ++z) {
-                if (DataLayout == ColMajor) {
+                EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
                   VERIFY_IS_EQUAL(tensor(i, j + x, k + y, l + z), threed_patch(0, x, y, z, patch_loc));
                 } else {
                   VERIFY_IS_EQUAL(tensor(i, j + x, k + y, l + z), threed_patch(patch_loc, 0, x, y, z));

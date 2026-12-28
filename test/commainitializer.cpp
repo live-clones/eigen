@@ -37,11 +37,11 @@ void test_blocks() {
                     (m_dynamic << mat12, matx11, matx21, mat22).finished());
   }
 
-  if (N1 > 0) {
-    if (M1 > 0) {
+  EIGEN_IF_CONSTEXPR (N1 > 0) {
+    EIGEN_IF_CONSTEXPR (M1 > 0) {
       VERIFY_RAISES_ASSERT((m_fixed << mat11, mat12, mat11, mat21, mat22));
     }
-    if (M2 > 0) {
+    EIGEN_IF_CONSTEXPR (M2 > 0) {
       VERIFY_RAISES_ASSERT((m_fixed << mat11, mat12, mat21, mat21, mat22));
     }
   } else {
@@ -49,7 +49,7 @@ void test_blocks() {
     VERIFY_IS_EQUAL((m_fixed << mat11, mat12, mat11, mat11, mat21, mat21, mat22).finished(),
                     (m_dynamic << mat12, mat22).finished());
   }
-  if (M1 != M2) {
+  EIGEN_IF_CONSTEXPR (M1 != M2) {
     VERIFY_RAISES_ASSERT((m_fixed << mat11, mat21, mat12, mat22));
   }
 }

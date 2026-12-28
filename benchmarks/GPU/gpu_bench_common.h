@@ -32,7 +32,7 @@
 
 namespace eigen_bench {
 
-// A device allocation of `size` elements, optionally filled from the host with values in [-1, 1].
+// A device allocation of `size` elements, optionally filled from the host with random values.
 template <typename T>
 class DeviceBuffer {
  public:
@@ -52,9 +52,12 @@ class DeviceBuffer {
   size_t size() const { return size_; }
 
   // Values in [-1, 1] from Eigen's own generator, which is deterministic across runs.
-  void fillRandom() {
-    const Eigen::Array<T, Eigen::Dynamic, 1> host = Eigen::Array<T, Eigen::Dynamic, 1>::Random(size_);
-    EIGEN_GPU_RUNTIME_CHECK(cudaMemcpy(data_, host.data(), size_ * sizeof(T), cudaMemcpyHostToDevice));
+  void fillRandom() { fromHost(HostArray::Random(size_)); }
+
+  // Values +-2^u with u in [-log2_range, log2_range].
+  void fillRandomLogUniform(double log2_range) {
+    const HostArray magnitude = (HostArray::Random(size_) * T(log2_range * EIGEN_LN2)).exp();
+    fromHost((HostArray::Random(size_) < T(0)).select(-magnitude, magnitude));
   }
 
   std::vector<T> toHost() const {
@@ -64,6 +67,12 @@ class DeviceBuffer {
   }
 
  private:
+  using HostArray = Eigen::Array<T, Eigen::Dynamic, 1>;
+
+  void fromHost(const HostArray& host) {
+    EIGEN_GPU_RUNTIME_CHECK(cudaMemcpy(data_, host.data(), size_ * sizeof(T), cudaMemcpyHostToDevice));
+  }
+
   size_t size_;
   T* data_ = nullptr;
 };

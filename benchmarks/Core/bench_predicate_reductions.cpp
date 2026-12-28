@@ -56,7 +56,7 @@ template <typename T, Op op, bool First>
 void BM_Dynamic(benchmark::State& state) {
   const Index n = state.range(0);
   ArrayX<T> a = ArrayX<T>::Constant(n, fill<T, op>());
-  if (First) a(0) = decider<T, op>();
+  EIGEN_IF_CONSTEXPR (First) a(0) = decider<T, op>();
   for (auto _ : state) {
     Index m = n;
     benchmark::DoNotOptimize(m);

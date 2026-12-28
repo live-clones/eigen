@@ -45,9 +45,17 @@ void dontalign(const MatrixType& m) {
   VERIFY(square.determinant() != Scalar(0));
 
   // bug 219: MapAligned() was giving an assert with EIGEN_DONT_ALIGN, because Map Flags were miscomputed
-  Scalar* array = internal::aligned_new<Scalar>(rows);
+  const auto count = static_cast<std::size_t>(rows);
+  Scalar* array = internal::aligned_new<Scalar>(count);
   v = VectorType::MapAligned(array, rows);
-  internal::aligned_delete(array, rows);
+  internal::aligned_delete(array, count);
+
+  Matrix<Scalar, Dynamic, 1> inner_v = Matrix<Scalar, Dynamic, 1>::Random(rows + 1);
+  Matrix<Scalar, Dynamic, 1> inner_rep = inner_v.replicate(4, 1);
+  for (Index i = 0; i < 4 * (rows + 1); ++i) VERIFY_IS_EQUAL(inner_rep(i), inner_v(i % (rows + 1)));
+  const VectorType static_v = VectorType::Random(rows);
+  Matrix<Scalar, Dynamic, 1> static_rep = static_v.colwise().replicate(4);
+  for (Index i = 0; i < 4 * rows; ++i) VERIFY_IS_EQUAL(static_rep(i), static_v(i % rows));
 }
 
 EIGEN_DECLARE_TEST(dontalign) {

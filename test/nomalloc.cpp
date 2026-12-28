@@ -209,6 +209,59 @@ void gemv_static_buffer() {
   Matrix4d r = Matrix4d::Zero();
   r.col(0).noalias() -= m.adjoint().template triangularView<Upper>() * m.row(0).adjoint();
   r.col(0).noalias() -= m.adjoint().template selfadjointView<Upper>() * m.row(0).adjoint();
+
+  // A bounded non-direct destination uses a static buffer even with dynamic operands and stack allocation disabled.
+  internal::set_is_malloc_allowed(true);
+  const MatrixXd a_cm = MatrixXd::Random(8, 8);
+  const Matrix<double, Dynamic, Dynamic, RowMajor> a_rm = a_cm;
+  const VectorXd x = VectorXd::Random(8);
+  const VectorXd expected = a_cm.lazyProduct(x);
+  const RowVectorXd expected_row = x.transpose().lazyProduct(a_cm);
+  internal::set_is_malloc_allowed(false);
+  Matrix<double, 8, 1> y;
+  y.reverse().noalias() = a_cm * x;
+  y.reverse().noalias() += a_cm * x;
+  Matrix<double, Dynamic, 1, 0, 12, 1> y_bounded(8);
+  y_bounded.reverse().noalias() = a_rm * x;
+  y_bounded.reverse().noalias() += a_rm * x;
+  Matrix<double, 1, 8> yr;
+  yr.reverse().noalias() = x.transpose() * a_rm;
+  yr.reverse().noalias() += x.transpose() * a_rm;
+  Matrix<std::complex<double>, 8, 1> c_buf = Matrix<std::complex<double>, 8, 1>::Zero();
+  Map<Matrix<std::complex<double>, 4, 1>, 0, InnerStride<Dynamic>> c_strided(c_buf.data(), InnerStride<Dynamic>(2));
+  c_strided.realView().noalias() = a_rm * x;
+  c_strided.realView().noalias() += a_cm * x;
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(y.reverse(), 2.0 * expected);
+  VERIFY_IS_APPROX(y_bounded.reverse(), 2.0 * expected);
+  VERIFY_IS_APPROX(yr.reverse(), 2.0 * expected_row);
+  VERIFY_IS_APPROX(c_strided.realView().matrix(), 2.0 * expected);
+  internal::set_is_malloc_allowed(false);
+}
+
+// The RealView of a strided complex map has no direct access, so the product kernels run on a copy of it. The copy of a
+// fixed-size view is a static buffer, like the packed blocks.
+template <typename Scalar>
+void strided_realview_fixed_no_malloc() {
+  using Mat = Matrix<Scalar, 24, 24>;
+  using Vec = Matrix<Scalar, 24, 1>;
+  const Mat a = Mat::Random(), b = Mat::Random();
+  const Vec x = Vec::Random();
+  Matrix<std::complex<Scalar>, 25, 24> buffer = Matrix<std::complex<Scalar>, 25, 24>::Random();
+  Map<Matrix<std::complex<Scalar>, 12, 24, ColMajor>, 0, Stride<25, 2>> z(buffer.data());
+  auto r = z.realView();
+  Mat expected = r;
+  const auto update = [&a, &b, &x](auto& dst) {
+    dst.noalias() += a * b;
+    dst.noalias() += a.template triangularView<Lower>() * b;
+    dst.noalias() += a.template selfadjointView<Lower>() * b;
+    dst.template triangularView<Lower>() += a * b;
+    dst.template selfadjointView<Lower>().rankUpdate(a);
+    dst.col(1).noalias() += a * x;
+  };
+  update(r);
+  update(expected);
+  VERIFY_IS_APPROX(Mat(r), expected);
 }
 
 // A rank-2 update and a selfadjoint matrix-vector product with unit-stride operands read them in place: no packing
@@ -218,13 +271,53 @@ void selfadjoint_direct_operands_no_malloc() {
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   Eigen::internal::set_is_malloc_allowed(true);
-  Mat m = Mat::Random(9, 9), a = Mat::Random(9, 9);
+  // A rank-2 update of a row-major matrix conjugates complex vectors into temporaries.
+  Matrix<Scalar, Dynamic, Dynamic, ColMajor> m = Matrix<Scalar, Dynamic, Dynamic, ColMajor>::Random(9, 9);
+  Mat a = Mat::Random(9, 9);
   Vec u = Vec::Random(9), v = Vec::Random(9), y = Vec::Zero(9);
+  const Matrix<Scalar, Dynamic, Dynamic, ColMajor> colMajor = a;
+  const Matrix<Scalar, Dynamic, Dynamic, RowMajor> rowMajor = v;
   Eigen::internal::set_is_malloc_allowed(false);
   m.template selfadjointView<Lower>().rankUpdate(u, v, Scalar(0.5));
   m.template selfadjointView<Upper>().rankUpdate(u, v, Scalar(0.5));
+  // Vectors at run time only, but contiguous.
+  m.template selfadjointView<Lower>().rankUpdate(colMajor.leftCols(1), colMajor.middleCols(1, 1), Scalar(0.5));
+  m.template selfadjointView<Upper>().rankUpdate(colMajor.rightCols(1), rowMajor, Scalar(0.5));
   y.noalias() = a.template selfadjointView<Lower>() * u;
   y.noalias() += a.template selfadjointView<Upper>() * v;
+}
+
+// Triangular and selfadjoint products with an operand that has one column (row, on the left) only at run time read
+// unit-stride operands in place and keep a temporary of bounded size inside a frame, with the stack limit of 0 used
+// here.
+template <typename Scalar>
+void one_column_view_products_no_malloc() {
+  // Column-major whatever the default, so that the columns are contiguous and need no temporary.
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor, 32, 32>;
+  using RowMat = Matrix<Scalar, Dynamic, Dynamic, RowMajor, 32, 32>;
+  const Mat a = Mat::Random(32, 32), x = Mat::Random(32, 1);
+  const RowMat ra = a, w = RowMat::Random(1, 32);
+  Mat y = Mat::Zero(32, 1);
+  RowMat z = RowMat::Zero(1, 32);
+  const Scalar s(2);
+  Eigen::internal::set_is_malloc_allowed(false);
+  y.noalias() = a.template triangularView<Lower>() * x;
+  y.noalias() += ra.template triangularView<UnitUpper>() * x;
+  y.noalias() += (s * a).adjoint().template triangularView<UnitLower>() * x;
+  y.noalias() -= a.template triangularView<Lower>() * x;
+  y.noalias() -= a.template triangularView<UnitLower>() * x;
+  y.noalias() += a.template triangularView<Lower>() * (-x);
+  y.noalias() += a.template selfadjointView<Lower>() * x;
+  y.noalias() += ra.template selfadjointView<Upper>() * x;
+  y.noalias() -= a.template selfadjointView<Lower>() * x;
+  z.noalias() = w * a.template triangularView<Upper>();
+  z.noalias() += w * ra.template triangularView<UnitLower>();
+  z.noalias() += w * a.template selfadjointView<Lower>();
+  z.noalias() += w * ra.template selfadjointView<Upper>();
+  y.noalias() += s * (a.template triangularView<Lower>() * x);
+  y.noalias() += s * (a.template selfadjointView<Lower>() * x);
+  z.noalias() += s * (w * a.template triangularView<Upper>());
+  z.noalias() += s * (w * a.template selfadjointView<Lower>());
 }
 
 // x = lu.solve(b) permutes b straight into x, with no temporary for P * b.
@@ -246,6 +339,26 @@ void partial_piv_lu_solve_no_malloc() {
   x = lu.solve(b);
   Eigen::internal::set_is_malloc_allowed(true);
   VERIFY_IS_APPROX(a * x, b);
+  Eigen::internal::set_is_malloc_allowed(false);
+}
+
+// LDLT::rankUpdate() uses only the vector that LDLT holds, also where it reaches zero pivots.
+template <typename Scalar, int UpLo>
+void ldlt_rank_update_no_malloc() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  const Index n = 9;
+  Eigen::internal::set_is_malloc_allowed(true);
+  const Vec u = Vec::Random(n), v = Vec::Random(n), w = u + v;
+  LDLT<Mat, UpLo> ldlt(n);
+  ldlt.rankUpdate(u, RealScalar(1));
+  Eigen::internal::set_is_malloc_allowed(false);
+  ldlt.rankUpdate(v, RealScalar(1));
+  ldlt.rankUpdate(w, RealScalar(1));
+  Eigen::internal::set_is_malloc_allowed(true);
+  VERIFY_IS_EQUAL(ldlt.info(), Eigen::Success);
+  VERIFY_IS_APPROX(ldlt.reconstructedMatrix(), Mat(u * u.adjoint() + v * v.adjoint() + w * w.adjoint()));
   Eigen::internal::set_is_malloc_allowed(false);
 }
 
@@ -385,10 +498,15 @@ EIGEN_DECLARE_TEST(nomalloc) {
 
   CALL_SUBTEST_5(test_zerosized());
   CALL_SUBTEST_13(gemv_static_buffer());
+  CALL_SUBTEST_13(strided_realview_fixed_no_malloc<float>());
+  CALL_SUBTEST_13(strided_realview_fixed_no_malloc<double>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<float>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<double>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<std::complex<float>>());
   CALL_SUBTEST_12(selfadjoint_direct_operands_no_malloc<std::complex<double>>());
+  CALL_SUBTEST_17(one_column_view_products_no_malloc<float>());
+  CALL_SUBTEST_17(one_column_view_products_no_malloc<double>());
+  CALL_SUBTEST_17(one_column_view_products_no_malloc<std::complex<double>>());
   CALL_SUBTEST_11(is_orthogonal_no_malloc<float>());
   CALL_SUBTEST_11(is_orthogonal_no_malloc<double>());
   CALL_SUBTEST_11(is_orthogonal_no_malloc<std::complex<float>>());
@@ -397,6 +515,8 @@ EIGEN_DECLARE_TEST(nomalloc) {
   CALL_SUBTEST_11(is_orthogonal_no_malloc<bfloat16>());
   CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<double>());
   CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<std::complex<float>>());
+  CALL_SUBTEST_15((ldlt_rank_update_no_malloc<double, Lower>()));
+  CALL_SUBTEST_15((ldlt_rank_update_no_malloc<std::complex<float>, Upper>()));
   CALL_SUBTEST_16(householder_sequence_preallocated_no_malloc<MatrixXd>());
   CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<double>());
   CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<std::complex<float>>());

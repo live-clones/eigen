@@ -58,7 +58,7 @@ void swap(const MatrixType& m) {
   m1.swap(m2);
   VERIFY_IS_APPROX(m1, m2_copy);
   VERIFY_IS_APPROX(m2, m1_copy);
-  if (MatrixType::SizeAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::SizeAtCompileTime == Dynamic) {
     VERIFY(m1.data() == d2);
     VERIFY(m2.data() == d1);
   }
@@ -68,7 +68,7 @@ void swap(const MatrixType& m) {
   swap(m1, m2);
   VERIFY_IS_APPROX(m1, m2_copy);
   VERIFY_IS_APPROX(m2, m1_copy);
-  if (MatrixType::SizeAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::SizeAtCompileTime == Dynamic) {
     VERIFY(m1.data() == d2);
     VERIFY(m2.data() == d1);
   }

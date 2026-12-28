@@ -89,7 +89,7 @@ template <typename Scalar>
 EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, const Scalar& y, const RealScalar& z) {
   const RealScalar abs_y = numext::abs(y);
   const RealScalar deno = RealScalar(2) * abs_y;
-  if (deno < (std::numeric_limits<RealScalar>::min)()) {
+  if (internal::is_zero_or_below_min(deno)) {
     m_c = Scalar(1);
     m_s = Scalar(0);
     return false;
@@ -100,9 +100,12 @@ EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, c
     // Scale this numerator/denominator pair by min(1, 1/|tau|), taking scale = 1 at tau = 0.
     // Then numerator <= 1 and denominator <= 1 + sqrt(2); only a ratio <= 1 is squared.
     // Normalize the pair directly to save the division forming |t|.
-    // Select operands before dividing: speculative evaluation of both reciprocal ratios can overflow.
+    // Select operands before dividing: the untaken reciprocal ratio can overflow, or divide by zero when x == z.
+    // The barrier keeps clang from folding (c ? a : b) / (c ? b : a) into c ? a / b : b / a.
     const bool large_delta = abs_delta > deno;
-    const RealScalar ratio = (large_delta ? deno : abs_delta) / (large_delta ? abs_delta : deno);
+    RealScalar divisor = large_delta ? abs_delta : deno;
+    internal::volatile_barrier(divisor);
+    const RealScalar ratio = (large_delta ? deno : abs_delta) / divisor;
     const RealScalar numerator = large_delta ? ratio : RealScalar(1);
     const RealScalar denominator =
         numext::sqrt<RealScalar>(RealScalar(1) + numext::abs2(ratio)) + (large_delta ? RealScalar(1) : ratio);
@@ -116,7 +119,7 @@ EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, c
       const RealScalar signed_sine = -sign_t * sine;
       m_s = numext::real(y) < RealScalar(0) ? -signed_sine : signed_sine;
     }
-    m_c = denominator * n;
+    m_c = Scalar(denominator * n);
     return true;
   }
 }
@@ -197,7 +200,7 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
 
       const Scalar pn = p / p1;
       const Scalar phase = pn / numext::abs(pn);
-      m_c = numext::abs(ps) / u;
+      m_c = Scalar(numext::abs(ps) / u);
       m_s = -numext::conj(phase) * (qs / u);
       if (r) *r = phase * RealScalar(q1 * u);
     }
@@ -207,13 +210,13 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
     const RealScalar qMax = numext::maxi(numext::abs(numext::real(q)), numext::abs(numext::imag(q)));
     const Scalar qn = q / qMax;
     const RealScalar qnAbs = numext::sqrt(numext::abs2(qn));
-    m_c = 0;
+    m_c = Scalar(0);
     m_s = -qn / qnAbs;
-    if (r) *r = qMax * qnAbs;
+    if (r) *r = Scalar(qMax * qnAbs);
   } else if (q1 == RealScalar(0) && p1 >= negligible) {
     const bool negative = numext::real(p) < RealScalar(0);
     m_c = negative ? Scalar(-1) : Scalar(1);
-    m_s = 0;
+    m_s = Scalar(0);
     if (r) *r = negative ? Scalar(-p) : p;
   } else {
     makeGivensComplexScaled(p, q, r);
@@ -275,7 +278,7 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void JacobiRotation<Scalar>::makeGivensCompl
       Scaling::scale_to(pv, pv, pMax);
       phase = pv(0) / numext::abs(pv(0));
     }
-    m_c = numext::abs(pn) / u;
+    m_c = Scalar(numext::abs(pn) / u);
     m_s = -numext::conj(phase) * (qn / u);
     rs(0) = phase * RealScalar(q1 * u);
   }
@@ -582,8 +585,33 @@ EIGEN_DEVICE_FUNC void inline apply_rotation_in_the_plane(DenseBase<VectorX>& xp
   if (numext::is_exactly_one(c) && numext::is_exactly_zero(s)) return;
 
   constexpr int Alignment = (std::min)(int(evaluator<VectorX>::Alignment), int(evaluator<VectorY>::Alignment));
-  apply_rotation_in_the_plane_selector<Scalar, OtherScalar, VectorX::SizeAtCompileTime, Alignment, Vectorizable>::run(
-      x, incrx, y, incry, size, c, s);
+  using Selector =
+      apply_rotation_in_the_plane_selector<Scalar, OtherScalar, VectorX::SizeAtCompileTime, Alignment, Vectorizable>;
+#if EIGEN_GCC15_FMADDSUB_BUG
+  // PR 124802 breaks a real rotation of complex products that are computed in the same function, and with
+  // -fassociative-math, which -ffast-math implies, a complex one too.
+#ifdef __ASSOCIATIVE_MATH__
+  constexpr bool AffectedByGcc15Bug = NumTraits<Scalar>::IsComplex;
+#else
+  constexpr bool AffectedByGcc15Bug = NumTraits<Scalar>::IsComplex && !NumTraits<OtherScalar>::IsComplex;
+#endif
+  // For up to 8 strided coefficients, barriers are faster than gcc15_run_without_slp().
+  constexpr bool IsolateCoeffs = AffectedByGcc15Bug && VectorX::InnerStrideAtCompileTime != 1 &&
+                                 VectorX::SizeAtCompileTime != Dynamic && VectorX::SizeAtCompileTime <= 8;
+  EIGEN_IF_CONSTEXPR (IsolateCoeffs) {
+    for (Index i = 0; i < size; ++i) {
+      const Scalar xi = x[i * incrx];
+      const Scalar yi = y[i * incry];
+      x[i * incrx] = c * xi + numext::conj(s) * yi;
+      EIGEN_GCC15_ISOLATE_COEFF(x[i * incrx]);
+      y[i * incry] = -s * xi + numext::conj(c) * yi;
+      EIGEN_GCC15_ISOLATE_COEFF(y[i * incry]);
+    }
+  } else EIGEN_IF_CONSTEXPR (AffectedByGcc15Bug)
+    gcc15_run_without_slp<Selector>(x, incrx, y, incry, size, c, s);
+  else
+#endif
+    Selector::run(x, incrx, y, incry, size, c, s);
 }
 
 template <typename MatrixType, typename RealScalar, typename Index>
@@ -600,7 +628,7 @@ EIGEN_DONT_INLINE void real_2x2_jacobi_svd(const MatrixType& matrix, Index p, In
   const RealScalar d = m10 - m01;
 
   RealScalar c1, s1;
-  if (numext::abs(d) < (std::numeric_limits<RealScalar>::min)()) {
+  if (is_zero_or_below_min<RealScalar>(numext::abs(d))) {
     c1 = RealScalar(1);
     s1 = RealScalar(0);
   } else {

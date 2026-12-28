@@ -59,6 +59,7 @@ struct packet_traits<bfloat16> : default_packet_traits {
     HasExp = 1,
     HasSqrt = 1,
     HasRsqrt = 1,
+    HasRcbrt = 1,
     HasTanh = EIGEN_FAST_MATH,
     HasErf = EIGEN_FAST_MATH,
     HasBessel = 0,  // Issues with accuracy.
@@ -116,9 +117,7 @@ EIGEN_STRONG_INLINE Packet4bf F32ToBf16(const Packet4f& p) {
 // canonicalization. pmin/pmax qualify: they return one of their operands bit for bit.
 EIGEN_STRONG_INLINE Packet4bf F32ToBf16Truncate(const Packet4f& p) { return vshrn_n_u32(vreinterpretq_u32_f32(p), 16); }
 
-EIGEN_STRONG_INLINE Packet4f Bf16ToF32(const Packet4bf& p) {
-  return Packet4f(vreinterpretq_f32_u32(vshlq_n_u32(vmovl_u16(p), 16)));
-}
+EIGEN_STRONG_INLINE Packet4f Bf16ToF32(const Packet4bf& p) { return vreinterpretq_f32_u32(vshll_n_u16(p, 16)); }
 
 EIGEN_STRONG_INLINE Packet4bf F32MaskToBf16Mask(const Packet4f& p) { return vmovn_u32(vreinterpretq_u32_f32(p)); }
 
@@ -217,6 +216,17 @@ EIGEN_STRONG_INLINE Packet4bf pabs(const Packet4bf& a) {
 }
 
 template <>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bfloat16 pmin<bfloat16>(const bfloat16& a, const bfloat16& b) {
+  return pmin_float16_scalar(a, b);
+}
+template <>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bfloat16 pmax<bfloat16>(const bfloat16& a, const bfloat16& b) {
+  return pmax_float16_scalar(a, b);
+}
+
+// Float min and max give NaN propagation for fewer operations than integer code. They flush subnormals on AArch32, and
+// on AArch64 when FPCR.FZ is set.
+template <>
 EIGEN_STRONG_INLINE Packet4bf pmin<PropagateNumbers, Packet4bf>(const Packet4bf& a, const Packet4bf& b) {
   return F32ToBf16Truncate(pmin<PropagateNumbers, Packet4f>(Bf16ToF32(a), Bf16ToF32(b)));
 }
@@ -227,7 +237,7 @@ EIGEN_STRONG_INLINE Packet4bf pmin<PropagateNaN, Packet4bf>(const Packet4bf& a, 
 
 template <>
 EIGEN_STRONG_INLINE Packet4bf pmin<Packet4bf>(const Packet4bf& a, const Packet4bf& b) {
-  return F32ToBf16Truncate(pmin<Packet4f>(Bf16ToF32(a), Bf16ToF32(b)));
+  return Packet4bf(vreinterpret_u16_s16(pmin_float16(vreinterpret_s16_u16(a), vreinterpret_s16_u16(b))));
 }
 
 template <>
@@ -241,7 +251,7 @@ EIGEN_STRONG_INLINE Packet4bf pmax<PropagateNaN, Packet4bf>(const Packet4bf& a, 
 
 template <>
 EIGEN_STRONG_INLINE Packet4bf pmax<Packet4bf>(const Packet4bf& a, const Packet4bf& b) {
-  return F32ToBf16Truncate(pmax<Packet4f>(Bf16ToF32(a), Bf16ToF32(b)));
+  return Packet4bf(vreinterpret_u16_s16(pmax_float16(vreinterpret_s16_u16(a), vreinterpret_s16_u16(b))));
 }
 
 template <>
@@ -516,8 +526,7 @@ EIGEN_STRONG_INLINE Packet8bf pmin<PropagateNaN, Packet8bf>(const Packet8bf& a, 
 
 template <>
 EIGEN_STRONG_INLINE Packet8bf pmin<Packet8bf>(const Packet8bf& a, const Packet8bf& b) {
-  return F32ToBf16Truncate(pmin<Packet4f>(Bf16ToF32Low(a), Bf16ToF32Low(b)),
-                           pmin<Packet4f>(Bf16ToF32High(a), Bf16ToF32High(b)));
+  return Packet8bf(vreinterpretq_u16_s16(pmin_float16(vreinterpretq_s16_u16(a), vreinterpretq_s16_u16(b))));
 }
 
 template <>
@@ -533,8 +542,7 @@ EIGEN_STRONG_INLINE Packet8bf pmax<PropagateNaN, Packet8bf>(const Packet8bf& a, 
 
 template <>
 EIGEN_STRONG_INLINE Packet8bf pmax<Packet8bf>(const Packet8bf& a, const Packet8bf& b) {
-  return F32ToBf16Truncate(pmax<Packet4f>(Bf16ToF32Low(a), Bf16ToF32Low(b)),
-                           pmax<Packet4f>(Bf16ToF32High(a), Bf16ToF32High(b)));
+  return Packet8bf(vreinterpretq_u16_s16(pmax_float16(vreinterpretq_s16_u16(a), vreinterpretq_s16_u16(b))));
 }
 
 template <>

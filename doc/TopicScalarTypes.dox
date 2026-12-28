@@ -40,13 +40,19 @@ A few practical notes:
   - <b>\c Eigen::half and \c Eigen::bfloat16</b> are primarily storage and interchange formats:
     on hardware without native arithmetic, operations are emulated by converting to \c float and
     back. Both are vectorized on instruction sets with hardware support (see
-    \ref TopicVectorization). A matrix-matrix product of two \c half or two \c bfloat16 matrices
-    that runs on the general matrix-matrix kernel sums in \c float over the whole depth and rounds
-    each result coefficient once; products small enough for the coefficient-based path, products
-    with a vector operand or result, and triangular and self-adjoint products still round in the
-    operand type. On hardware with native \c half arithmetic, such as Armv8.2-A with FP16, this
-    makes a \c half product about twice as slow as the native \c half kernel it replaces. To keep a
-    \c float result, write <tt>A.cast<float>() * B.cast<float>()</tt>: the kernel converts the
+    \ref TopicVectorization). Dense reductions of \c half and \c bfloat16 (sum(), mean(), prod(),
+    trace(), dot(), the norms, and their rowwise() and colwise() counterparts) accumulate in \c float and
+    round the result once, so that partial results may be out of the range of \c half. Sparse reductions
+    still accumulate in the operand type, as do the rowwise() and colwise() squaredNorm() and norm() of
+    \c std::complex<half> and \c std::complex<bfloat16>. A matrix-matrix
+    product of two \c half or two \c bfloat16 matrices that runs on the general matrix-matrix kernel
+    also sums in \c float over the whole depth and rounds each result coefficient once; products small
+    enough for the coefficient-based path, products of a matrix and a vector, and triangular and
+    self-adjoint products still round in the operand type. On hardware with native \c half arithmetic,
+    such as Armv8.2-A with FP16, summing in \c float makes a \c half product about twice as slow as the
+    native \c half kernel it replaces, and a reduction of a long \c half vector up to 8 times as slow.
+    To keep the \c float result of a reduction, write <tt>x.cast<float>().sum()</tt>. To keep that of a
+    product, write <tt>A.cast<float>() * B.cast<float>()</tt>: the kernel converts the
     operands while it reads them, without first copying them to \c float, except with
     \c EIGEN_USE_BLAS and on SME, where the casts are materialized.
 

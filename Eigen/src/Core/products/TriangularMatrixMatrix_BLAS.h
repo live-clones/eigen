@@ -116,7 +116,7 @@ EIGEN_BLAS_TRMM_SPECIALIZE(scomplex, false)
         /* FIXME handle mkl_domain_get_max_threads */                                                                  \
         /*int nthr = mkl_domain_get_max_threads(EIGEN_BLAS_DOMAIN_BLAS);*/ int nthr = 1;                               \
                                                                                                                        \
-        if (((nthr == 1) && (((std::max)(rows, depth) - diagSize) / (double)diagSize < 0.5))) {                        \
+        if (nthr == 1 && (std::max)(rows, depth) - diagSize <= (diagSize - 1) / 2) {                                   \
           /* Most likely no benefit to call TRMM or GEMM from BLAS */                                                  \
           product_triangular_matrix_matrix<EIGTYPE, Index, Mode, true, LhsStorageOrder, ConjugateLhs, RhsStorageOrder, \
                                            ConjugateRhs, ColMajor, 1, BuiltIn>::run(_rows, _cols, _depth, _lhs,        \
@@ -250,7 +250,7 @@ EIGEN_BLAS_TRMM_L(scomplex, float, cf, EIGEN_BLAS_SYM(ctrmm))
       if (cols != depth) {                                                                                             \
         int nthr = 1 /*mkl_domain_get_max_threads(EIGEN_BLAS_DOMAIN_BLAS)*/;                                           \
                                                                                                                        \
-        if ((nthr == 1) && (((std::max)(cols, depth) - diagSize) / (double)diagSize < 0.5)) {                          \
+        if (nthr == 1 && (std::max)(cols, depth) - diagSize <= (diagSize - 1) / 2) {                                   \
           /* Most likely no benefit to call TRMM or GEMM from BLAS*/                                                   \
           product_triangular_matrix_matrix<EIGTYPE, Index, Mode, false, LhsStorageOrder, ConjugateLhs,                 \
                                            RhsStorageOrder, ConjugateRhs, ColMajor, 1, BuiltIn>::run(_rows, _cols,     \

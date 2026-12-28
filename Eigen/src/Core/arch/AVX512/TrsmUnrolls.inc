@@ -53,14 +53,9 @@ namespace unrolls {
 
 template <int64_t N>
 EIGEN_ALWAYS_INLINE auto remMask(int64_t m) {
-  EIGEN_IF_CONSTEXPR (N == 16) {
-    return 0xFFFF >> (16 - m);
-  } else EIGEN_IF_CONSTEXPR (N == 8) {
-    return 0xFF >> (8 - m);
-  } else EIGEN_IF_CONSTEXPR (N == 4) {
-    return 0x0F >> (4 - m);
-  }
-  return 0;
+  static_assert(N == 4 || N == 8 || N == 16, "Unexpected mask width");
+  using Mask = std::conditional_t<N == 16, uint16_t, uint8_t>;
+  return static_cast<Mask>((1u << m) - 1u);
 }
 
 template <typename Packet>

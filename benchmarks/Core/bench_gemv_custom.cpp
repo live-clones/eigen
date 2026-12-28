@@ -117,7 +117,7 @@ static void BM_CustomGemv(benchmark::State& state) {
   benchmark::DoNotOptimize(a.data());
   benchmark::DoNotOptimize(x.data());
   for (auto _ : state) {
-    if (Left) {
+    EIGEN_IF_CONSTEXPR (Left) {
       if (scaled)
         result.noalias() = Scalar(0.75) * (x.transpose() * a);
       else
@@ -138,14 +138,14 @@ static void BM_CustomGemv(benchmark::State& state) {
       const auto av = unannotated_gemv::components(Left ? x(j) : a(i, j));
       const auto bv = unannotated_gemv::components(Left ? a(j, i) : x(j));
       unannotated_gemv::Components term{};
-      if (Kind == 2) {
+      EIGEN_IF_CONSTEXPR (Kind == 2) {
         term = {{av[0] * bv[0] - av[1] * bv[1] - av[2] * bv[2] - av[3] * bv[3],
                  av[0] * bv[1] + av[1] * bv[0] + av[2] * bv[3] - av[3] * bv[2],
                  av[0] * bv[2] - av[1] * bv[3] + av[2] * bv[0] + av[3] * bv[1],
                  av[0] * bv[3] + av[1] * bv[2] - av[2] * bv[1] + av[3] * bv[0], 0}};
       } else {
         term[0] = av[0] * bv[0];
-        if (Kind == 1)
+        EIGEN_IF_CONSTEXPR (Kind == 1)
           for (int k = 1; k < 5; ++k) term[k] = av[0] * bv[k] + av[k] * bv[0];
       }
       for (int k = 0; k < 5; ++k) {

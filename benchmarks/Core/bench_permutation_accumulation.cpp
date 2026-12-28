@@ -23,7 +23,7 @@ static void BM_PermutationAccumulation(benchmark::State& state) {
   for (Eigen::Index i = 0; i < n; ++i)
     for (Eigen::Index j = 0; j < n; ++j) {
       const Eigen::Index p = permutation.indices()(i);
-      if (Left) {
+      EIGEN_IF_CONSTEXPR (Left) {
         reference(Inverse ? i : p, j) = source(Inverse ? p : i, j);
       } else {
         reference(j, Inverse ? p : i) = source(j, Inverse ? i : p);

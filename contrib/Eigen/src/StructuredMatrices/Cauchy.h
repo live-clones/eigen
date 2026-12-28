@@ -446,7 +446,7 @@ class CauchyLU : public SolverBase<CauchyLU<Scalar_>> {
       const Index piv = m_perm[static_cast<std::size_t>(k)];
       if (piv != k) dst.row(k).swap(dst.row(piv));
     }
-    if (Conjugate) dst = dst.conjugate().eval();
+    EIGEN_IF_CONSTEXPR (Conjugate) dst = dst.conjugate().eval();
   }
 #endif
 

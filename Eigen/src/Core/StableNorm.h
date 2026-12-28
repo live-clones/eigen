@@ -207,7 +207,7 @@ typename VectorType::RealScalar stable_norm_impl(const VectorType& vec) {
   if (EIGEN_PREDICT_FALSE(n == 1)) return numext::abs(vec.coeff(0));
 
   using RealScalar = typename VectorType::RealScalar;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   Accumulator scale(0);
   Accumulator invScale(1);
   Accumulator ssq(0);  // sum of squares
@@ -223,7 +223,7 @@ template <typename MatrixType,
                            int> = 0>
 typename MatrixType::RealScalar stable_norm_impl(const MatrixType& mat) {
   using RealScalar = typename MatrixType::RealScalar;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   Accumulator scale(0);
   Accumulator invScale(1);
   Accumulator ssq(0);  // sum of squares
@@ -285,7 +285,7 @@ inline typename NumTraits<typename traits<Derived>::Scalar>::Real blueNorm_impl(
 template <typename Derived, std::enable_if_t<!NumTraits<typename traits<Derived>::Scalar>::IsInteger, int> = 0>
 inline typename NumTraits<typename traits<Derived>::Scalar>::Real blueNorm_impl(const EigenBase<Derived>& _vec) {
   using RealScalar = typename Derived::RealScalar;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   using Scalar = typename traits<Derived>::Scalar;
   using std::pow;
 
@@ -355,7 +355,7 @@ inline typename Derived::RealScalar hypot_norm_impl(const Derived& vec, std::tru
 template <typename Derived>
 inline typename Derived::RealScalar hypot_norm_impl(const Derived& vec, std::false_type /* IsInteger */) {
   using RealScalar = typename Derived::RealScalar;
-  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Accumulator = typename scalar_accumulator<RealScalar>::type;
   // Component reduction avoids rounded complex magnitudes and permits promoted accumulation.
   return RealScalar(redux_with_identity(vec.realView().template cast<Accumulator>().cwiseAbs(),
                                         scalar_hypot_op<Accumulator>(), Accumulator(0)));

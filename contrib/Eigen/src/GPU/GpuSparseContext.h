@@ -655,18 +655,18 @@ class SparseContext {
   template <typename RhsDerived, typename DestDerived>
   void spmv_host_cached(const RhsDerived& x, DestDerived& y, Index x_size, Index y_size, Scalar alpha, Scalar beta,
                         cusparseOperation_t op) {
-    ensure_buffer(d_x_, static_cast<size_t>(x_size) * sizeof(Scalar));
+    const auto x_bytes = Eigen::internal::allocation_bytes<Scalar>(x_size);
+    ensure_buffer(d_x_, x_bytes);
     // Ref binds in place when x is already a contiguous vector; only genuine
     // expressions are evaluated into the Ref's internal temporary.
     const Ref<const DenseVector> x_ref(x);
-    EIGEN_CUDA_RUNTIME_CHECK(
-        cudaMemcpyAsync(d_x_.get(), x_ref.data(), x_size * sizeof(Scalar), cudaMemcpyHostToDevice, stream_));
+    EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_x_.get(), x_ref.data(), x_bytes, cudaMemcpyHostToDevice, stream_));
 
-    ensure_buffer(d_y_, static_cast<size_t>(y_size) * sizeof(Scalar));
+    const auto y_bytes = Eigen::internal::allocation_bytes<Scalar>(y_size);
+    ensure_buffer(d_y_, y_bytes);
     if (beta != Scalar(0)) {
       const Ref<const DenseVector> y_ref(y);
-      EIGEN_CUDA_RUNTIME_CHECK(
-          cudaMemcpyAsync(d_y_.get(), y_ref.data(), y_size * sizeof(Scalar), cudaMemcpyHostToDevice, stream_));
+      EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(d_y_.get(), y_ref.data(), y_bytes, cudaMemcpyHostToDevice, stream_));
     }
 
     exec_spmv(x_size, y_size, d_x_.get(), d_y_.get(), alpha, beta, op);
@@ -675,8 +675,7 @@ class SparseContext {
     // column-major matrix has innerStride() == 1 with its elements outerStride() apart.
     const Index incy = y.cols() == 1 ? y.rowStride() : y.colStride();
     if (incy == 1) {
-      EIGEN_CUDA_RUNTIME_CHECK(
-          cudaMemcpyAsync(y.data(), d_y_.get(), y_size * sizeof(Scalar), cudaMemcpyDeviceToHost, stream_));
+      EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpyAsync(y.data(), d_y_.get(), y_bytes, cudaMemcpyDeviceToHost, stream_));
     } else {
       // y is a strided block, e.g. a row of a column-major matrix.
       EIGEN_CUDA_RUNTIME_CHECK(cudaMemcpy2DAsync(y.data(), static_cast<size_t>(incy) * sizeof(Scalar), d_y_.get(),

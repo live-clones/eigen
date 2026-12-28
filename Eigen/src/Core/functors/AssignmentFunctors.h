@@ -42,6 +42,16 @@ struct assign_op {
 template <typename DstScalar>
 struct assign_op<DstScalar, void> {};
 
+#ifdef EIGEN_GPU_COMPILE_PHASE
+// std::complex<T>::operator=(T) is a host function, whose calls nvcc drops from device code.
+template <typename RealScalar>
+struct assign_op<std::complex<RealScalar>, RealScalar> {
+  EIGEN_DEVICE_FUNC constexpr void assignCoeff(std::complex<RealScalar>& a, const RealScalar& b) const {
+    a = std::complex<RealScalar>(b);
+  }
+};
+#endif
+
 template <typename DstScalar, typename SrcScalar>
 struct functor_traits<assign_op<DstScalar, SrcScalar>> {
   enum {
@@ -139,17 +149,9 @@ struct functor_traits<div_assign_op<DstScalar, SrcScalar>> : div_assign_op<DstSc
 /** \internal
  * \brief Template functor for scalar/packet assignment with swapping
  *
- * It works as follow. For a non-vectorized evaluation loop, we have:
- *   for(i) func(A.coeffRef(i), B.coeff(i));
- * where B is a SwapWrapper expression. The trick is to make SwapWrapper::coeff behaves like a non-const coeffRef.
- * Actually, SwapWrapper might not even be needed since even if B is a plain expression, since it has to be writable
- * B.coeff already returns a const reference to the underlying scalar value.
- *
- * The case of a vectorized loop is more tricky:
- *   for(i,j) func.assignPacket<A_Align>(&A.coeffRef(i,j), B.packet<B_Align>(i,j));
- * Here, B must be a SwapWrapper whose packet function actually returns a proxy object holding a Scalar*,
- * the actual alignment and Packet type.
- *
+ * The assignment interface passes the source coefficient by const reference.
+ * For a swap, both expressions are writable. The specialized kernel in Swap.h
+ * exchanges packets and packet segments through both evaluators.
  */
 template <typename Scalar>
 struct swap_assign_op {

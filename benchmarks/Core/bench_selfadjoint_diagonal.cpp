@@ -8,10 +8,10 @@ using namespace Eigen;
 
 template <int Operation, typename Mat, typename Vec>
 static void selfadjoint_diagonal(Mat& dst, const Mat& matrix, const Vec& diagonal) {
-  if (Operation == 0) dst.noalias() = matrix.template selfadjointView<Lower>() * diagonal.asDiagonal();
-  if (Operation == 1)
+  EIGEN_IF_CONSTEXPR (Operation == 0) dst.noalias() = matrix.template selfadjointView<Lower>() * diagonal.asDiagonal();
+  EIGEN_IF_CONSTEXPR (Operation == 1)
     dst = (matrix.template selfadjointView<Lower>() * diagonal.asDiagonal()) + Mat::Zero(dst.rows(), dst.cols());
-  if (Operation == 2)
+  EIGEN_IF_CONSTEXPR (Operation == 2)
     dst = ((typename Mat::Scalar(2) * matrix.template selfadjointView<Lower>()) * diagonal.asDiagonal()) +
           Mat::Zero(dst.rows(), dst.cols());
 }
@@ -29,7 +29,7 @@ static void BM_SelfAdjointDiagonal(benchmark::State& state) {
   for (Index j = 0; j < n; ++j) {
     for (Index i = 0; i < n; ++i) {
       Scalar value = (i >= j ? matrix(i, j) : numext::conj(matrix(j, i))) * diagonal(j);
-      if (Operation == 2) value *= Scalar(2);
+      EIGEN_IF_CONSTEXPR (Operation == 2) value *= Scalar(2);
       const Real bound = Real(16) * NumTraits<Real>::epsilon() * (Real(1) + numext::abs(value));
       if (!(numext::abs(dst(i, j) - value) <= bound)) {
         state.SkipWithError("Selfadjoint/diagonal product disagrees with the scalar reference");

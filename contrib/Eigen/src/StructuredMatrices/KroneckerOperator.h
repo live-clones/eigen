@@ -737,9 +737,10 @@ class kron_factor_solver<KroneckerOperator<LhsMatrix, RhsMatrix>, kKronKronecker
  * its eigenpairs, see KroneckerSum.h.
  *
  * A decomposition that fails leaves its outputs unset -- BDCSVD for a
- * non-finite factor (InvalidInput) or on NumericalIssue, ComplexEigenSolver
- * when the Schur iteration does not converge, e.g. on a NaN entry -- and the
- * accessors have no info() to report it through, so they return NaN instead. */
+ * non-finite factor (InvalidInput) or on a breakdown (NumericalIssue),
+ * ComplexEigenSolver when the Schur iteration does not converge, e.g. on a NaN
+ * entry -- and the accessors have no info() to report it through, so they
+ * return NaN instead. */
 template <typename Factor, int Kind = kron_factor_kind<Factor>()>
 struct kron_factor_spectrum {
   using Ops = kron_factor_ops<Factor>;
@@ -758,10 +759,11 @@ struct kron_factor_spectrum {
   static Result nanResult(Index rows, Index cols) {
     return Result::Constant(rows, cols, typename Result::Scalar(NumTraits<RealScalar>::quiet_NaN()));
   }
-  // NoConvergence is not enough: the LAPACKE wrappers leave the singular vectors unwritten then.
+  // NoConvergence is not enough: the LAPACKE wrappers leave the singular vectors unwritten then. An overflowing
+  // singular value (NumericalIssue with an infinity) leaves the vectors accurate.
   template <typename Svd>
   static bool hasResult(const Svd& svd) {
-    return svd.info() == Success;
+    return svd.info() == Success || (svd.info() == NumericalIssue && !svd.singularValues().allFinite());
   }
   static ComplexVector eigenvalues(const Factor& f) {
     ComplexEigenSolver<ComplexMatrix> es(complexFactor(f), /*computeEigenvectors=*/false);
@@ -1291,7 +1293,7 @@ class KroneckerOperator : public EigenBase<KroneckerOperator<LhsMatrix, RhsMatri
   template <typename Dest>
   void evalToImpl(Dest& dst, std::false_type) const {
     const Index m2 = m_B.rows(), n2 = m_B.cols();
-    if (!LhsOps::StoresAllEntries) dst.setZero();
+    EIGEN_IF_CONSTEXPR (!LhsOps::StoresAllEntries) dst.setZero();
     const auto& B = RhsOps::blockOperand(m_B);
     LhsOps::forEachNonZero(
         m_A, [&dst, &B, m2, n2](Index i, Index j, const Scalar& a) { dst.block(i * m2, j * n2, m2, n2) = a * B; });

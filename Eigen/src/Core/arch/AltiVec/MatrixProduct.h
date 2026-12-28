@@ -384,7 +384,7 @@ struct dhs_cpack {
   template <bool transpose>
   EIGEN_ALWAYS_INLINE void dhs_cblock(PacketBlock<PacketC, 8>& cblock, PacketBlock<Packet, 4>& block,
                                       const Packet16uc& permute) {
-    if (transpose) {
+    EIGEN_IF_CONSTEXPR (transpose) {
       block.packet[0] = vec_perm(cblock.packet[0].v, cblock.packet[1].v, permute);
       block.packet[1] = vec_perm(cblock.packet[2].v, cblock.packet[3].v, permute);
       block.packet[2] = vec_perm(cblock.packet[4].v, cblock.packet[5].v, permute);
@@ -1694,7 +1694,7 @@ const static Packet4i mask4[4] = {{0, 0, 0, 0}, {-1, 0, 0, 0}, {-1, -1, 0, 0}, {
 template <typename Packet>
 EIGEN_ALWAYS_INLINE Packet bmask(const Index remaining_rows) {
 #if USE_P10_AND_PVIPR2_0
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return Packet(vec_reve(vec_genwm((1 << remaining_rows) - 1)));
 #else
   return Packet(vec_genwm((1 << remaining_rows) - 1));
@@ -1708,7 +1708,7 @@ template <>
 EIGEN_ALWAYS_INLINE Packet2d bmask<Packet2d>(const Index remaining_rows) {
 #if USE_P10_AND_PVIPR2_0
   Packet2d mask2 = Packet2d(vec_gendm(remaining_rows));
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return preverse(mask2);
 #else
   return mask2;
@@ -2705,7 +2705,7 @@ EIGEN_ALWAYS_INLINE void storeResults(Packet4f (&acc)[4], Index rows, const Pack
 
 EIGEN_ALWAYS_INLINE Packet4f oneConvertBF16Hi(const Packet8us& data) {
   Packet8us z = pset1<Packet8us>(0);
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return reinterpret_cast<Packet4f>(vec_mergeh(data, z));
 #else
   return reinterpret_cast<Packet4f>(vec_mergeh(z, data));
@@ -2714,7 +2714,7 @@ EIGEN_ALWAYS_INLINE Packet4f oneConvertBF16Hi(const Packet8us& data) {
 
 EIGEN_ALWAYS_INLINE Packet4f oneConvertBF16Lo(const Packet8us& data) {
   Packet8us z = pset1<Packet8us>(0);
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return reinterpret_cast<Packet4f>(vec_mergel(data, z));
 #else
   return reinterpret_cast<Packet4f>(vec_mergel(z, data));
@@ -2766,7 +2766,7 @@ static Packet16uc p16uc_MERGE16_32_8 = {6, 7, 22, 23, 22, 23, 22, 23, 6, 7, 22, 
 
 EIGEN_ALWAYS_INLINE Packet4f oneConvertBF16Perm(const Packet8us& data, const Packet16uc& mask) {
   Packet8us z = pset1<Packet8us>(0);
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return reinterpret_cast<Packet4f>(vec_perm(data, z, mask));
 #else
   return reinterpret_cast<Packet4f>(vec_perm(z, data, mask));
@@ -2872,7 +2872,8 @@ EIGEN_ALWAYS_INLINE void convertArrayPointerBF16toF32(float* result, Index cols,
 }
 
 template <Index num_acc, Index size = 4>
-EIGEN_ALWAYS_INLINE void zeroAccumulators(Packet4f (&acc)[num_acc][size]) {
+EIGEN_ALWAYS_INLINE void zeroAccumulators(
+    Packet4f (&acc)[static_cast<std::size_t>(num_acc)][static_cast<std::size_t>(size)]) {
   Packet4f z = pset1<Packet4f>(float(0));
 
   for (Index k = 0; k < num_acc; k++) {
@@ -2883,7 +2884,7 @@ EIGEN_ALWAYS_INLINE void zeroAccumulators(Packet4f (&acc)[num_acc][size]) {
 }
 
 template <Index num_acc>
-EIGEN_ALWAYS_INLINE void tranposeResults(Packet4f (&acc)[num_acc][4]) {
+EIGEN_ALWAYS_INLINE void tranposeResults(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][4]) {
   for (Index i = 0; i < num_acc; i++) {
     Packet4ui t0, t1, t2, t3;
     t0 = vec_mergeh(reinterpret_cast<Packet4ui>(acc[i][0]), reinterpret_cast<Packet4ui>(acc[i][2]));
@@ -2898,7 +2899,7 @@ EIGEN_ALWAYS_INLINE void tranposeResults(Packet4f (&acc)[num_acc][4]) {
 }
 
 template <Index num_acc>
-EIGEN_ALWAYS_INLINE void addResults(Packet4f (&acc)[num_acc][4]) {
+EIGEN_ALWAYS_INLINE void addResults(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][4]) {
   for (Index i = 0, j = 0; j < num_acc; i++, j += 2) {
     for (Index x = 0, y = 0; x < 2; x++, y += 2) {
       for (Index w = 0, z = 0; w < 2; w++, z += 2) {
@@ -2909,8 +2910,9 @@ EIGEN_ALWAYS_INLINE void addResults(Packet4f (&acc)[num_acc][4]) {
 }
 
 template <Index num_acc, bool rhsExtraCols, bool lhsExtraRows, Index num_rhs>
-EIGEN_ALWAYS_INLINE void outputResultsVSX(Packet4f (&acc)[num_acc][4], Index rows, const Packet4f& pAlpha,
-                                          float* result, const Index extra_cols, Index extra_rows) {
+EIGEN_ALWAYS_INLINE void outputResultsVSX(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][4], Index rows,
+                                          const Packet4f& pAlpha, float* result, const Index extra_cols,
+                                          Index extra_rows) {
   tranposeResults<num_acc>(acc);
   addResults<num_acc>(acc);
 
@@ -2937,10 +2939,11 @@ EIGEN_ALWAYS_INLINE void loadTwoRhsFloat32(const float* block, Index strideB, In
 }
 
 template <Index num_acc, bool zero, bool rhsExtraCols, Index num_rhs>
-EIGEN_ALWAYS_INLINE void KLoop(const float* indexA, const float* indexB, Packet4f (&acc)[num_acc][4], Index strideB,
-                               Index k, Index offsetB, Index extra_cols) {
+EIGEN_ALWAYS_INLINE void KLoop(const float* indexA, const float* indexB,
+                               Packet4f (&acc)[static_cast<std::size_t>(num_acc)][4], Index strideB, Index k,
+                               Index offsetB, Index extra_cols) {
   constexpr Index num_lhs = 4;
-  Packet4f lhs[num_lhs], rhs[num_rhs];
+  Packet4f lhs[static_cast<std::size_t>(num_lhs)], rhs[static_cast<std::size_t>(num_rhs)];
 
   constexpr Index real_rhs = (num_rhs - (rhsExtraCols ? 2 : 0));
   for (Index i = 0; i < real_rhs; i += 2) {
@@ -2970,7 +2973,7 @@ EIGEN_ALWAYS_INLINE void colVSXLoopBodyIter(Index depth, Index rows, const Packe
                                             const Index extra_cols, const Index extra_rows) {
   constexpr Index num_rhs = num_acc;
 
-  Packet4f acc[num_acc][4];
+  Packet4f acc[static_cast<std::size_t>(num_acc)][4];
 
   zeroAccumulators<num_acc>(acc);
 

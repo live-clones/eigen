@@ -60,7 +60,7 @@ static void eigen_gemm(benchmark::State& state, Index m, Index n, Index p, Index
   Map<const Rhs, 0, OuterStride<>> b(b_storage.data(), p, n, OuterStride<>(outer(rhs_inner)));
   Map<Mat, 0, OuterStride<>> c(c_storage.data(), m, n, OuterStride<>(outer(m)));
   // Validated through the timed operation, assignment from a nonzero c so that a coefficient it misses shows.
-  if (Assign)
+  EIGEN_IF_CONSTEXPR (Assign)
     gemm_assign(a, b, c);
   else
     gemm(a, b, c);
@@ -69,7 +69,7 @@ static void eigen_gemm(benchmark::State& state, Index m, Index n, Index p, Index
     return;
   }
   for (auto _ : state) {
-    if (Assign)
+    EIGEN_IF_CONSTEXPR (Assign)
       gemm_assign(a, b, c);
     else
       gemm(a, b, c);

@@ -52,7 +52,7 @@ void run_nesting_ops_2(const MatrixType& _m) {
   MatrixType m1 = MatrixType::Random(rows, cols);
   Matrix<Scalar, MatrixType::RowsAtCompileTime, MatrixType::ColsAtCompileTime, ColMajor> m2;
 
-  if ((MatrixType::SizeAtCompileTime == Dynamic)) {
+  EIGEN_IF_CONSTEXPR ((MatrixType::SizeAtCompileTime == Dynamic)) {
     VERIFY_EVALUATION_COUNT(use_n_times<1>(m1 + m1 * m1), 1);
     VERIFY_EVALUATION_COUNT(use_n_times<10>(m1 + m1 * m1), 1);
 
@@ -68,7 +68,7 @@ void run_nesting_ops_2(const MatrixType& _m) {
 
   {
     VERIFY(verify_eval_type<10>(m1, m1));
-    if (!NumTraits<Scalar>::IsComplex) {
+    EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
       VERIFY(verify_eval_type<3>(2 * m1, 2 * m1));
       VERIFY(verify_eval_type<4>(2 * m1, m1));
     } else {

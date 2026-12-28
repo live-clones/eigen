@@ -224,6 +224,7 @@ void check_const_correctness(const PlainObjectType &) {
   VERIFY(!(Ref<ConstPlainObjectType, Aligned>::Flags & LvalueBit));
 }
 
+template <int>
 void test_ref_alignment_matching() {
   using PlainObject = Matrix<float, Dynamic, 1, DontAlign>;
   using UnalignedMap = Map<PlainObject, Unaligned>;
@@ -253,6 +254,7 @@ void test_ref_alignment_matching() {
 }
 
 // A runtime stride of 0 repeats a coefficient; a Ref must not read it as the default stride.
+template <int>
 void test_ref_zero_strides() {
   const float data[6] = {1, 2, 3, 4, 5, 6};
   Map<const VectorXf, 0, InnerStride<>> repeated(data, 4, InnerStride<>(0));
@@ -415,6 +417,7 @@ void check_ref_default_outer_stride_vector(Index n) {
   VERIFY_IS_EQUAL(cr, r);
 }
 
+template <int>
 void test_ref_default_outer_stride() {
   for (int i = 0; i < 3; ++i) {
     const Index r = internal::random<Index>(1, 5), c = internal::random<Index>(1, 5);
@@ -427,6 +430,10 @@ void test_ref_default_outer_stride() {
     check_ref_default_outer_stride_vector<RowVectorXf>(r + 1);
     check_ref_default_outer_stride_vector<VectorXcd>(r + 1);
   }
+}
+
+template <int>
+void test_ref_default_outer_stride_fixed() {
   check_ref_default_outer_stride_fixed<float, ColMajor>();
   check_ref_default_outer_stride_fixed<float, RowMajor>();
   check_ref_default_outer_stride_fixed<std::complex<double>, ColMajor>();
@@ -484,6 +491,7 @@ void test_ref_inner_stride_matrix() {
 }
 
 // A compile-time stride can be negative, also in a dimension that holds a single coefficient.
+template <int>
 void test_ref_negative_fixed_strides() {
   using RowMajorMatrixXd = Matrix<double, Dynamic, Dynamic, RowMajor>;
   double data[16];
@@ -529,6 +537,7 @@ EIGEN_DONT_INLINE void call_ref_7(Ref<Matrix<float, Dynamic, 3>> a, const B &b) 
   VERIFY_IS_EQUAL(a, b);
 }
 
+template <int>
 void call_ref() {
   VectorXcf ca = VectorXcf::Random(10);
   VectorXf a = VectorXf::Random(10);
@@ -601,6 +610,7 @@ void test_ref_ambiguous(const Ref<const ArrayXd> &A, Ref<ArrayXd> B) {
 }
 
 // See also bug 969
+template <int>
 void test_ref_overloads() {
   MatrixXd Ad, Bd;
   RowMatrixXd rAd, rBd;
@@ -666,6 +676,7 @@ void test_cref_vector_reallocation(const MatrixType &m) {
 }
 
 // For a fixed maximum size, the move constructs and assigns Scalars, which may throw when they need initialization.
+template <int>
 void test_cref_move_may_throw() {
   STATIC_CHECK((!std::is_nothrow_move_constructible<Ref<const Matrix<AnnoyingScalar, 3, 1>>>::value));
   STATIC_CHECK((!std::is_nothrow_move_constructible<Ref<const Matrix<AnnoyingScalar, Dynamic, 1, 0, 4, 1>>>::value));
@@ -734,6 +745,7 @@ void test_cref_runtime_transpose() {
 
 // An expression with one fixed and one dynamic extent can be a vector of either orientation at runtime. The fixed
 // extent selects the viable assignment at compile time.
+template <int>
 void test_cref_partially_dynamic_transpose() {
   using FixedRows = Matrix<double, 3, Dynamic>;
   using FixedCols = Matrix<double, Dynamic, 3>;
@@ -837,13 +849,13 @@ EIGEN_DECLARE_TEST(ref) {
     CALL_SUBTEST_4(ref_matrix(MatrixXcf(internal::random<int>(1, 10), internal::random<int>(1, 10))));
     CALL_SUBTEST_4(ref_matrix(Matrix<std::complex<double>, 10, 15>()));
     CALL_SUBTEST_5(ref_matrix(MatrixXi(internal::random<int>(1, 10), internal::random<int>(1, 10))));
-    CALL_SUBTEST_6(call_ref());
+    CALL_SUBTEST_6(call_ref<0>());
 
     CALL_SUBTEST_8((ref_vector_fixed_sizes<float, 3, 5>()));
     CALL_SUBTEST_8((ref_vector_fixed_sizes<float, 15, 10>()));
   }
 
-  CALL_SUBTEST_7(test_ref_overloads());
+  CALL_SUBTEST_7(test_ref_overloads<0>());
 
   CALL_SUBTEST_9(test_cref_move_ctor<VectorXd>(VectorXd::Ones(9)));
   CALL_SUBTEST_9(test_cref_move_ctor<VectorXd>(VectorXd(9)));
@@ -863,13 +875,14 @@ EIGEN_DECLARE_TEST(ref) {
   CALL_SUBTEST_10(test_contiguous_ref_no_copy(Vector3d()));
   CALL_SUBTEST_10(test_contiguous_ref_no_copy(MatrixXd(9, 5)));
   CALL_SUBTEST_10(test_contiguous_ref_no_copy(Matrix3d()));
-  CALL_SUBTEST_10(test_ref_alignment_matching());
-  CALL_SUBTEST_10(test_ref_zero_strides());
-  CALL_SUBTEST_10(test_ref_default_outer_stride());
-  CALL_SUBTEST_10(test_ref_inner_stride_matrix<ColMajor>());
-  CALL_SUBTEST_10(test_ref_inner_stride_matrix<RowMajor>());
-  CALL_SUBTEST_10(test_ref_negative_fixed_strides());
-  CALL_SUBTEST_11(test_cref_partially_dynamic_transpose());
+  CALL_SUBTEST_10(test_ref_alignment_matching<0>());
+  CALL_SUBTEST_10(test_ref_zero_strides<0>());
+  CALL_SUBTEST_13(test_ref_default_outer_stride<0>());
+  CALL_SUBTEST_16(test_ref_default_outer_stride_fixed<0>());
+  CALL_SUBTEST_14(test_ref_inner_stride_matrix<ColMajor>());
+  CALL_SUBTEST_14(test_ref_inner_stride_matrix<RowMajor>());
+  CALL_SUBTEST_15(test_ref_negative_fixed_strides<0>());
+  CALL_SUBTEST_11(test_cref_partially_dynamic_transpose<0>());
   CALL_SUBTEST_11(test_cref_runtime_transpose<VectorXd>());
   CALL_SUBTEST_11(test_cref_runtime_transpose<RowVectorXd>());
   CALL_SUBTEST_11(test_cref_runtime_transpose<Vector3d>());
@@ -888,7 +901,7 @@ EIGEN_DECLARE_TEST(ref) {
   CALL_SUBTEST_12(test_cref_vector_reallocation<Array33f>(Array33f::Random()));
   CALL_SUBTEST_12(
       (test_cref_vector_reallocation<Matrix<AnnoyingScalar, Dynamic, 1>>(VectorXf::Random(5).cast<AnnoyingScalar>())));
-  CALL_SUBTEST_12(test_cref_move_may_throw());
+  CALL_SUBTEST_12(test_cref_move_may_throw<0>());
   CALL_SUBTEST_12((test_cref_temporary_alignment<Matrix<float, 6, 1>, 16>()));
   CALL_SUBTEST_12((test_cref_temporary_alignment<Matrix<float, Dynamic, 1, 0, 6, 1>, 16>()));
   CALL_SUBTEST_12((test_cref_temporary_alignment<Vector3d, 16>()));

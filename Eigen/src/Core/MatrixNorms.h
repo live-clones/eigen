@@ -81,7 +81,7 @@ struct selfadjoint_l1norm_real_lanes {
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Real abs(const Scalar& x) { return numext::abs(x); }
   // Nothing to record: pabs is exact.
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Real component(const Scalar&) { return Real(0); }
-  static EIGEN_DEVICE_FUNC bool inRange(Real, Index) { return true; }
+  static EIGEN_DEVICE_FUNC bool inRange(Real, Real, Index) { return true; }
 
   // The running sums of a pass over two columns.
   struct Pass {
@@ -111,7 +111,7 @@ struct selfadjoint_l1norm_complex_lanes {
   static constexpr Index PacketSize = unpacket_traits<Packet>::size;
   static constexpr Index PerColumnUpTo = 0;
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE RPacket lanes(const Packet& p) { return p.v; }
-  // Same formula as the packets, for the diagonal and the tails: hypot costs more than the packets
+  // Same formula as the packets, for the tails: hypot costs more than the packets
   // spend on the rest of a short column.
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Real abs(const Scalar& z) { return numext::sqrt(numext::abs2(z)); }
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Real component(const Scalar& z) {
@@ -119,10 +119,11 @@ struct selfadjoint_l1norm_complex_lanes {
   }
   // Components this large overflow when squared, and below the lower bound the squares lose
   // precision the sum of n of them cannot hide.
-  static EIGEN_DEVICE_FUNC bool inRange(Real peak, Index n) {
+  static EIGEN_DEVICE_FUNC bool inRange(Real peak, Real norm, Index n) {
     Real tiny = Real(n) * numext::sqrt((std::numeric_limits<Real>::min)()) / NumTraits<Real>::epsilon();
     Real huge = numext::sqrt(NumTraits<Real>::highest()) / Real(2);
-    return peak > tiny && peak < huge;
+    // The norm includes the exact real diagonal. Only off-diagonal components are squared.
+    return norm > tiny && peak < huge;
   }
 
   struct Pass {
@@ -164,7 +165,7 @@ struct selfadjoint_l1norm_packet_impl : Lanes {
     m_peak = numext::maxi(m_peak, Lanes::component(x));
     return Lanes::abs(x);
   }
-  EIGEN_DEVICE_FUNC bool inRange(Index n) const { return Lanes::inRange(m_peak, n); }
+  EIGEN_DEVICE_FUNC bool inRange(Index n, Real norm) const { return Lanes::inRange(m_peak, norm, n); }
 
   template <typename SumsDerived, typename Derived>
   EIGEN_DEVICE_FUNC void accumulate(DenseBase<SumsDerived>& sums, const DenseBase<Derived>& m, Index j0, Index j1,
@@ -202,7 +203,12 @@ struct selfadjoint_l1norm_packet_impl : Lanes {
     for (Index i = from; i < to; ++i) {
       Real a = abs(x0.coeff(i));
       Real b = abs(x1.coeff(i));
-      s.coeffRef(begin + i) += a + b;
+      auto& sum = s.coeffRef(begin + i);
+      EIGEN_IF_CONSTEXPR (std::is_integral<Real>::value) {
+        sum = static_cast<Scalar>(sum + (a + b));
+      } else {
+        sum += a + b;
+      }
       sum0 += a;
       sum1 += b;
     }
@@ -232,7 +238,7 @@ struct selfadjoint_l1norm_packet_impl : Lanes {
 // (float for half and bfloat16); an explicit packet must hold that scalar, and the scalar itself selects
 // the coefficient loop. The per-column path and out-of-range fallback always use the default packet.
 template <typename Scalar>
-using selfadjoint_l1norm_packet_t = typename packet_traits<typename stable_norm_accumulator<Scalar>::type>::type;
+using selfadjoint_l1norm_packet_t = typename packet_traits<typename scalar_accumulator<Scalar>::type>::type;
 
 // Coefficient fallback: custom complex types, or complex packets without a plain real view.
 template <typename Scalar_, typename Packet_ = selfadjoint_l1norm_packet_t<Scalar_>, typename Enable = void>
@@ -241,7 +247,7 @@ struct selfadjoint_l1norm_impl {
   using Real = typename NumTraits<Scalar>::Real;
   static constexpr Index PerColumnUpTo = 16;
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Real abs(const Scalar& x) const { return numext::abs(x); }
-  EIGEN_DEVICE_FUNC bool inRange(Index) const { return true; }
+  EIGEN_DEVICE_FUNC bool inRange(Index, Real) const { return true; }
   template <typename SumsDerived, typename Derived>
   EIGEN_DEVICE_FUNC void accumulate(DenseBase<SumsDerived>& sums, const DenseBase<Derived>& m, Index j0, Index j1,
                                     Index begin, Index end) const {
@@ -261,8 +267,8 @@ struct selfadjoint_l1norm_impl {
 // half and bfloat16 accumulate in float, as stableNorm does.
 template <typename Scalar, typename Packet>
 struct selfadjoint_l1norm_impl<Scalar, Packet, std::enable_if_t<!NumTraits<Scalar>::IsComplex>>
-    : selfadjoint_l1norm_packet_impl<
-          selfadjoint_l1norm_real_lanes<typename stable_norm_accumulator<Scalar>::type, Packet>> {};
+    : selfadjoint_l1norm_packet_impl<selfadjoint_l1norm_real_lanes<typename scalar_accumulator<Scalar>::type, Packet>> {
+};
 // The real view must lay the components out one per lane, which the lane masks assume.
 template <typename Packet, typename Enable = void>
 struct selfadjoint_l1norm_plain_real_view : std::false_type {};
@@ -280,9 +286,8 @@ template <typename MatrixType, unsigned int UpLo,
 class selfadjoint_l1norm {
   using Scalar = typename MatrixType::Scalar;
   using RealScalar = typename MatrixType::RealScalar;
-  static_assert(
-      std::is_same<typename unpacket_traits<Packet>::type, typename stable_norm_accumulator<Scalar>::type>::value,
-      "Packet scalar type must match stable_norm_accumulator<Scalar>::type");
+  static_assert(std::is_same<typename unpacket_traits<Packet>::type, typename scalar_accumulator<Scalar>::type>::value,
+                "Packet scalar type must match scalar_accumulator<Scalar>::type");
 
  public:
   using L1NormImpl = internal::selfadjoint_l1norm_impl<Scalar, Packet>;
@@ -308,6 +313,10 @@ class selfadjoint_l1norm {
   // float for half and bfloat16, Scalar otherwise.
   using L1NormScalar = typename L1NormImpl::Scalar;
   using L1NormAccumulator = typename L1NormImpl::Real;
+
+  EIGEN_DEVICE_FUNC static L1NormAccumulator diagonalAbs(const Scalar& value) {
+    return numext::abs(L1NormAccumulator(numext::real(value)));
+  }
 
   // As in LAPACK's xLANSY, a NaN column sum makes the norm NaN; maxi(0, NaN) would return 0.
   static EIGEN_DEVICE_FUNC L1NormAccumulator maxColumnSum(const L1NormAccumulator& norm, const L1NormAccumulator& sum) {
@@ -341,17 +350,19 @@ class selfadjoint_l1norm {
       L1NormAccumulator boundary = impl.abs(m.coeff(j1, j0));
       // Totals are materialized so that maxi compares two accumulators (an integer sum promotes,
       // an autodiff sum is an expression).
-      L1NormAccumulator col0 = numext::real(sums.coeff(j0)) + impl.abs(m.coeff(j0, j0)) + boundary;
-      L1NormAccumulator col1 = numext::real(sums.coeff(j1)) + impl.abs(m.coeff(j1, j1)) + boundary;
+      L1NormAccumulator col0 =
+          static_cast<L1NormAccumulator>(numext::real(sums.coeff(j0)) + diagonalAbs(m.coeff(j0, j0)) + boundary);
+      L1NormAccumulator col1 =
+          static_cast<L1NormAccumulator>(numext::real(sums.coeff(j1)) + diagonalAbs(m.coeff(j1, j1)) + boundary);
       norm = maxColumnSum(norm, col0);
       norm = maxColumnSum(norm, col1);
     }
     if (k < n) {
       Index j = Mode == Lower ? k : 0;
-      L1NormAccumulator col = numext::real(sums.coeff(j)) + impl.abs(m.coeff(j, j));
+      L1NormAccumulator col = numext::real(sums.coeff(j)) + diagonalAbs(m.coeff(j, j));
       norm = maxColumnSum(norm, col);
     }
-    return impl.inRange(n) ? RealScalar(norm) : l1NormPerColumn();
+    return impl.inRange(n, norm) ? RealScalar(norm) : l1NormPerColumn();
   }
 
   template <typename Xpr>
@@ -365,14 +376,17 @@ class selfadjoint_l1norm {
     L1NormAccumulator norm = L1NormAccumulator(0);
     const Index n = m_matrix.rows();
     for (Index col = 0; col < n; ++col) {
+      constexpr Index skip = NumTraits<Scalar>::IsComplex ? 1 : 0;
+      const Index begin = col + skip;
       L1NormAccumulator abs_col_sum;
       EIGEN_IF_CONSTEXPR (UpLo == Lower) {
-        abs_col_sum = absSum(m_matrix.template block<Dynamic, 1>(col, col, n - col, 1)) +
+        abs_col_sum = absSum(m_matrix.template block<Dynamic, 1>(begin, col, n - begin, 1)) +
                       absSum(m_matrix.template block<1, Dynamic>(col, 0, 1, col));
       } else {
         abs_col_sum = absSum(m_matrix.template block<Dynamic, 1>(0, col, col, 1)) +
-                      absSum(m_matrix.template block<1, Dynamic>(col, col, 1, n - col));
+                      absSum(m_matrix.template block<1, Dynamic>(col, begin, 1, n - begin));
       }
+      EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) abs_col_sum += diagonalAbs(m_matrix.coeff(col, col));
       norm = maxColumnSum(norm, abs_col_sum);
     }
     return RealScalar(norm);

@@ -21,5 +21,5 @@
 
 float EIGEN_BLAS_FUNC_NAME(dsdot)(EIGEN_BLAS_INT* n, float* alpha, float* x, EIGEN_BLAS_INT* incx, float* y,
                                   EIGEN_BLAS_INT* incy) {
-  return double(*alpha) + BLASFUNC(dsdot)(n, x, incx, y, incy);
+  return static_cast<float>(double(*alpha) + BLASFUNC(dsdot)(n, x, incx, y, incy));
 }

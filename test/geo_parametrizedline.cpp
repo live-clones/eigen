@@ -66,7 +66,7 @@ void parametrizedline(const LineType &_line) {
   VERIFY_IS_APPROX(l0.intersectionPoint(hp), pi);
 
   // transform
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     MatrixType rot = MatrixType::Random(dim, dim).householderQr().householderQ();
     DiagonalMatrix<Scalar, LineType::AmbientDimAtCompileTime> scaling(VectorType::Random());
     Translation<Scalar, LineType::AmbientDimAtCompileTime> translation(VectorType::Random());

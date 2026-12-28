@@ -324,13 +324,15 @@ EIGEN_STRONG_INLINE void pstoreu<Eigen::half>(Eigen::half* to, const Packet1Xh& 
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet1Xh pgather<Eigen::half, Packet1Xh>(const Eigen::half* from, Index stride) {
-  return __riscv_vlse16_v_f16m1(reinterpret_cast<const _Float16*>(from), stride * sizeof(Eigen::half),
+  return __riscv_vlse16_v_f16m1(reinterpret_cast<const _Float16*>(from),
+                                stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)),
                                 unpacket_traits<Packet1Xh>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<Eigen::half, Packet1Xh>(Eigen::half* to, const Packet1Xh& from, Index stride) {
-  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * sizeof(Eigen::half), from, unpacket_traits<Packet1Xh>::size);
+  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)), from,
+                 unpacket_traits<Packet1Xh>::size);
 }
 
 template <>
@@ -438,7 +440,7 @@ EIGEN_STRONG_INLINE Eigen::half predux_max<Packet1Xh>(const Packet1Xh& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet1Xh, N>& kernel) {
-  Eigen::half buffer[unpacket_traits<Packet1Xh>::size * N];
+  Eigen::half buffer[static_cast<std::size_t>(unpacket_traits<Packet1Xh>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -707,13 +709,15 @@ EIGEN_STRONG_INLINE void pstoreu<Eigen::half>(Eigen::half* to, const Packet2Xh& 
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet2Xh pgather<Eigen::half, Packet2Xh>(const Eigen::half* from, Index stride) {
-  return __riscv_vlse16_v_f16m2(reinterpret_cast<const _Float16*>(from), stride * sizeof(Eigen::half),
+  return __riscv_vlse16_v_f16m2(reinterpret_cast<const _Float16*>(from),
+                                stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)),
                                 unpacket_traits<Packet2Xh>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<Eigen::half, Packet2Xh>(Eigen::half* to, const Packet2Xh& from, Index stride) {
-  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * sizeof(Eigen::half), from, unpacket_traits<Packet2Xh>::size);
+  __riscv_vsse16(reinterpret_cast<_Float16*>(to), stride * static_cast<std::ptrdiff_t>(sizeof(Eigen::half)), from,
+                 unpacket_traits<Packet2Xh>::size);
 }
 
 template <>
@@ -796,7 +800,7 @@ EIGEN_STRONG_INLINE Eigen::half predux_max<Packet2Xh>(const Packet2Xh& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet2Xh, N>& kernel) {
-  Eigen::half buffer[unpacket_traits<Packet2Xh>::size * N];
+  Eigen::half buffer[static_cast<std::size_t>(unpacket_traits<Packet2Xh>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -924,6 +928,81 @@ template <>
 EIGEN_STRONG_INLINE Packet2Xs pcast<Packet1Xh, Packet2Xs>(const Packet1Xh& a, const Packet1Xh& b) {
   return __riscv_vcreate_v_i16m1_i16m2(__riscv_vfcvt_rtz_x_f_v_i16m1(a, unpacket_traits<Packet1Xh>::size),
                                        __riscv_vfcvt_rtz_x_f_v_i16m1(b, unpacket_traits<Packet1Xh>::size));
+}
+
+template <>
+struct type_casting_traits<Eigen::half, float> : vectorized_type_casting_traits<Eigen::half, float> {};
+
+template <>
+struct type_casting_traits<float, Eigen::half> : vectorized_type_casting_traits<float, Eigen::half> {};
+
+// Casts to fewer coefficients discard the upper part of the input.
+template <>
+EIGEN_STRONG_INLINE Packet1Xf pcast<Packet1Xh, Packet1Xf>(const Packet1Xh& a) {
+  return __riscv_vfwcvt_f_f_v_f32m1(__riscv_vlmul_trunc_v_f16m1_f16mf2(a), unpacket_traits<Packet1Xf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xf pcast<Packet2Xh, Packet1Xf>(const Packet2Xh& a) {
+  return __riscv_vfwcvt_f_f_v_f32m1(__riscv_vlmul_trunc_v_f16m2_f16mf2(a), unpacket_traits<Packet1Xf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xf pcast<Packet1Xh, Packet2Xf>(const Packet1Xh& a) {
+  return half2float(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xf pcast<Packet2Xh, Packet2Xf>(const Packet2Xh& a) {
+  return __riscv_vfwcvt_f_f_v_f32m2(__riscv_vlmul_trunc_v_f16m2_f16m1(a), unpacket_traits<Packet2Xf>::size);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4Xf pcast<Packet2Xh, Packet4Xf>(const Packet2Xh& a) {
+  return half2float(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xh pcast<Packet1Xf, Packet1Xh>(const Packet1Xf& a, const Packet1Xf& b) {
+  return float2half(Packet2Xf(__riscv_vcreate_v_f32m1_f32m2(a, b)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xh pcast<Packet2Xf, Packet1Xh>(const Packet2Xf& a) {
+  return float2half(a);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xh pcast<Packet2Xf, Packet2Xh>(const Packet2Xf& a, const Packet2Xf& b) {
+  return float2half(Packet4Xf(__riscv_vcreate_v_f32m2_f32m4(a, b)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xh pcast<Packet4Xf, Packet2Xh>(const Packet4Xf& a) {
+  return float2half(a);
+}
+
+// A cast to float reads a segment of a packet if no packet type has the size of the packet of floats.
+template <>
+EIGEN_STRONG_INLINE Packet1Xh ploaduSegment<Packet1Xh>(const Eigen::half* from, Index begin, Index count) {
+  eigen_assert(begin >= 0 && count >= 0 && begin + count <= unpacket_traits<Packet1Xh>::size);
+  const size_t offset = static_cast<size_t>(begin);
+  const size_t vl = static_cast<size_t>(count);
+  const Packet1Xh zero = __riscv_vfmv_v_f_f16m1(static_cast<_Float16>(0), unpacket_traits<Packet1Xh>::size);
+  const _Float16* data = reinterpret_cast<const _Float16*>(from);
+  if (begin == 0 || count == 0) return __riscv_vle16_v_f16m1_tu(zero, data, vl);
+  return __riscv_vslideup_vx_f16m1_tu(zero, __riscv_vle16_v_f16m1(data + begin, vl), offset, offset + vl);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xh ploaduSegment<Packet2Xh>(const Eigen::half* from, Index begin, Index count) {
+  eigen_assert(begin >= 0 && count >= 0 && begin + count <= unpacket_traits<Packet2Xh>::size);
+  const size_t offset = static_cast<size_t>(begin);
+  const size_t vl = static_cast<size_t>(count);
+  const Packet2Xh zero = __riscv_vfmv_v_f_f16m2(static_cast<_Float16>(0), unpacket_traits<Packet2Xh>::size);
+  const _Float16* data = reinterpret_cast<const _Float16*>(from);
+  if (begin == 0 || count == 0) return __riscv_vle16_v_f16m2_tu(zero, data, vl);
+  return __riscv_vslideup_vx_f16m2_tu(zero, __riscv_vle16_v_f16m2(data + begin, vl), offset, offset + vl);
 }
 
 }  // namespace internal

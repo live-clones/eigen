@@ -969,7 +969,7 @@ void test_circulant_svd(Index n) {
   // with the wrong right one. Runs of exactly equal values must therefore all be
   // even, apart from those self-conjugate moduli (fewer runs are odd when a
   // modulus coincidentally repeats).
-  if (!NumTraits<Scalar>::IsComplex) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsComplex) {
     Index odd = 0;
     for (Index t = 0; t < n;) {
       Index run = t;
@@ -1861,14 +1861,14 @@ EIGEN_DECLARE_TEST(structured_matrices) {
     CALL_SUBTEST_13(test_levinson_lookahead<>());
     CALL_SUBTEST_13(test_levinson_fixed<>());
     CALL_SUBTEST_13(test_levinson_singular<>());
-    CALL_SUBTEST_13(test_levinson_breakdown<double>());
-    CALL_SUBTEST_13(test_levinson_breakdown<std::complex<double>>());
-    CALL_SUBTEST_13(test_levinson_finite_overflow<double>());
-    CALL_SUBTEST_13(test_levinson_finite_overflow<float>());
-    CALL_SUBTEST_13(test_levinson_finite_overflow<std::complex<double>>());
-    CALL_SUBTEST_13(test_levinson_ill_conditioned<>());
-    CALL_SUBTEST_13((test_levinson_solve_in_expression<double>(1)));
-    CALL_SUBTEST_13((test_levinson_solve_in_expression<double>(24)));
+    CALL_SUBTEST_24(test_levinson_breakdown<double>());
+    CALL_SUBTEST_24(test_levinson_breakdown<std::complex<double>>());
+    CALL_SUBTEST_26(test_levinson_finite_overflow<double>());
+    CALL_SUBTEST_26(test_levinson_finite_overflow<float>());
+    CALL_SUBTEST_27(test_levinson_finite_overflow<std::complex<double>>());
+    CALL_SUBTEST_25(test_levinson_ill_conditioned<>());
+    CALL_SUBTEST_25((test_levinson_solve_in_expression<double>(1)));
+    CALL_SUBTEST_25((test_levinson_solve_in_expression<double>(24)));
     CALL_SUBTEST_14((test_levinson_wellcond<std::complex<float>>(24)));
 
     // Hankel: products across dispatch tiers, transposition family (validating the

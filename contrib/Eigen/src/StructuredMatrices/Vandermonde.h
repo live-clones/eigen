@@ -515,7 +515,7 @@ class BjorckPereyra : public SolverBase<BjorckPereyra<Scalar_>> {
         for (Index i = 0; i < n; ++i) w[m_order[static_cast<std::size_t>(i)]] = permuted[i];
       }
     }
-    if (Conjugate) dst = dst.conjugate().eval();
+    EIGEN_IF_CONSTEXPR (Conjugate) dst = dst.conjugate().eval();
   }
 #endif
 

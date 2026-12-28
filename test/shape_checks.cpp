@@ -54,9 +54,77 @@ void rank_update_shape_checks() {
   VERIFY_IS_EQUAL(Matrix2d(updated.selfadjointView<Lower>()), (b * b.transpose()).eval());
   MatrixXd wrong = MatrixXd::Ones(3, 2);
   VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(wrong));
+  // A row vector of matching size stands for a column.
+  const RowVector2d row(1, 2);
+  updated.setZero();
+  updated.selfadjointView<Lower>().rankUpdate(row);
+  VERIFY_IS_EQUAL(Matrix2d(updated.selfadjointView<Lower>()), (row.transpose() * row).eval());
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(VectorXd::Ones(3)));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Upper>().rankUpdate(RowVectorXd::Ones(3)));
 #ifdef EIGEN_NO_STATIC_ASSERT
   Matrix<double, 3, 2> fixed_wrong = wrong;
   VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(fixed_wrong));
+#endif
+}
+
+// The update of a 1x1 matrix by a row vector u is u u^* (issue 3439).
+template <typename Scalar, int Size>
+void rank_update_of_1x1_by_row_vector() {
+  using MatrixType = Matrix<Scalar, Size, Size>;
+  const Matrix<Scalar, 1, Dynamic> u = Matrix<Scalar, 1, Dynamic>::Random(30);
+  const Scalar alpha = internal::random<Scalar>();
+  const MatrixType initial = MatrixType::Random(1, 1);
+  MatrixType updated = initial;
+  updated.template selfadjointView<Lower>().rankUpdate(u, alpha);
+  VERIFY_IS_APPROX(updated, (initial + alpha * u * u.adjoint()).eval());
+  updated = initial;
+  updated.template selfadjointView<Upper>().rankUpdate(Scalar(2) * u.conjugate(), alpha);
+  VERIFY_IS_APPROX(updated, (initial + Scalar(4) * alpha * u * u.adjoint()).eval());
+  VERIFY_RAISES_ASSERT(updated.template selfadjointView<Lower>().rankUpdate(u.transpose()));
+}
+
+// |u|^2 alone overflows or underflows here, and so does the square of the scalar factor 1 / value.
+template <typename Scalar, int Size>
+void rank_update_of_1x1_by_extreme_coefficient() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  const RealScalar large = std::ldexp(RealScalar(1), std::numeric_limits<RealScalar>::max_exponent - 4);
+  for (RealScalar value : {large, RealScalar(1) / large}) {
+    const Matrix<Scalar, 1, Size> u = Matrix<Scalar, 1, Size>::Constant(1, 1, Scalar(value));
+    Matrix<Scalar, Size, Size> updated = Matrix<Scalar, Size, Size>::Zero(1, 1);
+    const Scalar inverse(RealScalar(1) / value);
+    updated.template selfadjointView<Lower>().rankUpdate(u, inverse);
+    VERIFY_IS_EQUAL(updated(0, 0), Scalar(value));
+    updated.setZero();
+    updated.template selfadjointView<Lower>().rankUpdate(u.transpose(), inverse);
+    VERIFY_IS_EQUAL(updated(0, 0), Scalar(value));
+    updated.setZero();
+    updated.template selfadjointView<Upper>().rankUpdate(inverse * u);
+    VERIFY_IS_EQUAL(updated(0, 0), Scalar(1));
+    updated.setZero();
+    updated.template selfadjointView<Upper>().rankUpdate(inverse * u.transpose());
+    VERIFY_IS_EQUAL(updated(0, 0), Scalar(1));
+  }
+}
+
+void rank_2_update_shape_checks() {
+  MatrixXd updated = MatrixXd::Zero(4, 4);
+  const VectorXd u = VectorXd::LinSpaced(4, 1, 4), v = VectorXd::LinSpaced(4, 2, 8), longer = VectorXd::Ones(5);
+  updated.selfadjointView<Lower>().rankUpdate(u, v);
+  VERIFY_IS_EQUAL(MatrixXd(updated.selfadjointView<Lower>()), (u * v.transpose() + v * u.transpose()).eval());
+  // square has as many coefficients as a valid vector.
+  const MatrixXd tall = MatrixXd::Ones(4, 3), square = MatrixXd::Ones(2, 2);
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(tall, tall));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(tall, v));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Upper>().rankUpdate(u, tall));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Upper>().rankUpdate(square, v));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(u, longer));
+  VERIFY_RAISES_ASSERT(updated.selfadjointView<Lower>().rankUpdate(u.head(3), v));
+#ifdef EIGEN_NO_STATIC_ASSERT
+  Matrix4d fixed = Matrix4d::Zero();
+  const Vector3d fixed_short = Vector3d::Ones();
+  const Matrix2d fixed_square = Matrix2d::Ones();
+  VERIFY_RAISES_ASSERT(fixed.selfadjointView<Lower>().rankUpdate(fixed_short, v));
+  VERIFY_RAISES_ASSERT(fixed.selfadjointView<Lower>().rankUpdate(u, fixed_square));
 #endif
 }
 
@@ -93,6 +161,13 @@ void product_shape_checks() {
   transpose_shape_checks();
   product_coefficient_shape_checks();
   rank_update_shape_checks();
+  rank_update_of_1x1_by_row_vector<double, Dynamic>();
+  rank_update_of_1x1_by_row_vector<std::complex<float>, Dynamic>();
+  rank_update_of_1x1_by_row_vector<double, 1>();
+  rank_update_of_1x1_by_extreme_coefficient<double, Dynamic>();
+  rank_update_of_1x1_by_extreme_coefficient<std::complex<float>, Dynamic>();
+  rank_update_of_1x1_by_extreme_coefficient<double, 1>();
+  rank_2_update_shape_checks();
   ShapeProbe<2, 2> a, b;
   const auto product = a * b;
   EIGEN_UNUSED_VARIABLE(product);

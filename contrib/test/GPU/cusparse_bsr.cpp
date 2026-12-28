@@ -214,7 +214,7 @@ void test_bsr_pattern_rewrite(Index n) {
   // RowMajor: inner index = block column, shift it. ColMajor: inner index =
   // block row; shifting the *outer* boundaries instead moves block i to
   // column i + 1, so both orders end at the same pattern.
-  if (Options & RowMajor) {
+  EIGEN_IF_CONSTEXPR (Options & RowMajor) {
     for (Index k = 0; k < A.nonZeroBlocks(); ++k) A.innerIndexPtr()[k] += 1;
   } else {
     for (Index j = n; j >= 1; --j) A.outerIndexPtr()[j] = A.outerIndexPtr()[j - 1];

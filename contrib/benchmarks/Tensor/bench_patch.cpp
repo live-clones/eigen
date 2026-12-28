@@ -28,16 +28,17 @@ static bool ValidateAgainstCoeff(benchmark::State& state, const ResultTensor& re
 }
 
 // --- Generic sliding-window patches on a 2D tensor ---
+template <int Layout>
 static void BM_Patch2D(benchmark::State& state) {
   const Index N = state.range(0);
   const Index K = state.range(1);
 
-  Tensor<Scalar, 2> input(N, N);
+  Tensor<Scalar, 2, Layout> input(N, N);
   input.setRandom();
   Eigen::array<Index, 2> patch_dims = {K, K};
   const auto patches = input.extract_patches(patch_dims);
 
-  Tensor<Scalar, 3> result;
+  Tensor<Scalar, 3, Layout> result;
   for (auto _ : state) {
     result = patches;
     benchmark::DoNotOptimize(result.data());
@@ -113,7 +114,8 @@ static void BM_VolumePatch_Same(benchmark::State& state) {
 #define VOLUME_SIZES ->ArgsProduct({{4, 16}, {32}, {3}})
 // clang-format on
 
-BENCHMARK(BM_Patch2D) PATCH2D_SIZES;
+BENCHMARK_TEMPLATE(BM_Patch2D, ColMajor)->Args({3, 2}) PATCH2D_SIZES;
+BENCHMARK_TEMPLATE(BM_Patch2D, RowMajor)->Args({3, 2});
 BENCHMARK(BM_Patch3D) PATCH3D_SIZES;
 BENCHMARK(BM_VolumePatch_Valid) VOLUME_SIZES;
 BENCHMARK(BM_VolumePatch_Same) VOLUME_SIZES;

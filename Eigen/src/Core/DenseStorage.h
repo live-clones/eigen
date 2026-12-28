@@ -53,7 +53,7 @@ namespace internal {
 template <typename T, int Size, int MatrixOrArrayOptions,
           int Alignment = (MatrixOrArrayOptions & DontAlign) ? 0 : compute_default_alignment<T, Size>::value>
 struct plain_array {
-  EIGEN_ALIGN_TO_BOUNDARY(Alignment) T array[Size];
+  EIGEN_ALIGN_TO_BOUNDARY(Alignment) T array[static_cast<std::size_t>(Size)];
 #if defined(EIGEN_NO_DEBUG) || defined(EIGEN_TESTING_PLAINOBJECT_CTOR)
   EIGEN_DEVICE_FUNC constexpr plain_array() = default;
 #else
@@ -67,7 +67,7 @@ struct plain_array {
 template <typename T, int Size, int MatrixOrArrayOptions>
 struct plain_array<T, Size, MatrixOrArrayOptions, 0> {
   // on some 32-bit platforms, stack-allocated arrays are aligned to 4 bytes, not the preferred alignment of T
-  EIGEN_ALIGN_TO_BOUNDARY(alignof(T)) T array[Size];
+  EIGEN_ALIGN_TO_BOUNDARY(alignof(T)) T array[static_cast<std::size_t>(Size)];
 #if defined(EIGEN_NO_DEBUG) || defined(EIGEN_TESTING_PLAINOBJECT_CTOR)
   EIGEN_DEVICE_FUNC constexpr plain_array() = default;
 #else

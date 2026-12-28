@@ -199,6 +199,83 @@ static void BM_PerColBroadcastSubExp(benchmark::State& state) {
   state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Scalar) * 2);
 }
 
+// Broadcast of one row feeding a transcendental: out = exp(m - v replicated down the columns). For a column-major 1-row
+// matrix v, the inner axis is replicated. For a row vector v, which is row-major, it is not, and the column-major m
+// keeps the difference scalar: that is the control.
+template <typename Vec>
+static void BM_RowBroadcastSubExp(benchmark::State& state) {
+  using Scalar = typename Vec::Scalar;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
+  const Index rows = state.range(0);
+  const Index cols = state.range(1);
+  Mat m = Mat::Random(rows, cols);
+  Vec v = Vec::Random(1, cols);
+  Mat out = (m - v.colwise().replicate(rows)).array().exp();
+  for (Index j = 0; j < cols; ++j) {
+    for (Index i = 0; i < rows; ++i) {
+      const Scalar expected = numext::exp(m(i, j) - v(0, j));
+      if (!(numext::abs(out(i, j) - expected) <= Scalar(16) * NumTraits<Scalar>::epsilon() * numext::abs(expected))) {
+        state.SkipWithError("row broadcast sub-exp differs from reference");
+        return;
+      }
+    }
+  }
+  for (auto _ : state) {
+    out = (m - v.colwise().replicate(rows)).array().exp();
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Scalar) * 2);
+}
+
+// Inner-axis replication of a run-time sized tile: a broadcast (1), packets that mostly wrap around (3, 4, 7) and
+// packets that are slices of the tile (16, 32). A tile of a compile-time size is assigned copy by copy.
+template <typename Tile>
+static void BM_InnerReplicate(benchmark::State& state) {
+  using Scalar = typename Tile::Scalar;
+  const Index tile = state.range(0);
+  const Index reps = (4096 + tile - 1) / tile;
+  const Index total = tile * reps;
+  Tile tile_arr = Tile::Random(tile);
+  Array<Scalar, Dynamic, 1> out = tile_arr.replicate(reps, 1);
+  for (Index i = 0; i < total; ++i) {
+    if (out(i) != tile_arr(i % tile)) {
+      state.SkipWithError("inner replicate differs from elementwise reference");
+      return;
+    }
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(tile_arr.data());
+    out = tile_arr.replicate(reps, 1);
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetBytesProcessed(state.iterations() * total * sizeof(Scalar));
+}
+
+// Four copies of a compile-time sized tile. The assignment is unrolled for small results, and it goes copy by copy for
+// larger vectors.
+template <typename Scalar, int Rows, int Cols>
+static void BM_InnerReplicateFixed(benchmark::State& state) {
+  Matrix<Scalar, Rows, Cols, ColMajor> tile = Matrix<Scalar, Rows, Cols, ColMajor>::Random();
+  Matrix<Scalar, 4 * Rows, Cols, ColMajor> out = tile.template replicate<4, 1>();
+  for (Index j = 0; j < Cols; ++j) {
+    for (Index i = 0; i < 4 * Rows; ++i) {
+      if (out(i, j) != tile(i % Rows, j)) {
+        state.SkipWithError("fixed-size inner replicate differs from elementwise reference");
+        return;
+      }
+    }
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(tile.data());
+    out = tile.template replicate<4, 1>();
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetBytesProcessed(state.iterations() * 4 * Rows * Cols * sizeof(Scalar));
+}
+
 // --- Size configurations ---
 // clang-format off
 // Square matrices; tall-thin (many rows, few cols); short-wide (few rows, many cols).
@@ -219,6 +296,19 @@ BENCHMARK(BM_ColwiseBroadcastAdd<float>) BROADCAST_SIZES ->Name("ColwiseBroadcas
 BENCHMARK(BM_RowwiseBroadcastMul<float>) BROADCAST_SIZES ->Name("RowwiseBroadcastMul_float");
 BENCHMARK(BM_ColwiseBroadcastSubExp<float>) BROADCAST_SIZES ->Name("ColwiseBroadcastSubExp_float");
 BENCHMARK(BM_PerColBroadcastSubExp<float>) BROADCAST_SIZES ->Name("PerColBroadcastSubExp_float");
+BENCHMARK(BM_RowBroadcastSubExp<Matrix<float, 1, Dynamic>>) BROADCAST_SIZES ->Name("RowwiseBroadcastSubExp_float");
+BENCHMARK(BM_RowBroadcastSubExp<Matrix<float, Dynamic, Dynamic, ColMajor>>) BROADCAST_SIZES ->Name("InnerBroadcastSubExp_float");
+BENCHMARK(BM_InnerReplicate<Array<float, Dynamic, 1>>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 3, 1>>) ->Arg(3) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 4, 1>>) ->Arg(4) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 7, 1>>) ->Arg(7) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicate<Array<float, 16, 1>>) ->Arg(16) ->Name("InnerReplicateTile_float");
+BENCHMARK(BM_InnerReplicateFixed<float, 3, 1>) ->Name("InnerReplicateFixed_float_3x1");
+BENCHMARK(BM_InnerReplicateFixed<float, 4, 1>) ->Name("InnerReplicateFixed_float_4x1");
+BENCHMARK(BM_InnerReplicateFixed<float, 2, 8>) ->Name("InnerReplicateFixed_float_2x8");
+BENCHMARK(BM_InnerReplicateFixed<float, 8, 1>) ->Name("InnerReplicateFixed_float_8x1");
+BENCHMARK(BM_InnerReplicateFixed<float, 16, 1>) ->Name("InnerReplicateFixed_float_16x1");
+BENCHMARK(BM_InnerReplicateFixed<float, 32, 1>) ->Name("InnerReplicateFixed_float_32x1");
 
 // --- Register: double ---
 BENCHMARK(BM_ColwiseSum<double>) BROADCAST_SIZES ->Name("ColwiseSum_double");
@@ -233,6 +323,19 @@ BENCHMARK(BM_ColwiseBroadcastAdd<double>) BROADCAST_SIZES ->Name("ColwiseBroadca
 BENCHMARK(BM_RowwiseBroadcastMul<double>) BROADCAST_SIZES ->Name("RowwiseBroadcastMul_double");
 BENCHMARK(BM_ColwiseBroadcastSubExp<double>) BROADCAST_SIZES ->Name("ColwiseBroadcastSubExp_double");
 BENCHMARK(BM_PerColBroadcastSubExp<double>) BROADCAST_SIZES ->Name("PerColBroadcastSubExp_double");
+BENCHMARK(BM_RowBroadcastSubExp<Matrix<double, 1, Dynamic>>) BROADCAST_SIZES ->Name("RowwiseBroadcastSubExp_double");
+BENCHMARK(BM_RowBroadcastSubExp<Matrix<double, Dynamic, Dynamic, ColMajor>>) BROADCAST_SIZES ->Name("InnerBroadcastSubExp_double");
+BENCHMARK(BM_InnerReplicate<Array<double, Dynamic, 1>>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 3, 1>>) ->Arg(3) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 4, 1>>) ->Arg(4) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 7, 1>>) ->Arg(7) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicate<Array<double, 16, 1>>) ->Arg(16) ->Name("InnerReplicateTile_double");
+BENCHMARK(BM_InnerReplicateFixed<double, 3, 1>) ->Name("InnerReplicateFixed_double_3x1");
+BENCHMARK(BM_InnerReplicateFixed<double, 4, 1>) ->Name("InnerReplicateFixed_double_4x1");
+BENCHMARK(BM_InnerReplicateFixed<double, 2, 8>) ->Name("InnerReplicateFixed_double_2x8");
+BENCHMARK(BM_InnerReplicateFixed<double, 8, 1>) ->Name("InnerReplicateFixed_double_8x1");
+BENCHMARK(BM_InnerReplicateFixed<double, 16, 1>) ->Name("InnerReplicateFixed_double_16x1");
+BENCHMARK(BM_InnerReplicateFixed<double, 32, 1>) ->Name("InnerReplicateFixed_double_32x1");
 
 #undef BROADCAST_SIZES
 // clang-format on

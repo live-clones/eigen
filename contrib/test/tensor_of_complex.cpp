@@ -18,13 +18,13 @@ static void test_additions() {
   Tensor<std::complex<float>, 1> data1(3);
   Tensor<std::complex<float>, 1> data2(3);
   for (int i = 0; i < 3; ++i) {
-    data1(i) = std::complex<float>(i, -i);
-    data2(i) = std::complex<float>(i, 7 * i);
+    data1(i) = std::complex<float>(static_cast<float>(i), static_cast<float>(-i));
+    data2(i) = std::complex<float>(static_cast<float>(i), static_cast<float>(7 * i));
   }
 
   Tensor<std::complex<float>, 1> sum = data1 + data2;
   for (int i = 0; i < 3; ++i) {
-    VERIFY_IS_EQUAL(sum(i), std::complex<float>(2 * i, 6 * i));
+    VERIFY_IS_EQUAL(sum(i), std::complex<float>(static_cast<float>(2 * i), static_cast<float>(6 * i)));
   }
 }
 
@@ -82,10 +82,11 @@ static void test_contractions() {
   t_left.setRandom();
   t_right.setRandom();
 
-  using MapXcf = Map<Matrix<std::complex<float>, Dynamic, Dynamic>>;
+  using MatrixXcfColMajor = Matrix<std::complex<float>, Dynamic, Dynamic, ColMajor>;  // the order of the tensors
+  using MapXcf = Map<MatrixXcfColMajor>;
   MapXcf m_left(t_left.data(), 1500, 248);
   MapXcf m_right(t_right.data(), 248, 1400);
-  Matrix<std::complex<float>, Dynamic, Dynamic> m_result(1500, 1400);
+  MatrixXcfColMajor m_result(1500, 1400);
 
   // This contraction should be equivalent to a regular matrix multiplication
   using DimPair = Tensor<float, 1>::DimensionPair;

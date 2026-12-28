@@ -128,45 +128,47 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
 
   RhsType rhs = RhsType::Random(rows, internal::random<Index>(1, cols));
 
-  if (std::is_same<RealScalar, double>::value)
+  EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, double>::value)
     svd.setThreshold(RealScalar(1e-8));
-  else if (std::is_same<RealScalar, float>::value)
+  else EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value)
     svd.setThreshold(RealScalar(2e-4));
 
   SolutionType x = svd.solve(rhs);
 
-  RealScalar residual = (m * x - rhs).norm();
+  const RhsType r = m * x - rhs;
+  RealScalar residual = r.norm();
   RealScalar rhs_norm = rhs.norm();
   if (!test_isMuchSmallerThan(residual, rhs.norm())) {
     // ^^^ If the residual is very small, then we have an exact solution, so we are already good.
 
     // evaluate normal equation which works also for least-squares solutions
     if (std::is_same<RealScalar, double>::value || svd.rank() == m.diagonal().size()) {
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
+      EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) ++g_test_level;
 
       VERIFY(svd_check_normal_equation(m, svd, rhs, x));
 
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
+      EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) --g_test_level;
     }
 
-    // Check that there is no significantly better solution in the neighborhood of x
+    // Check that there is no significantly better solution in the neighborhood of x. With y equal to x except for
+    // y.row(k) = (1 + delta) * x.row(k), m * y - rhs = r + m.col(k) * (delta * x.row(k)): a rank-one update of r
+    // per neighbor instead of a product.
+    RhsType r_y(r.rows(), r.cols());
+    Matrix<Scalar, 1, Dynamic> dx(x.cols());
+    const RealScalar deltas[] = {2 * NumTraits<RealScalar>::epsilon(), -2 * NumTraits<RealScalar>::epsilon()};
     for (Index k = 0; k < x.rows(); ++k) {
       using std::abs;
 
-      SolutionType y(x);
-      y.row(k) = (RealScalar(1) + 2 * NumTraits<RealScalar>::epsilon()) * x.row(k);
-      RealScalar residual_y = (m * y - rhs).norm();
-      VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
-      VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
-
-      y.row(k) = (RealScalar(1) - 2 * NumTraits<RealScalar>::epsilon()) * x.row(k);
-      residual_y = (m * y - rhs).norm();
-      VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
-      VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
+      for (const RealScalar& delta : deltas) {
+        dx = delta * x.row(k);
+        r_y = r;
+        r_y.noalias() += m.col(k) * dx;
+        RealScalar residual_y = r_y.norm();
+        VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
+        EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) ++g_test_level;
+        VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
+        EIGEN_IF_CONSTEXPR (std::is_same<RealScalar, float>::value) --g_test_level;
+      }
     }
   }
   svd.setThreshold(Default);
@@ -324,7 +326,7 @@ void svd_test_solvers(const MatrixType& m, const SolverType& solver) {
   rows = m.rows();
   cols = m.cols();
 
-  if (MatrixType::ColsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::ColsAtCompileTime == Dynamic) {
     cols2 = internal::random<int>(2, EIGEN_TEST_MAX_SIZE);
   } else {
     cols2 = cols;
@@ -473,9 +475,30 @@ void svd_check_flushed_subnormal(const SvdType& svd, const SvdType& scaled, cons
   svd_check_scaled_residual(m, svd, k);
 }
 
+// svd decomposed the finite matrix m. The reference is the decomposition of m 2^-8, whose singular values are finite.
+template <typename SvdType, typename MatrixType>
+void svd_check_overflow_status(const SvdType& svd, const MatrixType& m, bool overflows) {
+  using RealScalar = typename MatrixType::RealScalar;
+  VERIFY_IS_EQUAL(svd.info(), overflows ? NumericalIssue : Success);
+  VERIFY_IS_EQUAL(svd.singularValues().allFinite(), !overflows);
+  const RealScalar down = numext::ldexp(RealScalar(1), -8);
+  const MatrixType scaledInput = m * down;
+  const SvdType scaled(scaledInput);
+  VERIFY_IS_EQUAL(scaled.info(), Success);
+  // O(n eps) rounding in the unitary transformations; stableNorm, since the squared coefficients overflow.
+  const RealScalar tolerance = RealScalar(64 * numext::maxi(m.rows(), m.cols())) * NumTraits<RealScalar>::epsilon();
+  const auto& sigma = scaled.singularValues();
+  verify_values_match_scaled(svd.singularValues(), sigma, down, tolerance);
+  if (!svd.computeU()) return;
+  const Index k = sigma.size();
+  VERIFY((svd.matrixU().leftCols(k) * sigma.asDiagonal() * svd.matrixV().leftCols(k).adjoint() - scaledInput)
+             .stableNorm() <= tolerance * sigma(0));
+  VERIFY(svd.matrixU().isUnitary(tolerance));
+  VERIFY(svd.matrixV().isUnitary(tolerance));
+}
+
 // A finite complex coefficient whose modulus overflows made the input scale infinite, and the SVD reported
-// InvalidInput. sigma_0 >= |m(0, 1)| > highest overflows, so U and V are checked against the finite singular values of
-// m 2^-8, which runs the same iteration on work matrices a power of two apart.
+// InvalidInput. sigma_0 >= |m(0, 1)| > highest overflows.
 template <typename MatrixType>
 void svd_overflowing_modulus(Index size) {
   using Scalar = typename MatrixType::Scalar;
@@ -483,20 +506,35 @@ void svd_overflowing_modulus(Index size) {
   const RealScalar big = RealScalar(0.9) * NumTraits<RealScalar>::highest();
   MatrixType m = MatrixType::Random(size, size) * Scalar(numext::ldexp(big, -10));
   m(0, 1) = Scalar(big, big);
-  const RealScalar down = numext::ldexp(RealScalar(1), -8);
-  const MatrixType scaledInput = m * down;
-  SVD_STATIC_OPTIONS(MatrixType, ComputeThinU | ComputeThinV) svd(m), scaled(scaledInput);
-  VERIFY_IS_EQUAL(svd.info(), Success);
-  VERIFY_IS_EQUAL(scaled.info(), Success);
-  // O(n eps) rounding in the unitary transformations; stableNorm, since the squared coefficients overflow.
-  const RealScalar tolerance = RealScalar(64 * size) * NumTraits<RealScalar>::epsilon();
-  const auto& sigma = scaled.singularValues();
-  VERIFY(!(numext::isfinite)(svd.singularValues()(0)));
-  verify_values_match_scaled(svd.singularValues(), sigma, down, tolerance);
-  VERIFY((svd.matrixU() * sigma.asDiagonal() * svd.matrixV().adjoint() - scaledInput).stableNorm() <=
-         tolerance * sigma(0));
-  VERIFY(svd.matrixU().isUnitary(tolerance));
-  VERIFY(svd.matrixV().isUnitary(tolerance));
+  const SVD_STATIC_OPTIONS(MatrixType, ComputeThinU | ComputeThinV) svd(m);
+  svd_check_overflow_status(svd, m, true);
+}
+
+// The leading k x k block is 2 c h / (k + 1) times the upper triangular matrix of ones, h = highest(). Hence
+// c h <= sigma_0 < sqrt(2) c h (Rayleigh quotient of the vector of ones; Frobenius norm), and cond = O(k).
+template <typename MatrixType>
+void svd_overflow_status(Index rows, Index cols) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  const Index k = numext::mini(rows, cols);
+  // A unit phase that is exact in floating point.
+  const Scalar phase = NumTraits<Scalar>::IsComplex ? numext::sqrt(Scalar(-1)) : Scalar(1);
+  // The overflowing case comes first, so that no vectors of an earlier solver are left in its memory.
+  for (bool overflows : {true, false}) {
+    const RealScalar c = overflows ? RealScalar(1.2) : RealScalar(0.6);
+    MatrixType m = MatrixType::Zero(rows, cols);
+    m.topLeftCorner(k, k).template triangularView<Upper>().setConstant(
+        phase * (RealScalar(2) * c / RealScalar(k + 1) * NumTraits<RealScalar>::highest()));
+    SVD_STATIC_OPTIONS(MatrixType, ComputeThinU | ComputeThinV) svd(m);
+    const SVD_DEFAULT(MatrixType) valuesOnly(m);
+    svd_check_overflow_status(svd, m, overflows);
+    svd_check_overflow_status(valuesOnly, m, overflows);
+    // The status does not outlive the input that caused it.
+    VERIFY_IS_EQUAL(svd.compute(m * RealScalar(0.5)).info(), Success);
+    // Non-finite input stays InvalidInput next to coefficients near the limit.
+    m(rows - 1, cols - 1) = std::numeric_limits<RealScalar>::infinity();
+    VERIFY_IS_EQUAL(svd.compute(m).info(), InvalidInput);
+  }
 }
 
 // Regression test for bug 286: JacobiSVD loops indefinitely with some
@@ -605,6 +643,85 @@ void svd_allocation_failure(Index previousRows, Index previousCols, Index rows, 
   if (svd.computeV()) VERIFY_IS_APPROX(svd.matrixV(), expected.matrixV());
 }
 
+// A solver that has been moved from owns buffers of another object: empty ones, or, after a move assignment, the ones
+// of the destination, which can have any size. It must not take the "already allocated" shortcut: its next compute()
+// of the same shape has to size them again, like that of a new object.
+template <typename MatrixType, int Options>
+void svd_moved_from_recompute(Index rows, Index cols) {
+  using SvdType = SVD_STATIC_OPTIONS(MatrixType, Options);
+  // Fixed-size members copy on a move, and Eigen's fixed-size matrices do not declare their copy noexcept.
+  constexpr bool kDynamic = MatrixType::RowsAtCompileTime == Dynamic && MatrixType::ColsAtCompileTime == Dynamic;
+  static_assert(!kDynamic || std::is_nothrow_move_constructible<SvdType>::value,
+                "the move constructor must stay noexcept");
+  static_assert(!kDynamic || std::is_nothrow_move_assignable<SvdType>::value, "the move assignment must stay noexcept");
+  const MatrixType m = MatrixType::Random(rows, cols);
+  const SvdType expected(m);
+
+  // The result of the same algorithm on the same input: every coefficient of the unitaries is determined.
+  auto verify = [&](const SvdType& svd) {
+    VERIFY_IS_EQUAL(svd.info(), Success);
+    VERIFY_IS_EQUAL(svd.rows(), rows);
+    VERIFY_IS_EQUAL(svd.cols(), cols);
+    VERIFY_IS_EQUAL(svd.singularValues().size(), expected.singularValues().size());
+    VERIFY_IS_APPROX(svd.singularValues(), expected.singularValues());
+    if (svd.computeU()) {
+      VERIFY_IS_EQUAL(svd.matrixU().rows(), expected.matrixU().rows());
+      VERIFY_IS_EQUAL(svd.matrixU().cols(), expected.matrixU().cols());
+      VERIFY_IS_APPROX(svd.matrixU(), expected.matrixU());
+    }
+    if (svd.computeV()) {
+      VERIFY_IS_EQUAL(svd.matrixV().rows(), expected.matrixV().rows());
+      VERIFY_IS_EQUAL(svd.matrixV().cols(), expected.matrixV().cols());
+      VERIFY_IS_APPROX(svd.matrixV(), expected.matrixV());
+    }
+    if (svd.computeU() && svd.computeV()) {
+      const Index k = svd.singularValues().size();
+      VERIFY_IS_APPROX(
+          m, svd.matrixU().leftCols(k) * svd.singularValues().asDiagonal() * svd.matrixV().leftCols(k).adjoint());
+    }
+  };
+
+  // A shape of the same orientation that differs in every dynamic dimension.
+  const Index otherRows = MatrixType::RowsAtCompileTime == Dynamic ? rows + 3 : rows;
+  const Index otherCols = MatrixType::ColsAtCompileTime == Dynamic ? (rows == cols ? otherRows : cols + 2) : cols;
+  const MatrixType other = MatrixType::Random(otherRows, otherCols);
+
+  // NOLINTBEGIN(bugprone-use-after-move): the checks compute on the moved-from solvers on purpose.
+  // Move construction.
+  SvdType source(m);
+  SvdType constructed(std::move(source));
+  verify(constructed);
+  verify(source.compute(m));
+
+  // Move assignment into a destination that holds the decomposition of another shape: the source then holds buffers
+  // of that shape.
+  SvdType destination(other);
+  SvdType assigned(m);
+  destination = std::move(assigned);
+  verify(destination);
+  verify(assigned.compute(m));
+  verify(destination.compute(m));
+
+  // Move assignment into a destination that has not computed anything.
+  SvdType empty;
+  SvdType full(m);
+  empty = std::move(full);
+  verify(empty);
+  verify(full.compute(m));
+
+  // Moving from a solver that is preallocated for the shape but has not computed anything.
+  SvdType preallocated(rows, cols);
+  SvdType moved(std::move(preallocated));
+  verify(preallocated.compute(m));
+
+  // Self move assignment leaves a valid object.
+  SvdType selfMoved(m);
+  SvdType& alias = selfMoved;
+  selfMoved = std::move(alias);
+  verify(selfMoved.compute(m));
+  // NOLINTEND(bugprone-use-after-move)
+}
+
 template <typename MatrixType, int QRPreconditioner = 0>
 void svd_verify_assert_full_only(const MatrixType& m) {
   enum { RowsAtCompileTime = MatrixType::RowsAtCompileTime };
@@ -673,16 +790,16 @@ void svd_compute_checks(const MatrixType& m) {
 
   VERIFY(MatrixURowsAtCompileTime == RowsAtCompileTime);
   VERIFY(MatrixVRowsAtCompileTime == ColsAtCompileTime);
-  if (Options & ComputeThinU) VERIFY(MatrixUColsAtCompileTime == DiagAtCompileTime);
-  if (Options & ComputeFullU) VERIFY(MatrixUColsAtCompileTime == RowsAtCompileTime);
-  if (Options & ComputeThinV) VERIFY(MatrixVColsAtCompileTime == DiagAtCompileTime);
-  if (Options & ComputeFullV) VERIFY(MatrixVColsAtCompileTime == ColsAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeThinU) VERIFY(MatrixUColsAtCompileTime == DiagAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeFullU) VERIFY(MatrixUColsAtCompileTime == RowsAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeThinV) VERIFY(MatrixVColsAtCompileTime == DiagAtCompileTime);
+  EIGEN_IF_CONSTEXPR (Options & ComputeFullV) VERIFY(MatrixVColsAtCompileTime == ColsAtCompileTime);
 
-  if (Options & (ComputeThinU | ComputeFullU))
+  EIGEN_IF_CONSTEXPR (Options & (ComputeThinU | ComputeFullU))
     VERIFY(staticSvd.computeU());
   else
     VERIFY(!staticSvd.computeU());
-  if (Options & (ComputeThinV | ComputeFullV))
+  EIGEN_IF_CONSTEXPR (Options & (ComputeThinV | ComputeFullV))
     VERIFY(staticSvd.computeV());
   else
     VERIFY(!staticSvd.computeV());

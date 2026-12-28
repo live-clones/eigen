@@ -48,7 +48,7 @@ Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> randMatrixSpecialUnitary(int si
 }
 
 template <typename MatrixType>
-void run_test(unsigned dim, int num_elements) {
+void run_test(int dim, int num_elements) {
   using std::abs;
   using Scalar = typename internal::traits<MatrixType>::Scalar;
   using MatrixX = Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
@@ -61,7 +61,9 @@ void run_test(unsigned dim, int num_elements) {
   MatrixX R = randMatrixSpecialUnitary<Scalar>(dim);
   VectorX t = Scalar(50) * VectorX::Random(dim, 1);
 
-  MatrixX cR_t = MatrixX::Identity(dim + 1, dim + 1);
+  MatrixX cR_t(dim + 1, dim + 1);
+  cR_t.row(dim).setZero();
+  cR_t(dim, dim) = Scalar(1);
   cR_t.block(0, 0, dim, dim) = c * R;
   cR_t.block(0, dim, dim, 1) = t;
 
@@ -156,12 +158,28 @@ void run_non_finite_test() {
   }
 }
 
+// The covariance of two opposite points a (1, 1, 1, 1) is a^2 ones(4, 4): finite for a^2 = 0.45 highest, with the
+// singular value 4 a^2 overflowing. U and V are still accurate, so the rotation must map src onto itself.
+template <typename Scalar>
+void run_overflowing_covariance_test() {
+  using Points = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar a = numext::sqrt(Scalar(0.45) * NumTraits<Scalar>::highest());
+  Points points(4, 2);
+  points.col(0).setConstant(a);
+  points.col(1) = -points.col(0);
+  const Points Rt = umeyama(points, points, false);
+  VERIFY(Rt.allFinite());
+  const Points R = Rt.topLeftCorner(4, 4);
+  VERIFY(R.isUnitary());
+  VERIFY_IS_APPROX((R * (points / a)).eval(), (points / a).eval());
+}
+
 EIGEN_DECLARE_TEST(umeyama) {
   for (int i = 0; i < g_repeat; ++i) {
     const int num_elements = internal::random<int>(40, 500);
 
     // works also for dimensions bigger than 3...
-    for (unsigned dim = 2; dim < 8; ++dim) {
+    for (int dim = 2; dim < 8; ++dim) {
       CALL_SUBTEST_1(run_test<MatrixXd>(dim, num_elements));
       CALL_SUBTEST_2(run_test<MatrixXf>(dim, num_elements));
     }
@@ -177,6 +195,8 @@ EIGEN_DECLARE_TEST(umeyama) {
 
   CALL_SUBTEST_1(run_non_finite_test<MatrixXd>());
   CALL_SUBTEST_2(run_non_finite_test<MatrixXf>());
+  CALL_SUBTEST_1(run_overflowing_covariance_test<double>());
+  CALL_SUBTEST_2(run_overflowing_covariance_test<float>());
   CALL_SUBTEST_7((run_non_finite_test<Matrix<double, 3, Dynamic>>()));
 
   // Those two calls don't compile and result in meaningful error messages!

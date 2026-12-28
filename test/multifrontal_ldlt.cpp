@@ -9,7 +9,7 @@
 
 #define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
 
-#include "sparse_solver.h"
+#include "failing_allocation.h"
 #include "AnnoyingScalar.h"
 
 #include <Eigen/Eigenvalues>
@@ -558,7 +558,7 @@ void test_determinant() {
   MultifrontalLDLT<Mat, Lower> lowerSolver;
   MultifrontalLDLT<Mat, Upper> upperSolver;
   // The SPD problems' determinants can be past float's range: one drawn with n = 27 was 9e44.
-  if (std::numeric_limits<RealScalar>::max_exponent10 > 44) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<RealScalar>::max_exponent10 > 44) {
     check_sparse_spd_determinant(lowerSolver);
     check_sparse_spd_determinant(upperSolver);
     check_sparse_spd_log_abs_determinant(lowerSolver);
@@ -976,7 +976,7 @@ void test_small_and_singular() {
   }
   {
     // A 2x2 pivot with det > 0: the tiny diagonal fails the 1x1 test, and both eigenvalues have the sign of the trace.
-    const RealScalar tiny(1e-4);
+    const RealScalar tiny = RealScalar(1e-4);
     const RealScalar large(2e5);
     Mat matrix =
         fromTriplets<Mat>(2, {{0, 0, Scalar(tiny)}, {1, 0, Scalar(1)}, {0, 1, Scalar(1)}, {1, 1, Scalar(large)}});
@@ -1248,6 +1248,18 @@ void test_custom_scalar() {
   VERIFY_IS_EQUAL(AnnoyingScalar::instances, 0);
 }
 
+template <typename Scalar>
+void test_failed_allocation() {
+#ifdef EIGEN_EXCEPTIONS
+  using SpMat = SparseMatrix<Scalar>;
+  using Solver = MultifrontalLDLT<SpMat>;
+  const SpMat other = banded_spd_matrix<SpMat>(25);
+  verify_status_after_failed_allocation<Solver>(banded_spd_matrix<SpMat>(40), other, InvalidInput);
+  // Its zero pivots are delayed, which grows the buffers during the factorization.
+  verify_status_after_failed_allocation<Solver>(kktChain<SpMat>(20, Scalar(0.25)), other, InvalidInput);
+#endif
+}
+
 EIGEN_DECLARE_TEST(multifrontal_ldlt) {
   CALL_SUBTEST_1((test_positive_definite<double, int, ColMajor>()));
   CALL_SUBTEST_2((test_positive_definite<std::complex<double>, int, ColMajor>()));
@@ -1304,7 +1316,7 @@ EIGEN_DECLARE_TEST(multifrontal_ldlt) {
 
   CALL_SUBTEST_23((test_failing_columns_before_pivots<float, int, ColMajor>()));
   CALL_SUBTEST_23((test_failing_columns_before_pivots<double, long int, RowMajor>()));
-  CALL_SUBTEST_23((test_failing_columns_before_pivots<std::complex<double>, int, ColMajor>()));
+  CALL_SUBTEST_27((test_failing_columns_before_pivots<std::complex<double>, int, ColMajor>()));
 
   CALL_SUBTEST_24((test_relaxed_fronts<float, int, ColMajor>()));
   CALL_SUBTEST_24((test_relaxed_fronts<double, long int, RowMajor>()));
@@ -1313,4 +1325,7 @@ EIGEN_DECLARE_TEST(multifrontal_ldlt) {
   CALL_SUBTEST_25(test_pivot_acceptance<float>());
   CALL_SUBTEST_25(test_pivot_acceptance<double>());
   CALL_SUBTEST_25(test_pivot_acceptance<std::complex<double>>());
+
+  CALL_SUBTEST_26(test_failed_allocation<double>());
+  CALL_SUBTEST_26(test_failed_allocation<std::complex<double>>());
 }

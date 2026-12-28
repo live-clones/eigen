@@ -160,7 +160,7 @@ bool structured_exponent_bound_finite(const Xpr& x, int& e) {
   e = 0;
   if (x.size() == 0) return true;
   RealScalar m;
-  if (ScalarTraits::IsComplex)
+  EIGEN_IF_CONSTEXPR (ScalarTraits::IsComplex)
     // realView() reduces over both components in one pass, vectorized for
     // direct-access storage; the strided real()/imag() views never vectorize.
     m = x.realView().cwiseAbs().maxCoeff();
@@ -174,7 +174,7 @@ bool structured_exponent_bound_finite(const Xpr& x, int& e) {
   if (!(numext::isfinite)(m)) return false;
   if (!numext::is_exactly_zero_no_flush(m)) {
     e = frexp_exponent_preserving_subnormals(m);
-    if (ScalarTraits::IsComplex) ++e;
+    EIGEN_IF_CONSTEXPR (ScalarTraits::IsComplex) ++e;
   }
   return true;
 }

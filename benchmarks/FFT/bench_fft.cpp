@@ -17,13 +17,13 @@ static void BM_FFT(benchmark::State& state) {
   std::vector<T> inbuf(nfft);
   std::vector<Complex> outbuf(nfft);
   FFT<ScalarType> fft;
-  if (Unscaled) fft.SetFlag(fft.Unscaled);
-  if (HalfSpec) fft.SetFlag(fft.HalfSpectrum);
+  EIGEN_IF_CONSTEXPR (Unscaled) fft.SetFlag(fft.Unscaled);
+  EIGEN_IF_CONSTEXPR (HalfSpec) fft.SetFlag(fft.HalfSpectrum);
   std::fill(inbuf.begin(), inbuf.end(), T(0));
   fft.fwd(outbuf, inbuf);
 
   for (auto _ : state) {
-    if (Forward)
+    EIGEN_IF_CONSTEXPR (Forward)
       fft.fwd(outbuf, inbuf);
     else
       fft.inv(inbuf, outbuf);
@@ -31,7 +31,7 @@ static void BM_FFT(benchmark::State& state) {
     benchmark::DoNotOptimize(inbuf.data());
   }
   double mflops_per_iter = 5.0 * nfft * std::log2(static_cast<double>(nfft));
-  if (!NumTraits<T>::IsComplex) mflops_per_iter /= 2;
+  EIGEN_IF_CONSTEXPR (!NumTraits<T>::IsComplex) mflops_per_iter /= 2;
   state.counters["MFLOPS"] =
       benchmark::Counter(mflops_per_iter, benchmark::Counter::kIsIterationInvariantRate, benchmark::Counter::kIs1000);
 }

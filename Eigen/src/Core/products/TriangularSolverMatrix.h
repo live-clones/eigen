@@ -158,7 +158,7 @@ struct triangular_solve_packet_traits {
     const int packets = cols >= RhsPackets * PacketSize ? RhsPackets : 1;
     // Like GEBP's L1 depth model: the RHS tile, reciprocals, and RegisterRows rows
     // of A are reused along k. Leave half of L1 for streaming and associativity.
-    const std::ptrdiff_t rowBytes = (packets * PacketSize + RegisterRows + 1) * sizeof(Scalar);
+    const std::ptrdiff_t rowBytes = (packets * PacketSize + RegisterRows + 1) * std::ptrdiff_t(sizeof(Scalar));
     const std::ptrdiff_t transposeBytes = PacketSize * PacketSize * sizeof(Scalar);
     return std::ptrdiff_t(size) * rowBytes + transposeBytes <= l1 / 2;
   }
@@ -178,7 +178,7 @@ struct triangular_solve_packet_kernel {
     using FloatTraits = binary_floating_point_traits<Scalar>;
     bool nonfinite = false;
     for (int p = 0; p < RhsPackets; ++p) {
-      Scalar values[PacketSize];
+      Scalar values[static_cast<std::size_t>(PacketSize)];
       pstoreu(values, x.packet[p]);
       EIGEN_FAST_MATH_CONSTANT_BARRIER(values);
       for (int c = 0; c < PacketSize; ++c)
@@ -258,7 +258,8 @@ struct triangular_solve_packet_kernel {
     constexpr int TileRows = Traits::tile_rows(RhsPackets);
     EIGEN_IF_CONSTEXPR (TileRows != Traits::RegisterRows) {
       for (; i + TileRows <= size; i += TileRows)
-        solve_block(i, a, inverse, work, IsLower ? i : size - i - 1, step, std::make_index_sequence<TileRows>{});
+        solve_block(i, a, inverse, work, IsLower ? i : size - i - 1, step,
+                    std::make_index_sequence<static_cast<std::size_t>(TileRows)>{});
     }
     for (; i + Traits::RegisterRows <= size; i += Traits::RegisterRows) {
       const Index r0 = IsLower ? i : size - i - 1;
@@ -490,10 +491,10 @@ EIGEN_STRONG_INLINE void trsmKernelR<Scalar, Index, Mode, Conjugate, TriStorageO
         Scalar b1 = conj(rhs(col0 + 1, j));
         Scalar b2 = conj(rhs(col0 + 2, j));
         Scalar b3 = conj(rhs(col0 + 3, j));
-        Packet neg_pb0 = pset1<Packet>(-b0);
-        Packet neg_pb1 = pset1<Packet>(-b1);
-        Packet neg_pb2 = pset1<Packet>(-b2);
-        Packet neg_pb3 = pset1<Packet>(-b3);
+        Packet neg_pb0 = pset1_computed<Packet>(-b0);
+        Packet neg_pb1 = pset1_computed<Packet>(-b1);
+        Packet neg_pb2 = pset1_computed<Packet>(-b2);
+        Packet neg_pb3 = pset1_computed<Packet>(-b3);
         typename LhsMapper::LinearMapper a0 = lhs.getLinearMapper(0, col0);
         typename LhsMapper::LinearMapper a1 = lhs.getLinearMapper(0, col0 + 1);
         typename LhsMapper::LinearMapper a2 = lhs.getLinearMapper(0, col0 + 2);
@@ -515,7 +516,7 @@ EIGEN_STRONG_INLINE void trsmKernelR<Scalar, Index, Mode, Conjugate, TriStorageO
       for (; k3 < k; ++k3) {
         Scalar b = conj(rhs(IsLower ? j + 1 + k3 : k3, j));
         typename LhsMapper::LinearMapper a = lhs.getLinearMapper(0, IsLower ? j + 1 + k3 : k3);
-        Packet neg_pb = pset1<Packet>(-b);
+        Packet neg_pb = pset1_computed<Packet>(-b);
         Index i = 0;
         for (; i + PS <= otherSize; i += PS) {
           Packet pr = r.template loadPacket<Packet>(i);
@@ -694,8 +695,8 @@ EIGEN_DONT_INLINE void triangular_solve_matrix<Scalar, Index, OnTheLeft, Mode, C
   const Index kc = triangular_solve_kc<Scalar>(size, otherSize, (numext::maxi)(blockARows, nc), budget,
                                                /*slabRuns=*/false, blocking);
 
-  std::size_t sizeA = kc * blockARows;
-  std::size_t sizeB = kc * nc;
+  const std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(blockARows);
+  const std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(nc);
 
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());
@@ -708,7 +709,8 @@ EIGEN_DONT_INLINE void triangular_solve_matrix<Scalar, Index, OnTheLeft, Mode, C
 
   // the goal here is to subdivide the Rhs panels such that we keep some cache
   // coherence when accessing the rhs elements
-  Index subcols = otherSize > 0 ? l2 / (4 * sizeof(Scalar) * numext::maxi<Index>(otherStride, size)) : 0;
+  Index subcols =
+      otherSize > 0 ? Index(l2 / std::ptrdiff_t(sizeof(Scalar)) / 4 / numext::maxi<Index>(otherStride, size)) : 0;
   Index colStep = Traits::nr;
   // Width of the diagonal panels solved between gebp updates of their depth.
   Index panelWidth = SmallPanelWidth;
@@ -879,8 +881,8 @@ EIGEN_DONT_INLINE void triangular_solve_matrix<Scalar, Index, OnTheRight, Mode, 
     mc = (numext::mini)(mc, (numext::maxi)(Index(Traits::mr), numext::round_down(Index(maxA / kc), Index(Traits::mr))));
   }
 
-  std::size_t sizeA = kc * mc;
-  std::size_t sizeB = kc * size;
+  const std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+  const std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(size);
 
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());

@@ -278,24 +278,24 @@ inline int MatrixPowerAtomic<MatrixType>::getPadeDegree(long double normIminusT)
                                         2.4471944416607995472e-1L};
 #elif LDBL_MANT_DIG <= 106
   const int maxPadeDegree = 10;
-  const double maxNormForPade[] = {1.0007161601787493236741409687186e-4L /* degree = 3 */,
-                                   1.0007161601787493236741409687186e-3L,
-                                   4.7069769360887572939882574746264e-3L,
-                                   1.3220386624169159689406653101695e-2L,
-                                   2.8063482381631737920612944054906e-2L,
-                                   4.9625993951953473052385361085058e-2L,
-                                   7.7367040706027886224557538328171e-2L,
-                                   1.1016843812851143391275867258512e-1L};
+  const double maxNormForPade[] = {static_cast<double>(1.0007161601787493236741409687186e-4L) /* degree = 3 */,
+                                   static_cast<double>(1.0007161601787493236741409687186e-3L),
+                                   static_cast<double>(4.7069769360887572939882574746264e-3L),
+                                   static_cast<double>(1.3220386624169159689406653101695e-2L),
+                                   static_cast<double>(2.8063482381631737920612944054906e-2L),
+                                   static_cast<double>(4.9625993951953473052385361085058e-2L),
+                                   static_cast<double>(7.7367040706027886224557538328171e-2L),
+                                   static_cast<double>(1.1016843812851143391275867258512e-1L)};
 #else
   const int maxPadeDegree = 10;
-  const double maxNormForPade[] = {5.524506147036624377378713555116378e-5L /* degree = 3 */,
-                                   6.640600568157479679823602193345995e-4L,
-                                   3.227716520106894279249709728084626e-3L,
-                                   9.619593944683432960546978734646284e-3L,
-                                   2.134595382433742403911124458161147e-2L,
-                                   3.908166513900489428442993794761185e-2L,
-                                   6.266780814639442865832535460550138e-2L,
-                                   9.134603732914548552537150753385375e-2L};
+  const double maxNormForPade[] = {static_cast<double>(5.524506147036624377378713555116378e-5L) /* degree = 3 */,
+                                   static_cast<double>(6.640600568157479679823602193345995e-4L),
+                                   static_cast<double>(3.227716520106894279249709728084626e-3L),
+                                   static_cast<double>(9.619593944683432960546978734646284e-3L),
+                                   static_cast<double>(2.134595382433742403911124458161147e-2L),
+                                   static_cast<double>(3.908166513900489428442993794761185e-2L),
+                                   static_cast<double>(6.266780814639442865832535460550138e-2L),
+                                   static_cast<double>(9.134603732914548552537150753385375e-2L)};
 #endif
   int degree = 3;
   for (; degree <= maxPadeDegree; ++degree)
@@ -480,7 +480,7 @@ void MatrixPower<MatrixType>::compute(ResultType& res, RealScalar p) {
       // res may alias the base m_A (A = A.pow(p)), which the integer power and the Schur decomposition still read.
       MatrixType power = MatrixType::Identity(rows(), cols());
       computeIntPower(power, intpart);
-      if (p) computeFracPower(power, p);
+      if (p != RealScalar(0)) computeFracPower(power, p);
       res = power;
   }
 }
@@ -495,7 +495,7 @@ void MatrixPower<MatrixType>::split(RealScalar& p, RealScalar& intpart) {
 
   // Perform Schur decomposition if it is not yet performed and the power is
   // not an integer.
-  if (!m_conditionNumber && p) initialize();
+  if (m_conditionNumber == RealScalar(0) && p != RealScalar(0)) initialize();
 
   // Choose the more stable of intpart = floor(p) and intpart = ceil(p).
   if (p > RealScalar(0.5) && p > (1 - p) * pow(m_conditionNumber, p)) {
@@ -563,7 +563,7 @@ template <typename MatrixType>
 template <typename ResultType>
 void MatrixPower<MatrixType>::computeFracPower(ResultType& res, RealScalar p) {
   Block<ComplexMatrix, Dynamic, Dynamic> blockTp(m_fT, 0, 0, m_rank, m_rank);
-  eigen_assert(m_conditionNumber);
+  eigen_assert(m_conditionNumber != RealScalar(0));
   eigen_assert(m_rank + m_nulls == rows());
 
   MatrixPowerAtomic<ComplexMatrix>(m_T.topLeftCorner(m_rank, m_rank), p).compute(blockTp);

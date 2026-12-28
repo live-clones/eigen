@@ -18,7 +18,7 @@ static void BM_TrsmPacket(benchmark::State& state) {
   Operand b = Operand::Random(rows, cols), x = b;
   a.template triangularView<Mode>().template solveInPlace<Side>(x);
   Operand residual(rows, cols);
-  if (Side == OnTheLeft)
+  EIGEN_IF_CONSTEXPR (Side == OnTheLeft)
     residual.noalias() = a.template triangularView<Mode>() * x;
   else
     residual.noalias() = x * a.template triangularView<Mode>();

@@ -198,7 +198,7 @@ static void test_packet_reverse() {
     eval.evalSubExprsIfNeeded(nullptr);
 
     const Index total = tensor.size();
-    EIGEN_ALIGN_MAX float lanes[PacketSize];
+    EIGEN_ALIGN_MAX float lanes[static_cast<std::size_t>(PacketSize)];
     for (Index offset = 0; offset + PacketSize <= total; ++offset) {
       Packet p = eval.template packet<Unaligned>(offset);
       pstoreu(lanes, p);

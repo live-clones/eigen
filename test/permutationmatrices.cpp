@@ -213,6 +213,7 @@ void bug890() {
   VERIFY_IS_APPROX(v1, (P.inverse() * rhs).eval());
 }
 
+template <int>
 void test_aliasing() {
   // Bug #2869.
   auto P = Eigen::PermutationMatrix<4>{Eigen::Vector4i{0, 2, 3, 1}};
@@ -490,6 +491,7 @@ void permutation_dense_compound_assignment(Index size) {
 }
 
 // Operands for which a two-pass assignment (other operand, then the ones) differs from the coefficient-wise sum.
+template <int>
 void permutation_dense_sum_assignment_regressions() {
   // dst + (a + 1) = 0 for dst = -2^53 and a = 2^53, (dst + a) + 1 = 1.
   Matrix<double, 1, 1> dst, a;
@@ -517,6 +519,7 @@ void permutation_dense_sum_assignment_regressions() {
   VERIFY((bs.array() == expected.array()).all());
 }
 
+template <int>
 void permutation_inverse_product_temporaries() {
   PermutationMatrix<Dynamic> lhs(17), rhs(17), result(17);
   randomPermutationVector(lhs.indices(), lhs.size());
@@ -543,6 +546,7 @@ void permutation_inverse_product_temporaries() {
 
 // A size n fits StorageIndex when n - 1 does, because only the indices 0 ... n - 1 are stored. Every owning
 // construction path and resize() apply the same bound.
+template <int>
 void permutation_size_exceeds_storage_index() {
   using PermutationType = PermutationMatrix<Dynamic, Dynamic, std::int8_t>;
   using TranspositionsType = Transpositions<Dynamic, Dynamic, std::int8_t>;
@@ -652,6 +656,7 @@ void transposition_structured_product_cases() {
 
 // A sequence acts as P on the left of its operand and as P^-1 on the right. For a P that is not its own inverse the
 // two differ, and a product is not associative across the sequence.
+template <int>
 void transposition_side_asymmetry() {
   // S_0 swaps 0 and 1, S_1 swaps 1 and 2: P = S_1 S_0 is a 3-cycle.
   Transpositions<3> tr;
@@ -691,6 +696,7 @@ void check_nested_by_value(const Dense& a, MakeOperand make, const LeftReference
 }
 
 // tr.transpose() returns a proxy by value, so a product stored past the end of its statement must hold a copy of it.
+template <int>
 void transposed_sequence_nested_by_value() {
   using Tr = Transpositions<Dynamic>;
   using Proxy = Transpose<TranspositionsBase<Tr>>;
@@ -705,6 +711,7 @@ void transposed_sequence_nested_by_value() {
 
 // A Map over the indices of a sequence is often a temporary. Products nest it by value, as does the transpose
 // proxy, so an expression stays valid after the statement that built it.
+template <int>
 void mapped_sequence_nested_by_value() {
   using Mapped = Map<Transpositions<4>>;
   using Proxy = Transpose<TranspositionsBase<Mapped>>;
@@ -753,6 +760,7 @@ void transposition_base_operand(const TranspositionsBase<Derived>& base) {
 }
 
 // A wrapper over 129 narrow swap partners is a valid sequence, though 129 is not an int8_t index range of size.
+template <int>
 void transposition_products_over_narrow_indices() {
   using Dense = MatrixXd;
   const Index n = 129;
@@ -811,6 +819,7 @@ void transposition_products_over_large_fixed_bound() {
 
 // A fixed bound whose int indices fit the stack allocation limit can put the double scales of a product with a
 // diagonal matrix over it, and the scaled permutation is then dynamic.
+template <int>
 void transposition_scaled_products_over_large_fixed_bound() {
 #if EIGEN_STACK_ALLOCATION_LIMIT > 0 && EIGEN_STACK_ALLOCATION_LIMIT < 8 * 46340
   constexpr int kMaxSize = int(EIGEN_STACK_ALLOCATION_LIMIT / sizeof(double)) + 1;
@@ -841,8 +850,8 @@ EIGEN_DECLARE_TEST(permutationmatrices) {
     CALL_SUBTEST_7(permutationmatrices(
         MatrixXcf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
   }
-  CALL_SUBTEST_8(permutation_inverse_product_temporaries());
-  CALL_SUBTEST_8(permutation_size_exceeds_storage_index());
+  CALL_SUBTEST_8(permutation_inverse_product_temporaries<0>());
+  CALL_SUBTEST_8(permutation_size_exceeds_storage_index<0>());
   CALL_SUBTEST_8((permutation_inverse_product<PermutationMatrix<4>>(4)));
   CALL_SUBTEST_8((permutation_inverse_product<PermutationMatrix<Dynamic, 17>>(17)));
   for (Index size : {0, 1, 2, 7, 8, 9, 15, 16, 17}) {
@@ -864,8 +873,8 @@ EIGEN_DECLARE_TEST(permutationmatrices) {
     CALL_SUBTEST_9((permutation_left_transposition<PermutationMatrix<Dynamic, Dynamic, std::int64_t>>(size)));
   }
   CALL_SUBTEST_5(bug890<double>());
-  CALL_SUBTEST_4(test_aliasing());
-  CALL_SUBTEST_10(permutation_dense_sum_assignment_regressions());
+  CALL_SUBTEST_4(test_aliasing<0>());
+  CALL_SUBTEST_10(permutation_dense_sum_assignment_regressions<0>());
   CALL_SUBTEST_10((permutation_dense_sums<float, 1>(1)));
   CALL_SUBTEST_10((permutation_dense_sums<double, 3>(3)));
   CALL_SUBTEST_10((permutation_dense_sums<std::complex<double>, 4>(4)));
@@ -887,11 +896,11 @@ EIGEN_DECLARE_TEST(permutationmatrices) {
     CALL_SUBTEST_11((permutation_dense_compound_assignment<std::complex<float>, Dynamic, ColMajor>(
         internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
   }
-  CALL_SUBTEST_12(transposition_side_asymmetry());
-  CALL_SUBTEST_12(transposed_sequence_nested_by_value());
-  CALL_SUBTEST_12(mapped_sequence_nested_by_value());
-  CALL_SUBTEST_12(transposition_scaled_products_over_large_fixed_bound());
-  CALL_SUBTEST_12(transposition_products_over_narrow_indices());
+  CALL_SUBTEST_12(transposition_side_asymmetry<0>());
+  CALL_SUBTEST_12(transposed_sequence_nested_by_value<0>());
+  CALL_SUBTEST_12(mapped_sequence_nested_by_value<0>());
+  CALL_SUBTEST_12(transposition_scaled_products_over_large_fixed_bound<0>());
+  CALL_SUBTEST_12(transposition_products_over_narrow_indices<0>());
   CALL_SUBTEST_12(transposition_products_over_large_fixed_bound<short>());
   CALL_SUBTEST_12(transposition_products_over_large_fixed_bound<int>());
   {

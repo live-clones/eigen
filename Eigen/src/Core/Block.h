@@ -192,10 +192,10 @@ namespace internal {
  * BlockCols == 1. A 1x1 xpr is both, with i == 0. */
 template <typename XprType, int BlockRows, int BlockCols>
 struct block_vector_start {
-  static constexpr EIGEN_ALWAYS_INLINE Index row(Index i) {
+  EIGEN_DEVICE_FUNC static constexpr EIGEN_ALWAYS_INLINE Index row(Index i) {
     return (BlockRows == 1) && (BlockCols == XprType::ColsAtCompileTime) ? i : 0;
   }
-  static constexpr EIGEN_ALWAYS_INLINE Index col(Index i) {
+  EIGEN_DEVICE_FUNC static constexpr EIGEN_ALWAYS_INLINE Index col(Index i) {
     return (BlockRows == XprType::RowsAtCompileTime) && (BlockCols == 1) ? i : 0;
   }
 };

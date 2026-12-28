@@ -60,17 +60,24 @@ template <typename Packet>
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC Packet pldexp_fast(const Packet& a, const Packet& exponent);
 
 namespace unary_pow {
-// The two operations on a floating-point packet's raw bits that the integer-exponent pow needs: a right shift by
-// the mantissa width and a lane-wise subtraction, both of the exponent field. Defined in GenericPacketMathPow.h
-// in terms of unpacket_traits<Packet>::integer_packet. Override these, and has_exponent_bit_ops, where there is
-// no integer_packet but the two operations can still be expressed.
+// Shifts by the mantissa width and lane-wise subtraction on the raw bits of a floating-point packet.
+// Override these and has_exponent_bit_ops where there is no integer_packet.
 template <typename Packet, typename = void>
 struct has_exponent_bit_ops;
 template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_shift_right(const Packet& bits);
 template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_shift_left(const Packet& bits);
+template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet exponent_bits_sub(const Packet& a_bits, const Packet& b_bits);
 }  // namespace unary_pow
+
+/** \internal x^exponent for one exponent shared by all lanes, the implementation of scalar_unary_pow_op. */
+template <typename Packet, typename ScalarExponent,
+          bool BaseIsIntegerType = NumTraits<typename unpacket_traits<Packet>::type>::IsInteger,
+          bool ExponentIsIntegerType = NumTraits<ScalarExponent>::IsInteger,
+          bool ExponentIsSigned = NumTraits<ScalarExponent>::IsSigned>
+struct unary_pow_impl;
 
 /** \internal \returns cbrt(x) for single precision float */
 template <typename Packet>
@@ -79,6 +86,14 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_float(const Pac
 /** \internal \returns cbrt(x) for double precision float */
 template <typename Packet>
 EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pcbrt_double(const Packet& x_in);
+
+/** \internal \returns 1 / cbrt(x) for single precision float */
+template <typename Packet>
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prcbrt_float(const Packet& x);
+
+/** \internal \returns 1 / cbrt(x) for double precision float */
+template <typename Packet>
+EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet prcbrt_double(const Packet& x);
 
 /** \internal \returns log(x) for single precision float */
 template <typename Packet>
@@ -304,6 +319,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet generic_round(const Packet& a);
   EIGEN_FLOAT_PACKET_FUNCTION(log10, PACKET)               \
   EIGEN_FLOAT_PACKET_FUNCTION(exp, PACKET)                 \
   EIGEN_FLOAT_PACKET_FUNCTION(cbrt, PACKET)                \
+  EIGEN_FLOAT_PACKET_FUNCTION(rcbrt, PACKET)               \
   EIGEN_GENERIC_PACKET_FUNCTION(expm1, PACKET)             \
   EIGEN_GENERIC_PACKET_FUNCTION(exp2, PACKET)              \
   EIGEN_FLOAT_PACKET_FUNCTION(log1p, PACKET)               \
@@ -324,6 +340,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet generic_round(const Packet& a);
   EIGEN_DOUBLE_PACKET_FUNCTION(log10, PACKET)               \
   EIGEN_DOUBLE_PACKET_FUNCTION(exp, PACKET)                 \
   EIGEN_DOUBLE_PACKET_FUNCTION(cbrt, PACKET)                \
+  EIGEN_DOUBLE_PACKET_FUNCTION(rcbrt, PACKET)               \
   EIGEN_GENERIC_PACKET_FUNCTION(expm1, PACKET)              \
   EIGEN_GENERIC_PACKET_FUNCTION(exp2, PACKET)               \
   EIGEN_DOUBLE_PACKET_FUNCTION(log1p, PACKET)               \

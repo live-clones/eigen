@@ -29,7 +29,12 @@ done
 launchers=""
 compiler_launcher=""
 
-if [[ "${EIGEN_CI_CCACHE}" == "on" ]]; then
+# A runner whose cache lives in a host directory (ci/README.md) may set
+# EIGEN_CI_RUNNER_CCACHE in its config.toml to override the job's
+# EIGEN_CI_CCACHE: the jobs that turn the cache off do so because of the GitLab
+# cache archive, which such a runner does not use.
+use_compiler_cache="${EIGEN_CI_RUNNER_CCACHE:-${EIGEN_CI_CCACHE}}"
+if [[ "${use_compiler_cache}" == "on" ]]; then
   . "${rootdir}/ci/scripts/install_compiler_cache.sh"
 
   if [[ "${EIGEN_CI_SCCACHE:-on}" != "off" && -n "${sccache_bin}" ]]; then
@@ -161,12 +166,33 @@ show_ccache_stats() {
   if [[ -n "${xtrace}" ]]; then set -x; fi
 }
 
+# Request the configured target graph only for source changes that need it.
+selection_args=()
+if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
+  target_file="${EIGEN_CI_BUILD_TARGET_FILE}"
+  [[ "${target_file}" = /* ]] || target_file="${rootdir}/${target_file}"
+  selection_dir=$(dirname "${target_file}")
+  for artifact in "${target_file}" "${selection_dir}/ctest_regex.txt" "${selection_dir}/changes.json"; do
+    if [[ ! -f "${artifact}" ]]; then
+      echo "Missing select:tests artifact: ${artifact}" >&2
+      exit 1
+    fi
+  done
+  if ! grep -qxF '[]' "${selection_dir}/changes.json"; then
+    mkdir -p .cmake/api/v1/query
+    touch .cmake/api/v1/query/codemodel-v2
+    selection_args=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+  fi
+fi
+
+# Build and test jobs can unpack the same tree under different absolute paths.
 cmake -G Ninja                                                   \
+  -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON                              \
   -DCMAKE_CXX_COMPILER=${EIGEN_CI_CXX_COMPILER}                  \
   -DCMAKE_C_COMPILER=${EIGEN_CI_C_COMPILER}                      \
   -DCMAKE_CXX_COMPILER_TARGET=${EIGEN_CI_CXX_COMPILER_TARGET}    \
   ${launchers}                                                   \
-  ${EIGEN_CI_ADDITIONAL_ARGS} ${rootdir}
+  ${EIGEN_CI_ADDITIONAL_ARGS} "${selection_args[@]}" ${rootdir}
 
 # The affected-tests tier (see scripts/affected_tests.py) passes its selection
 # as a file rather than a variable so the list is not bounded by CI variable
@@ -178,23 +204,22 @@ cmake -G Ninja                                                   \
 # and this is the first point that knows what CMake actually configured.
 selected_targets=""
 if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
-  target_file="${EIGEN_CI_BUILD_TARGET_FILE}"
-  [[ "${target_file}" = /* ]] || target_file="${rootdir}/${target_file}"
-  # Fail loudly rather than falling through to the default target: a missing
-  # selection would otherwise silently build the entire test suite.
-  if [[ ! -f "${target_file}" ]]; then
-    echo "EIGEN_CI_BUILD_TARGET_FILE=${EIGEN_CI_BUILD_TARGET_FILE} does not exist." >&2
-    echo "The select:tests artifact is missing; refusing to guess a build target." >&2
-    exit 1
+  # Publish the matching filter with this build, including for an empty selection.
+  if (( ${#selection_args[@]} )); then
+    python3 "${rootdir}/scripts/configured_tests.py" "${selection_dir}/changes.json" "${NPROC}"
+    target_file=affected-targets.txt
+  else
+    cp "${selection_dir}/ctest_regex.txt" affected-regex.txt
   fi
+  # No xtrace from here until the targets are built: it would print the list,
+  # which can name more than 1000 targets, at every use.
+  { set +x; } 2>/dev/null
   requested=$(cat "${target_file}")
   if [[ "${requested}" == "NONE" ]]; then
     echo "No tests are affected by this merge request; nothing to build."
     cd ${rootdir}
-    set +x
     return 0 2>/dev/null || exit 0
   else
-    { set +x; } 2>/dev/null
     # The runner sources this script under `set -eo pipefail`, so every command
     # substitution below has to end in a success status: a failed ninja, or a
     # grep that legitimately counts zero lines, would otherwise abandon the job
@@ -213,14 +238,16 @@ if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
     nrequested=$(echo "${requested_targets}" | grep -c . || true)
     nselected=$(echo "${selected_targets}" | grep -c . || true)
     echo "Affected selection: ${nselected} of ${nrequested} requested targets are configured here."
+    if [[ -n "${unconfigured}" && ${#selection_args[@]} -gt 0 ]]; then
+      echo "Configured targets missing from Ninja: ${unconfigured}" >&2
+      exit 1
+    fi
     if [[ -n "${unconfigured}" ]]; then
       echo "Not configured in this build: $(echo "${unconfigured}" | tr '\n' ' ')"
     fi
-    set -x
     if [[ -z "${selected_targets}" ]]; then
       echo "None of the affected tests exist in this configuration; nothing to build."
       cd ${rootdir}
-      set +x
       return 0 2>/dev/null || exit 0
     fi
     EIGEN_CI_BUILD_TARGET=$(echo "${selected_targets}" | tr '\n' ' ')
@@ -249,12 +276,32 @@ fallback_jobs="-j${EIGEN_CI_FALLBACK_JOBS:-2}"
 # "killed" about columns.  build.windows.script.ps1 uses the same one.
 memory_failure_pattern='Killed|signal 9|[Oo]ut of memory|[Mm]emory exhausted|[Mm]emory allocation failure|[Cc]annot allocate memory|out of heap space|paging file is too small|C1002|C1060|C1076|C3859|LNK1102'
 memory_exhausted=false
+# Shows every 100th progress line of ninja, the last one, and each one that
+# compiler output follows.  Not awk: mawk reads its input in large blocks, so
+# output would show late, and not at all in a job that is cancelled.
+thin_progress() {
+  { set +x; } 2>/dev/null
+  local line held="" n=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    if [[ "${line}" =~ ^\[[0-9]+/[0-9]+\]" " ]]; then
+      held=${line}
+      n=$((n + 1))
+      (( n % 100 == 1 )) || continue
+      printf '%s\n' "${line}"
+    else
+      [[ -z "${held}" ]] || printf '%s\n' "${held}"
+      printf '%s\n' "${line}"
+    fi
+    held=""
+  done
+  [[ -z "${held}" ]] || printf '%s\n' "${held}"
+}
 halving_build() {
   local j=${start_jobs} rc=1 log
   memory_exhausted=false
   log=$(mktemp)
   while (( j > 0 )); do
-    "$@" "${j}" 2>&1 | tee "${log}"
+    "$@" "${j}" 2>&1 | tee "${log}" | thin_progress
     rc=${PIPESTATUS[0]}
     (( rc == 0 )) && break
     grep -qE "${memory_failure_pattern}" "${log}" || break
@@ -368,7 +415,6 @@ expand_to_leaves() {
 
 deps=""
 if [[ -n "${selected_targets}" ]] && command -v ninja >/dev/null 2>&1; then
-  { set +x; } 2>/dev/null
   deps=$(expand_to_leaves "${selected_targets}")
 # The meta-target path below quotes EIGEN_CI_BUILD_TARGET into `ninja -t query`,
 # so a space-separated list (the SME cross-build's product_* targets) would go in

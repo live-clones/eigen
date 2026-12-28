@@ -48,7 +48,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Modules/Compiler/EigenFlagTest-CUDA.cmak
      "string(APPEND CMAKE_CUDA_FLAGS_INIT \" -DPLATFORM_FLAG=1\")\n")
 ei_gpu_testing_enable()
 if(DEFINED TEST_NVCC_VERSION)
-  string(APPEND extra_flags " --expt-relaxed-constexpr -Xcudafe \"--display_error_number\"")
+  string(APPEND extra_flags " -Xcudafe \"--display_error_number\"")
   if(TEST_NVCC_VERSION VERSION_GREATER_EQUAL 13)
     string(APPEND extra_flags " --diag-suppress=20014")
   endif()

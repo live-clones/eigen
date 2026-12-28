@@ -23,7 +23,7 @@ constexpr int kCastTemporaries = 1;
 // Integers in [-bound, bound], or for a floating-point Src, fractions there that a narrowing cast rounds.
 template <typename Src, int Order>
 Matrix<Src, Dynamic, Dynamic, Order> random_operand(Index rows, Index cols, int bound) {
-  if (NumTraits<Src>::IsInteger)
+  EIGEN_IF_CONSTEXPR (NumTraits<Src>::IsInteger)
     return RandomIntegerMatrix<Matrix<Src, Dynamic, Dynamic, Order>>(rows, cols, -bound, bound);
   return Matrix<Src, Dynamic, Dynamic, Order>::Random(rows, cols) * Src(bound);
 }

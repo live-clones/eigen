@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "product_test_helpers.h"
+#include "noncommutative_product_helpers.h"
 
 template <int UpLo, typename Dst, typename Derived>
 void verifyRankUpdate(const MatrixBase<Dst>& dst, const MatrixBase<Derived>& u, typename Dst::Scalar alpha) {
@@ -216,9 +217,10 @@ void syrk(const MatrixType& m) {
   // destination with a non-default inner-stride
   // see bug 1741
   {
-    using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+    // The strides are those of a column-major map.
+    using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
     MatrixX buffer(2 * rows, 2 * cols);
-    Map<MatrixType, 0, Stride<Dynamic, 2> > map1(buffer.data(), rows, cols, Stride<Dynamic, 2>(2 * rows, 2));
+    Map<MatrixX, 0, Stride<Dynamic, 2> > map1(buffer.data(), rows, cols, Stride<Dynamic, 2>(2 * rows, 2));
     buffer.setZero();
     map1.template selfadjointView<Lower>().rankUpdate(rhs2, s1);
     verifyRankUpdate<Lower>(map1, rhs2, s1);
@@ -295,6 +297,102 @@ void syrk_empty_update(Index size) {
   VERIFY_IS_APPROX(m, ref);
 }
 
+// A fixed-size map may be larger than EIGEN_STACK_ALLOCATION_LIMIT, so updates of its triangle must not copy it to a
+// fixed-size temporary. With a run-time inner stride of 2 they do use a temporary.
+template <int UpLo, int Order, typename StrideType>
+void syrk_large_fixed_size_map(const StrideType& stride) {
+  constexpr int Size = 200;
+  STATIC_CHECK(std::size_t(Size * Size) * sizeof(float) > 128 * 1024);
+  using Fixed = Matrix<float, Size, Size, Order>;
+  using Vector = Matrix<float, Size, 1>;
+  using Dense = Matrix<float, Dynamic, Dynamic, Order>;
+  const VectorXf vectors = VectorXf::Random(2 * Size);
+  const Map<const Vector> u(vectors.data()), v(vectors.data() + Size);
+  const VectorXf x = u, y = v;
+  const MatrixXf lhs = MatrixXf::Random(Size, 3), rhs = MatrixXf::Random(3, Size);
+  VectorXf buffer = VectorXf::Random(2 * Size * Size);
+  Map<Fixed, 0, StrideType> m(buffer.data(), stride);
+  Dense expected = m;
+
+  m.template selfadjointView<UpLo>().rankUpdate(u, 0.5f);
+  expected.template triangularView<UpLo>() += Dense(0.5f * x * x.transpose());
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template selfadjointView<UpLo>().rankUpdate(u, v, 0.5f);
+  expected.template triangularView<UpLo>() += Dense(0.5f * (x * y.transpose() + y * x.transpose()));
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template selfadjointView<UpLo>().rankUpdate(lhs, 0.5f);
+  expected.template triangularView<UpLo>() += Dense(0.5f * lhs * lhs.transpose());
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template triangularView<UpLo>() -= u * v.transpose();
+  expected.template triangularView<UpLo>() -= Dense(x * y.transpose());
+  VERIFY_IS_APPROX(Dense(m), expected);
+  m.template triangularView<UpLo>() = lhs * rhs;
+  expected.template triangularView<UpLo>() = Dense(lhs * rhs);
+  VERIFY_IS_APPROX(Dense(m), expected);
+}
+
+template <int Order>
+void syrk_large_fixed_size_maps() {
+  syrk_large_fixed_size_map<Lower, Order>(Stride<0, 0>());
+  syrk_large_fixed_size_map<Upper, Order>(Stride<0, 0>());
+  syrk_large_fixed_size_map<Lower, Order>(Stride<Dynamic, Dynamic>(400, 2));
+  syrk_large_fixed_size_map<Upper, Order>(Stride<Dynamic, Dynamic>(400, 2));
+}
+
+// The rank update kernels move scalar factors across coefficients, which a noncommutative scalar distinguishes.
+template <int UpLo, int Order, int OtherOrder>
+void syrk_noncommutative(Index size, Index depth) {
+  using namespace noncommutative_product;
+  using Dst = Matrix<Scalar, Dynamic, Dynamic, Order>;
+  using Other = Matrix<Scalar, Dynamic, Dynamic, OtherOrder>;
+  using Column = Matrix<Scalar, Dynamic, 1>;
+  const Other u = random_matrix<Other>(size, depth);
+  const Column x = random_matrix<Column>(size, 1), y = random_matrix<Column>(size, 1);
+  const Dst initial = random_matrix<Dst>(size, size);
+  const Scalar s = random_scalar(), alpha = random_scalar();
+  const auto verify = [&](const Dst& actual, const DenseQ& update) {
+    DenseQ expected = initial;
+    for (Index j = 0; j < size; ++j)
+      for (Index i = 0; i < size; ++i)
+        if (i == j || (i > j) == (UpLo == Lower)) expected(i, j) += update(i, j);
+    VERIFY(DenseQ(actual) == expected);
+  };
+
+  Dst c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(u, alpha);
+  verify(c, scale_left(alpha, product(u, u.adjoint())));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(s * u);
+  const DenseQ su = scale_left(s, u);
+  verify(c, product(su, su.adjoint()));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x, alpha);
+  verify(c, scale_left(alpha, product(x, x.adjoint())));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x.transpose(), alpha);
+  verify(c, scale_left(alpha, product(x, x.adjoint())));
+
+  const DenseQ xy = scale_left(alpha, product(x, y.adjoint()));
+  const DenseQ yx = scale_left(numext::conj(alpha), product(y, x.adjoint()));
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x, y, alpha);
+  verify(c, xy + yx);
+  c = initial;
+  c.template selfadjointView<UpLo>().rankUpdate(x.transpose(), y.transpose(), alpha);
+  verify(c, xy + yx);
+}
+
+template <int UpLo>
+void syrk_noncommutative_orders() {
+  for (Index size : {4, 40})
+    for (Index depth : {Index(1), size + 3}) {
+      syrk_noncommutative<UpLo, ColMajor, ColMajor>(size, depth);
+      syrk_noncommutative<UpLo, ColMajor, RowMajor>(size, depth);
+      syrk_noncommutative<UpLo, RowMajor, ColMajor>(size, depth);
+      syrk_noncommutative<UpLo, RowMajor, RowMajor>(size, depth);
+    }
+}
+
 EIGEN_DECLARE_TEST(product_syrk) {
   using RowMajorMatrixXd EIGEN_UNUSED = Matrix<double, Dynamic, Dynamic, RowMajor>;
 
@@ -315,5 +413,9 @@ EIGEN_DECLARE_TEST(product_syrk) {
 
     CALL_SUBTEST_6(syrk_empty_update<MatrixXd>(48));
     CALL_SUBTEST_7(syrk_empty_update<RowMajorMatrixXd>(48));
+    CALL_SUBTEST_6(syrk_large_fixed_size_maps<ColMajor>());
+    CALL_SUBTEST_7(syrk_large_fixed_size_maps<RowMajor>());
   }
+  CALL_SUBTEST_8(syrk_noncommutative_orders<Lower>());
+  CALL_SUBTEST_8(syrk_noncommutative_orders<Upper>());
 }

@@ -9,8 +9,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
+#define EIGEN_RUNTIME_NO_MALLOC
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 #include <contrib/Eigen/AutoDiff>
@@ -309,7 +311,8 @@ static void test_out_of_order_contraction() {
 template <int DataLayout, int ContractDims>
 static void check_dispatch_pruning_for_rank() {
   using Tensor3 = Tensor<float, 3, DataLayout>;
-  using Contraction = TensorContractionOp<const Eigen::array<DimPair, ContractDims>, const Tensor3, const Tensor3>;
+  using Contraction = TensorContractionOp<const Eigen::array<DimPair, static_cast<std::size_t>(ContractDims)>,
+                                          const Tensor3, const Tensor3>;
   using Evaluator = TensorEvaluator<const Contraction, DefaultDevice>;
 
   for (int lhs_c_int = 0; lhs_c_int < 2; ++lhs_c_int) {
@@ -364,7 +367,7 @@ static void test_consistency() {
   mat4 = mat2.contract(mat1, dims2);
 
   // check that these are equal except for ordering of dimensions
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     for (size_t i = 0; i < 5; i++) {
       for (size_t j = 0; j < 10; j++) {
         VERIFY_IS_APPROX(mat3.data()[i + 5 * j], mat4.data()[j + 10 * i]);
@@ -470,6 +473,26 @@ template <int DataLayout>
 static void test_matrix_transpose_vector() {
   test_matrix_transpose_vector_impl<float, DataLayout>();
   test_matrix_transpose_vector_impl<double, DataLayout>();
+}
+
+template <typename LhsScalar, typename RhsScalar, int DataLayout>
+static void test_mixed_scalars() {
+  using ResScalar = std::complex<float>;
+  Tensor<LhsScalar, 2, DataLayout> lhs(30, 50);
+  Tensor<RhsScalar, 2, DataLayout> rhs(50, 20);
+  lhs.setRandom();
+  rhs.setRandom();
+  const Tensor<ResScalar, 2, DataLayout> clhs = lhs.template cast<ResScalar>(), crhs = rhs.template cast<ResScalar>();
+
+  const Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+  const Tensor<ResScalar, 2, DataLayout> mat = lhs.contract(rhs, dims), mat_ref = clhs.contract(crhs, dims);
+  const Tensor<ResScalar, 1, DataLayout> col = lhs.contract(rhs.chip(3, 1), dims), col_ref = mat_ref.chip(3, 1);
+  const Eigen::array<DimPair, 1> dims1{{DimPair(0, 0)}};
+  const Tensor<ResScalar, 1, DataLayout> row = lhs.chip(7, 0).contract(rhs, dims1), row_ref = mat_ref.chip(7, 0);
+
+  for (Index i = 0; i < mat.size(); ++i) VERIFY_IS_APPROX(mat.data()[i], mat_ref.data()[i]);
+  for (Index i = 0; i < col.size(); ++i) VERIFY_IS_APPROX(col(i), col_ref(i));
+  for (Index i = 0; i < row.size(); ++i) VERIFY_IS_APPROX(row(i), row_ref(i));
 }
 
 template <int DataLayout>
@@ -715,8 +738,8 @@ static void test_autodiff_contraction() {
   Tensor<AD, 2> x(2, 2);
   Tensor<AD, 2> w(2, 2);
   for (int i = 0; i < 4; ++i) {
-    x.data()[i] = AD(1.0f + i, 8, i);
-    w.data()[i] = AD(5.0f + i, 8, 4 + i);
+    x.data()[i] = AD(1.0f + static_cast<float>(i), 8, i);
+    w.data()[i] = AD(5.0f + static_cast<float>(i), 8, 4 + i);
   }
   Eigen::array<DimPair, 1> dims = {{DimPair(1, 0)}};
   const Tensor<AD, 2> z = x.contract(w, dims);
@@ -765,7 +788,7 @@ static void test_load_packet_partial() {
       for (Index n = 0; n <= sub_rows && n <= PacketSize; ++n) {
         const Index i = sub_rows - n;
         for (Index offset = 0; offset + n <= PacketSize; ++offset) {
-          Scalar lanes[PacketSize];
+          Scalar lanes[static_cast<std::size_t>(PacketSize)];
           internal::pstoreu(lanes, sub_mapper.template loadPacketPartial<Packet>(i, j, n, offset));
           for (Index k = 0; k < PacketSize; ++k) {
             Scalar expected(0.0f);
@@ -782,9 +805,10 @@ static void test_load_packet_partial() {
   }
 }
 
-// Matrix-vector contractions reach the matrix-vector kernels with the matrix behind a mapper that returns coefficients
-// by value, so a kernel must not read the neighbor of a coefficient through its address. The real matrix times
-// complex vector case is the one where the matrix and the result scalar differ.
+// A matrix without direct memory reaches the matrix-vector kernels behind a mapper that returns coefficients by value,
+// so a kernel must not read the neighbor of a coefficient through its address. A direct matrix takes the same path if
+// the scalars differ, and a pointer-based mapper if they match. The real matrix times complex vector case is the one
+// where the matrix and the result scalar differ.
 template <typename LhsScalar, typename RhsScalar>
 static void test_column_major_matrix_vector() {
   using ResScalar = decltype(LhsScalar() * RhsScalar());
@@ -795,18 +819,110 @@ static void test_column_major_matrix_vector() {
       Tensor<RhsScalar, 1, ColMajor> vector(cols);
       matrix.setRandom();
       vector.setRandom();
-      Tensor<ResScalar, 1, ColMajor> result = matrix.contract(vector, dims);
-      VERIFY_IS_EQUAL(result.dimension(0), rows);
-      for (Index i = 0; i < rows; ++i) {
-        ResScalar expected(0);
-        for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
-        VERIFY_IS_APPROX(result(i), expected);
-      }
+      const auto verify_product = [&](const auto& lhs, bool direct) {
+        using LhsEvaluator = TensorEvaluator<const std::decay_t<decltype(lhs)>, DefaultDevice>;
+        VERIFY_IS_EQUAL(LhsEvaluator(lhs, DefaultDevice()).data() != nullptr, direct);
+        Tensor<ResScalar, 1, ColMajor> result = lhs.contract(vector, dims);
+        VERIFY_IS_EQUAL(result.dimension(0), rows);
+        for (Index i = 0; i < rows; ++i) {
+          ResScalar expected(0);
+          for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
+          VERIFY_IS_APPROX(result(i), expected);
+        }
+      };
+      verify_product(matrix, /*direct=*/true);
+      verify_product(matrix + matrix.constant(LhsScalar(0)), /*direct=*/false);
     }
   }
 }
 
+template <int DataLayout, typename Scalar>
+static void test_gemv_const_and_output_kernel_default() {
+  tensor_test::test_gemv_const_and_output_kernel<DataLayout, Scalar>(
+      [](auto& dst, const auto& expr, bool forbid_malloc) {
+        // Ensure const-input GEMV contractions do not fall back to heap-allocating evalGemm packing.
+        if (forbid_malloc) Eigen::internal::set_is_malloc_allowed(false);
+        dst = expr;
+        if (forbid_malloc) Eigen::internal::set_is_malloc_allowed(true);
+      });
+}
+
+// A contraction whose operands fit an int index but whose output does not.
+template <int DataLayout>
+static void test_contraction_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using Map2 = TensorMap<Tensor<float, 2, DataLayout, int>>;
+  using Map3 = TensorMap<Tensor<float, 3, DataLayout, int>>;
+  float dummy = 0.0f;  // Only the evaluator's constructor runs; nothing is read.
+  const array<IndexPair<int>, 1> matrix_dims{{IndexPair<int>(1, 0)}};
+  const auto outer = [&](int rows, int cols) {
+    const Map2 lhs(&dummy, rows, 1);
+    const Map2 rhs(&dummy, 1, cols);
+    return evaluator_rejects_extents(lhs.contract(rhs, matrix_dims));
+  };
+  VERIFY(!outer(40000, 40000));  // 1.6e9 coefficients
+  VERIFY(outer(50000, 50000));   // 2.5e9 coefficients
+  VERIFY(outer(46341, 46341));   // the smallest square outer product that overflows
+
+  const array<IndexPair<int>, 1> tensor_dims{{IndexPair<int>(2, 0)}};
+  const auto outer3 = [&](int n) {
+    const Map3 lhs(&dummy, n, n, 1);
+    const Map3 rhs(&dummy, 1, n, n);
+    return evaluator_rejects_extents(lhs.contract(rhs, tensor_dims));
+  };
+  VERIFY(!outer3(200));  // 1.6e9 coefficients
+  VERIFY(outer3(300));   // 8.1e9 coefficients
+#endif
+}
+
+// Operands without coefficients whose other extents multiply beyond an int. The evaluator must form no product of
+// extents before it knows that the output fits, and none of an empty operand's extents at all.
+template <int DataLayout>
+static void test_contraction_empty_operand_extents() {
+  using Tensor2 = Tensor<float, 2, DataLayout, int>;
+  using Tensor3 = Tensor<float, 3, DataLayout, int>;
+  using Tensor4 = Tensor<float, 4, DataLayout, int>;
+  const int n = 65536;  // n * n does not fit an int
+  const array<IndexPair<int>, 1> first_dims{{IndexPair<int>(0, 0)}};
+  {
+    const Tensor3 lhs(0, n, n);
+#ifdef EIGEN_EXCEPTIONS
+    // Contracting the empty extent leaves n * n * 1 zeros, which do not fit.
+    VERIFY(evaluator_rejects_extents(lhs.contract(Tensor2(0, 1), first_dims)));
+#endif
+    // The output (n, n, 0) is empty.
+    const Tensor3 product = lhs.contract(Tensor2(0, 0), first_dims);
+    VERIFY_IS_EQUAL(product.dimension(0), n);
+    VERIFY_IS_EQUAL(product.dimension(1), n);
+    VERIFY_IS_EQUAL(product.dimension(2), 0);
+  }
+  {
+    // The empty extent comes last, so the strides of lhs do not fit either. The output (n, 0, 3) is empty.
+    const Tensor3 lhs(n, n, 0);
+    const Tensor3 product = lhs.contract(Tensor2(n, 3), first_dims);
+    VERIFY_IS_EQUAL(product.dimension(0), n);
+    VERIFY_IS_EQUAL(product.dimension(1), 0);
+    VERIFY_IS_EQUAL(product.dimension(2), 3);
+  }
+  {
+    // The contracted extents (n, n, 0) have no product either, and the output is 2 x 3 zeros.
+    const Tensor4 lhs(2, n, n, 0);
+    const Tensor4 rhs(n, n, 0, 3);
+    const array<IndexPair<int>, 3> dims{{IndexPair<int>(1, 0), IndexPair<int>(2, 1), IndexPair<int>(3, 2)}};
+    Tensor2 product(2, 3);
+    product.setConstant(1.0f);
+    product = lhs.contract(rhs, dims);
+    VERIFY_IS_EQUAL(product.dimension(0), 2);
+    VERIFY_IS_EQUAL(product.dimension(1), 3);
+    for (int i = 0; i < 6; ++i) VERIFY_IS_EQUAL(product.data()[i], 0.0f);
+  }
+}
+
 EIGEN_DECLARE_TEST(tensor_contraction) {
+  CALL_SUBTEST_1(test_contraction_extent_overflow<ColMajor>());
+  CALL_SUBTEST_1(test_contraction_extent_overflow<RowMajor>());
+  CALL_SUBTEST_1(test_contraction_empty_operand_extents<ColMajor>());
+  CALL_SUBTEST_1(test_contraction_empty_operand_extents<RowMajor>());
   CALL_SUBTEST_1(test_evals<ColMajor>());
   CALL_SUBTEST_1(test_evals<RowMajor>());
   CALL_SUBTEST_1(test_scalar<ColMajor>());
@@ -836,6 +952,10 @@ EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_6(test_matrix_vector<RowMajor>());
   CALL_SUBTEST_6(test_matrix_transpose_vector<ColMajor>());
   CALL_SUBTEST_6(test_matrix_transpose_vector<RowMajor>());
+  CALL_SUBTEST_6((test_mixed_scalars<float, std::complex<float>, ColMajor>()));
+  CALL_SUBTEST_6((test_mixed_scalars<float, std::complex<float>, RowMajor>()));
+  CALL_SUBTEST_6((test_mixed_scalars<std::complex<float>, float, ColMajor>()));
+  CALL_SUBTEST_6((test_mixed_scalars<std::complex<float>, float, RowMajor>()));
   CALL_SUBTEST_6(test_tensor_vector<ColMajor>());
   CALL_SUBTEST_6(test_tensor_vector<RowMajor>());
   CALL_SUBTEST_6(test_tensor_vector_reordered<ColMajor>());
@@ -845,6 +965,10 @@ EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_6((test_column_major_matrix_vector<std::complex<double>, std::complex<double>>()));
   CALL_SUBTEST_6((test_column_major_matrix_vector<float, std::complex<float>>()));
   CALL_SUBTEST_6((test_column_major_matrix_vector<double, std::complex<double>>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<ColMajor, float>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<RowMajor, float>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<ColMajor, double>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<RowMajor, double>()));
   CALL_SUBTEST_7(test_small_blocking_factors<ColMajor>());
   CALL_SUBTEST_7(test_small_blocking_factors<RowMajor>());
   CALL_SUBTEST_7(test_tensor_product<ColMajor>());

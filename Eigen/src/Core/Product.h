@@ -321,6 +321,89 @@ class dense_product_base<Lhs, Rhs, Option, InnerProduct>
   }
 };
 
+// The part, Upper or Lower, that holds the product of two dense triangular views of that part with the same scalar
+// type; 0 for other products.
+template <typename Lhs, typename Rhs>
+struct triangular_product_side : std::integral_constant<unsigned int, 0> {};
+template <typename LhsMatrix, unsigned int LhsMode, typename RhsMatrix, unsigned int RhsMode>
+struct triangular_product_side<TriangularView<LhsMatrix, LhsMode>, TriangularView<RhsMatrix, RhsMode>>
+    : std::integral_constant<
+          unsigned int,
+          std::is_same<typename traits<LhsMatrix>::StorageKind, Dense>::value &&
+                  std::is_same<typename traits<RhsMatrix>::StorageKind, Dense>::value &&
+                  std::is_same<typename traits<LhsMatrix>::Scalar, typename traits<RhsMatrix>::Scalar>::value
+              ? (LhsMode& RhsMode&(Upper | Lower))
+              : 0> {};
+
+/** \internal
+ * Adds the solves of a triangular matrix to the product of two triangular views of the same part. The operators that
+ * multiply it by a further view of that part are in TriangularMatrix.h.
+ */
+template <typename Lhs, typename Rhs, int Option, unsigned int UpLo = triangular_product_side<Lhs, Rhs>::value>
+class triangular_product_base : public dense_product_base<Lhs, Rhs, Option> {
+  using Derived = Product<Lhs, Rhs, Option>;
+
+ public:
+  using dense_product_base<Lhs, Rhs, Option>::derived;
+
+  /** \returns the solution x of lhs() * rhs() * x = b for \a Side == OnTheLeft, or of x * lhs() * rhs() = b for
+   * \a Side == OnTheRight. All factors must be square. They are solved with in turn, without forming any product.
+   * \sa TriangularView::solve() */
+  template <int Side, typename Other>
+  EIGEN_DEVICE_FUNC const triangular_solve_retval<Side, Derived, Other> solve(const MatrixBase<Other>& b) const {
+    return triangular_solve_retval<Side, Derived, Other>(derived(), b.derived());
+  }
+  template <typename Other>
+  EIGEN_DEVICE_FUNC const Solve<Derived, Other> solve(const MatrixBase<Other>& b) const {
+    return Solve<Derived, Other>(derived(), b.derived());
+  }
+
+  /** In-place version of solve(). \sa TriangularView::solveInPlace() */
+  template <int Side, typename Other>
+  EIGEN_DEVICE_FUNC void solveInPlace(const MatrixBase<Other>& b) const {
+    eigen_assert(derived().lhs().rows() == derived().lhs().cols() && derived().rhs().rows() == derived().rhs().cols() &&
+                 "solving with a product of triangular views requires square factors");
+    EIGEN_IF_CONSTEXPR (Side == OnTheLeft) {
+      solveFactorInPlace<Side>(derived().lhs(), b);
+      solveFactorInPlace<Side>(derived().rhs(), b);
+    } else {
+      solveFactorInPlace<Side>(derived().rhs(), b);
+      solveFactorInPlace<Side>(derived().lhs(), b);
+    }
+  }
+  template <typename Other>
+  EIGEN_DEVICE_FUNC void solveInPlace(const MatrixBase<Other>& b) const {
+    solveInPlace<OnTheLeft>(b);
+  }
+
+  template <typename RhsType, typename DstType>
+  EIGEN_DEVICE_FUNC void _solve_impl(const RhsType& b, DstType& dst) const {
+    if (!is_same_dense(dst, b)) dst = b;
+    solveInPlace(dst);
+  }
+
+ private:
+  template <int Side, typename Factor, typename Other>
+  EIGEN_DEVICE_FUNC static void solveFactorInPlace(const Factor& factor, const MatrixBase<Other>& b) {
+    factor.template solveInPlace<Side>(b);
+  }
+  // A factor that is itself such a product. The operators for chains of views build it with a const product, and
+  // triangularView() of a non-const product without.
+  template <int Side, typename Lhs2, typename Rhs2, int Option2, typename Other>
+  EIGEN_DEVICE_FUNC static std::enable_if_t<triangular_product_side<Lhs2, Rhs2>::value == UpLo> solveFactorInPlace(
+      const TriangularView<const Product<Lhs2, Rhs2, Option2>, UpLo>& factor, const MatrixBase<Other>& b) {
+    factor.nestedExpression().template solveInPlace<Side>(b);
+  }
+  template <int Side, typename Lhs2, typename Rhs2, int Option2, typename Other>
+  EIGEN_DEVICE_FUNC static std::enable_if_t<triangular_product_side<Lhs2, Rhs2>::value == UpLo> solveFactorInPlace(
+      const TriangularView<Product<Lhs2, Rhs2, Option2>, UpLo>& factor, const MatrixBase<Other>& b) {
+    factor.nestedExpression().template solveInPlace<Side>(b);
+  }
+};
+
+template <typename Lhs, typename Rhs, int Option>
+class triangular_product_base<Lhs, Rhs, Option, 0> : public dense_product_base<Lhs, Rhs, Option> {};
+
 }  // namespace internal
 
 // Generic API dispatcher
@@ -331,11 +414,11 @@ class ProductImpl : public internal::generic_xpr_base<Product<Lhs, Rhs, Option>,
 };
 
 template <typename Lhs, typename Rhs, int Option>
-class ProductImpl<Lhs, Rhs, Option, Dense> : public internal::dense_product_base<Lhs, Rhs, Option> {
+class ProductImpl<Lhs, Rhs, Option, Dense> : public internal::triangular_product_base<Lhs, Rhs, Option> {
   using Derived = Product<Lhs, Rhs, Option>;
 
  public:
-  using Base = typename internal::dense_product_base<Lhs, Rhs, Option>;
+  using Base = typename internal::triangular_product_base<Lhs, Rhs, Option>;
   EIGEN_DENSE_PUBLIC_INTERFACE(Derived)
  protected:
   enum {

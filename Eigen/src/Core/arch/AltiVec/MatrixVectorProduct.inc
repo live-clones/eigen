@@ -340,7 +340,7 @@ EIGEN_ALWAYS_INLINE void storeMaddData(ResScalar* res, ResScalar& alpha, ResScal
 #ifdef USE_GEMV_MMA
 template <typename LhsPacket, typename RhsPacket, bool accumulate>
 EIGEN_ALWAYS_INLINE void pger_vecMMA_acc(__vector_quad* acc, const RhsPacket& a, const LhsPacket& b) {
-  if (accumulate) {
+  EIGEN_IF_CONSTEXPR (accumulate) {
     __builtin_mma_xvf32gerpp(acc, (__vector unsigned char)a, (__vector unsigned char)b);
   } else {
     __builtin_mma_xvf32ger(acc, (__vector unsigned char)a, (__vector unsigned char)b);
@@ -350,7 +350,7 @@ EIGEN_ALWAYS_INLINE void pger_vecMMA_acc(__vector_quad* acc, const RhsPacket& a,
 /** \internal perform a matrix multiply and accumulate of vector_pair a and packet b */
 template <typename LhsPacket, typename RhsPacket, bool accumulate>
 EIGEN_ALWAYS_INLINE void pger_vecMMA_acc(__vector_quad* acc, __vector_pair& a, const LhsPacket& b) {
-  if (accumulate) {
+  EIGEN_IF_CONSTEXPR (accumulate) {
     __builtin_mma_xvf64gerpp(acc, a, (__vector unsigned char)b);
   } else {
     __builtin_mma_xvf64ger(acc, a, (__vector unsigned char)b);
@@ -401,7 +401,10 @@ EIGEN_STRONG_INLINE void gemv_col(mapper_index_t<LhsMapper> rows, mapper_index_t
 #endif
 
   // TODO: improve the following heuristic:
-  const Index block_cols = cols < 128 ? cols : (lhsStride * sizeof(LhsScalar) < 16000 ? 16 : 8);
+  const Index block_cols =
+      cols < 128
+          ? cols
+          : (static_cast<std::size_t>(lhsStride) < numext::div_ceil(std::size_t(16000), sizeof(LhsScalar)) ? 16 : 8);
   ResPacket palpha = pset1<ResPacket>(alpha);
 
   for (Index j2 = 0; j2 < cols; j2 += block_cols) {
@@ -455,8 +458,9 @@ EIGEN_ALWAYS_INLINE void outputVecCol(const Packet4f& acc, float* result, const 
 }
 
 template <Index num_acc, bool extraRows, Index size>
-EIGEN_ALWAYS_INLINE void outputVecColResults(Packet4f (&acc)[num_acc][size], float* result, const Packet4f& pAlpha,
-                                             Index extra_rows) {
+EIGEN_ALWAYS_INLINE void outputVecColResults(
+    Packet4f (&acc)[static_cast<std::size_t>(num_acc)][static_cast<std::size_t>(size)], float* result,
+    const Packet4f& pAlpha, Index extra_rows) {
   constexpr Index real_acc = (num_acc - (extraRows ? 1 : 0));
   for (Index k = 0; k < real_acc; k++) {
     outputVecCol<false>(acc[k][0], result + k * 4, pAlpha, extra_rows);
@@ -481,7 +485,8 @@ EIGEN_ALWAYS_INLINE Packet8bf loadColRows(const LhsMapper& lhs, mapper_index_t<L
 
 // Accumulators k and k + 1 take rows 4 * k ... 4 * k + 7 of the block; only its rows below `valid_rows` exist.
 template <Index num_acc, typename LhsMapper, bool zero>
-EIGEN_ALWAYS_INLINE void loadVecLoopVSX(Index k, LhsMapper& lhs, Packet4f (&a0)[num_acc][2], Index valid_rows) {
+EIGEN_ALWAYS_INLINE void loadVecLoopVSX(Index k, LhsMapper& lhs, Packet4f (&a0)[static_cast<std::size_t>(num_acc)][2],
+                                        Index valid_rows) {
   const auto row = convert_index<mapper_index_t<LhsMapper>>(k * 4);
   const Index rows_left = valid_rows - k * 4;
   Packet8bf c0 = loadColRows(lhs, row, 0, rows_left);
@@ -502,7 +507,8 @@ EIGEN_ALWAYS_INLINE void loadVecLoopVSX(Index k, LhsMapper& lhs, Packet4f (&a0)[
 }
 
 template <Index num_acc, bool zero>
-EIGEN_ALWAYS_INLINE void multVecVSX(Packet4f (&acc)[num_acc][2], Packet4f (&a0)[num_acc][2], Packet4f (&b0)[2]) {
+EIGEN_ALWAYS_INLINE void multVecVSX(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2],
+                                    Packet4f (&a0)[static_cast<std::size_t>(num_acc)][2], Packet4f (&b0)[2]) {
   for (Index k = 0; k < num_acc; k++) {
     for (Index i = 0; i < (zero ? 1 : 2); i++) {
       acc[k][i] = pmadd(b0[i], a0[k][i], acc[k][i]);
@@ -546,9 +552,9 @@ EIGEN_ALWAYS_INLINE Packet8bf loadColData(RhsMapper& rhs, Index j, Index count, 
 }
 
 template <Index num_acc, typename LhsMapper, typename RhsMapper, bool zero, bool linear>
-EIGEN_ALWAYS_INLINE void vecColLoopVSX(Index j, Index xend, LhsMapper& lhs, RhsMapper& rhs, Packet4f (&acc)[num_acc][2],
-                                       Index valid_rows) {
-  Packet4f a0[num_acc][2], b0[2];
+EIGEN_ALWAYS_INLINE void vecColLoopVSX(Index j, Index xend, LhsMapper& lhs, RhsMapper& rhs,
+                                       Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2], Index valid_rows) {
+  Packet4f a0[static_cast<std::size_t>(num_acc)][2], b0[2];
   const auto col = convert_index<mapper_index_t<LhsMapper>>(j);
   Packet8bf b2 = loadColData<RhsMapper, linear>(rhs, col, convert_index<mapper_index_t<LhsMapper>>(zero ? 1 : 2),
                                                 convert_index<mapper_index_t<LhsMapper>>(xend - j));
@@ -577,7 +583,7 @@ EIGEN_ALWAYS_INLINE void vecColLoopVSX(Index j, Index xend, LhsMapper& lhs, RhsM
 }
 
 template <Index num_acc>
-EIGEN_ALWAYS_INLINE void addResultsVSX(Packet4f (&acc)[num_acc][2]) {
+EIGEN_ALWAYS_INLINE void addResultsVSX(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2]) {
   for (Index i = 0; i < num_acc; i++) {
     acc[i][0] = acc[i][0] + acc[i][1];
   }
@@ -596,7 +602,7 @@ void colVSXVecColLoopBody(Index& row, Index cend, Index xend, Index rows, LhsMap
   constexpr bool multiIters = !extraRows && (num_acc == MAX_BFLOAT16_VEC_ACC_VSX);
 
   do {
-    Packet4f acc[num_acc][2];
+    Packet4f acc[static_cast<std::size_t>(num_acc)][2];
 
     zeroAccumulators<num_acc, 2>(acc);
 
@@ -685,7 +691,7 @@ EIGEN_ALWAYS_INLINE void calcVSXVecColLoops(Index cend, Index xend, Index rows, 
 
 template <const Index size, bool inc, Index delta>
 EIGEN_ALWAYS_INLINE void storeBF16fromResult(bfloat16* dst, const Packet8bf& data, Index resInc, Index extra) {
-  if (inc) {
+  EIGEN_IF_CONSTEXPR (inc) {
     EIGEN_IF_CONSTEXPR (size < 8) {
       pscatter_partial(dst + delta * resInc, data, resInc, extra);
     } else {
@@ -779,7 +785,8 @@ void gemv_bfloat16_col(Index rows, Index cols, const LhsMapper& alhs, const RhsM
   const Index lhsStride = lhs.stride();
 
   // TODO: improve the following heuristic:
-  const Index block_cols = cols < 128 ? cols : (lhsStride * sizeof(bfloat16) < 16000 ? 16 : 8);
+  const Index block_cols =
+      cols < 128 ? cols : (static_cast<std::size_t>(lhsStride) < 16000 / sizeof(bfloat16) ? 16 : 8);
   float falpha = Eigen::bfloat16_impl::bfloat16_to_float(alpha);
   Packet4f pAlpha = pset1<Packet4f>(falpha);
 
@@ -803,7 +810,9 @@ void gemv_bfloat16_col(Index rows, Index cols, const LhsMapper& alhs, const RhsM
 }
 
 template <Index num_acc, Index size>
-EIGEN_ALWAYS_INLINE void outputVecResults(Packet4f (&acc)[num_acc][size], float* result, const Packet4f& pAlpha) {
+EIGEN_ALWAYS_INLINE void outputVecResults(
+    Packet4f (&acc)[static_cast<std::size_t>(num_acc)][static_cast<std::size_t>(size)], float* result,
+    const Packet4f& pAlpha) {
   constexpr Index extra = num_acc & 3;
 
   for (Index k = 0; k < num_acc; k += 4) {
@@ -813,7 +822,7 @@ EIGEN_ALWAYS_INLINE void outputVecResults(Packet4f (&acc)[num_acc][size], float*
     if (num_acc > (k + 3)) {
       pstoreu(result + k, d0);
     } else {
-      if (extra == 3) {
+      EIGEN_IF_CONSTEXPR (extra == 3) {
         pstoreu_partial(result + k, d0, extra);
       } else {
         memcpy((void*)(result + k), (void*)(&d0), sizeof(float) * extra);
@@ -823,7 +832,7 @@ EIGEN_ALWAYS_INLINE void outputVecResults(Packet4f (&acc)[num_acc][size], float*
 }
 
 template <Index num_acc>
-EIGEN_ALWAYS_INLINE void preduxVecResults2VSX(Packet4f (&acc)[num_acc][2], Index k) {
+EIGEN_ALWAYS_INLINE void preduxVecResults2VSX(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2], Index k) {
   if (num_acc > (k + 1)) {
     acc[k][1] = vec_mergel(acc[k + 0][0], acc[k + 1][0]);
     acc[k][0] = vec_mergeh(acc[k + 0][0], acc[k + 1][0]);
@@ -831,7 +840,7 @@ EIGEN_ALWAYS_INLINE void preduxVecResults2VSX(Packet4f (&acc)[num_acc][2], Index
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 8);
   } else {
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 8);
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 12);
 #else
     acc[k][0] += vec_sld(acc[k][0], acc[k][0], 4);
@@ -840,7 +849,7 @@ EIGEN_ALWAYS_INLINE void preduxVecResults2VSX(Packet4f (&acc)[num_acc][2], Index
 }
 
 template <Index num_acc>
-EIGEN_ALWAYS_INLINE void preduxVecResultsVSX(Packet4f (&acc)[num_acc][2]) {
+EIGEN_ALWAYS_INLINE void preduxVecResultsVSX(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2]) {
   for (Index k = 0; k < num_acc; k += 4) {
     preduxVecResults2VSX<num_acc>(acc, k + 0);
     if (num_acc > (k + 2)) {
@@ -857,8 +866,8 @@ EIGEN_ALWAYS_INLINE void preduxVecResultsVSX(Packet4f (&acc)[num_acc][2]) {
 
 #ifndef _ARCH_PWR9
 EIGEN_ALWAYS_INLINE Packet8us loadPacketPartialZero(const Packet8us& data, Index extra_cols) {
-  Packet16uc shift = pset1<Packet16uc>(8 * 2 * (8 - extra_cols));
-#ifdef _BIG_ENDIAN
+  Packet16uc shift = pset1<Packet16uc>(static_cast<unsigned char>(8 * 2 * (8 - extra_cols)));
+#if EIGEN_ALTIVEC_BIG_ENDIAN
   return reinterpret_cast<Packet8us>(vec_slo(vec_sro(reinterpret_cast<Packet16uc>(data), shift), shift));
 #else
   return reinterpret_cast<Packet8us>(vec_sro(vec_slo(reinterpret_cast<Packet16uc>(data), shift), shift));
@@ -867,15 +876,15 @@ EIGEN_ALWAYS_INLINE Packet8us loadPacketPartialZero(const Packet8us& data, Index
 #endif
 
 template <Index num_acc, typename LhsMapper, typename RhsMapper, bool extra>
-EIGEN_ALWAYS_INLINE void multVSXVecLoop(Packet4f (&acc)[num_acc][2], const LhsMapper& lhs, RhsMapper& rhs, Index j,
-                                        Index extra_cols) {
-  Packet4f a0[num_acc][2], b0[2];
+EIGEN_ALWAYS_INLINE void multVSXVecLoop(Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2], const LhsMapper& lhs,
+                                        RhsMapper& rhs, Index j, Index extra_cols) {
+  Packet4f a0[static_cast<std::size_t>(num_acc)][2], b0[2];
   Packet8bf a1, b1;
   using MapperIndex = mapper_index_t<LhsMapper>;
   const MapperIndex col = convert_index<MapperIndex>(j);
   const MapperIndex extraCols = convert_index<MapperIndex>(extra_cols);
 
-  if (extra) {
+  EIGEN_IF_CONSTEXPR (extra) {
     b1 = rhs.template loadPacketPartial<Packet8bf>(col, extraCols);
 #ifndef _ARCH_PWR9
     b1 = loadPacketPartialZero(b1.m_val, extra_cols);
@@ -888,7 +897,7 @@ EIGEN_ALWAYS_INLINE void multVSXVecLoop(Packet4f (&acc)[num_acc][2], const LhsMa
 
   const LhsMapper lhs2 = lhs.getSubMapper(0, col);
   for (int k = 0; k < num_acc; k++) {
-    if (extra) {
+    EIGEN_IF_CONSTEXPR (extra) {
       a1 = lhs2.template loadPacketPartial<Packet8bf>(k, 0, extraCols);
 #ifndef _ARCH_PWR9
       a1 = loadPacketPartialZero(a1.m_val, extra_cols);
@@ -904,8 +913,8 @@ EIGEN_ALWAYS_INLINE void multVSXVecLoop(Packet4f (&acc)[num_acc][2], const LhsMa
 }
 
 template <Index num_acc, typename LhsMapper, typename RhsMapper>
-EIGEN_ALWAYS_INLINE void vecVSXLoop(Index cols, const LhsMapper& lhs, RhsMapper& rhs, Packet4f (&acc)[num_acc][2],
-                                    Index extra_cols) {
+EIGEN_ALWAYS_INLINE void vecVSXLoop(Index cols, const LhsMapper& lhs, RhsMapper& rhs,
+                                    Packet4f (&acc)[static_cast<std::size_t>(num_acc)][2], Index extra_cols) {
   Index j = 0;
   for (; j + 8 <= cols; j += 8) {
     multVSXVecLoop<num_acc, LhsMapper, RhsMapper, false>(acc, lhs, rhs, j, extra_cols);
@@ -923,7 +932,7 @@ void colVSXVecLoopBody(Index& row, Index cols, Index rows, LhsMapper& lhs, RhsMa
   const Index extra_cols = (cols & 7);
 
   do {
-    Packet4f acc[num_acc][2];
+    Packet4f acc[static_cast<std::size_t>(num_acc)][2];
 
     zeroAccumulators<num_acc, 2>(acc);
 
@@ -1026,7 +1035,7 @@ const Packet16uc p16uc_COMPLEX32_XORFLIP = {0x44, 0x55, 0x66, 0x77, 0x00, 0x11, 
 const Packet16uc p16uc_COMPLEX64_XORFLIP = {0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
                                             0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77};
 
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
 const Packet16uc p16uc_COMPLEX32_CONJ_XOR = {0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
                                              0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00};
 const Packet16uc p16uc_COMPLEX64_CONJ_XOR = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1046,7 +1055,7 @@ const Packet16uc p16uc_COMPLEX64_CONJ_XOR2 = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 #endif
 
-#ifdef _BIG_ENDIAN
+#if EIGEN_ALTIVEC_BIG_ENDIAN
 #define COMPLEX_DELTA 0
 #else
 #define COMPLEX_DELTA 2
@@ -1189,15 +1198,7 @@ EIGEN_ALWAYS_INLINE void pload_realimag_row(RhsScalar* src, Packet2d& r, Packet2
 }
 
 /** \internal load and splat a complex value into a vector - column-wise */
-EIGEN_ALWAYS_INLINE Packet4f pload_realimag_combine(std::complex<float>* src) {
-#ifdef EIGEN_VECTORIZE_VSX
-  Packet4f ret;
-  __asm__("lxvdsx %x0,%y1" : "=wa"(ret) : "Z"(*(reinterpret_cast<double*>(src) + 0)));
-  return ret;
-#else
-  return Packet4f(ploaddup<Packet2d>(reinterpret_cast<double*>(src)));
-#endif
-}
+EIGEN_ALWAYS_INLINE Packet4f pload_realimag_combine(std::complex<float>* src) { return pset1<Packet2cf>(*src).v; }
 
 EIGEN_ALWAYS_INLINE Packet2d pload_realimag_combine(std::complex<double>* src) { return ploadu<Packet1cd>(src).v; }
 
@@ -1234,7 +1235,10 @@ EIGEN_ALWAYS_INLINE Packet2d pload_complex(Packet1cd* src) {
 
 /** \internal load a full vector from complex location - column-wise */
 EIGEN_ALWAYS_INLINE Packet4f pload_complex_full(std::complex<float>* src) {
-  return Packet4f(ploaddup<Packet2d>(reinterpret_cast<double*>(src)));
+  // Read through memcpy: a double lvalue may not alias the std::complex<float> stores that set *src.
+  double bits;
+  memcpy(&bits, src, sizeof(bits));
+  return Packet4f(pset1<Packet2d>(bits));
 }
 
 EIGEN_ALWAYS_INLINE Packet2d pload_complex_full(std::complex<double>* src) { return ploadu<Packet1cd>(src).v; }
@@ -2097,7 +2101,10 @@ EIGEN_STRONG_INLINE void gemv_complex_col(mapper_index_t<LhsMapper> rows, mapper
   const Index n1 = rows - 1 * ResPacketSize + 1;
 
   // TODO: improve the following heuristic:
-  const Index block_cols = cols < 128 ? cols : (lhsStride * sizeof(LhsScalar) < 16000 ? 16 : 8);
+  const Index block_cols =
+      cols < 128
+          ? cols
+          : (static_cast<std::size_t>(lhsStride) < numext::div_ceil(std::size_t(16000), sizeof(LhsScalar)) ? 16 : 8);
 
   using AlphaData = alpha_store<PResPacket, ResPacket, ResScalar, Scalar>;
   AlphaData alpha_data(alpha);
@@ -2152,7 +2159,7 @@ EIGEN_STRONG_INLINE void gemv_complex_col(mapper_index_t<LhsMapper> rows, mapper
 
 template <typename Scalar, int N>
 struct ScalarBlock {
-  Scalar scalar[N];
+  Scalar scalar[static_cast<std::size_t>(N)];
 };
 
 #ifdef USE_GEMV_MMA
@@ -2407,7 +2414,7 @@ EIGEN_STRONG_INLINE void gemv_row(mapper_index_t<LhsMapper> rows, mapper_index_t
   // TODO: fine tune the following heuristic. The rationale is that if the matrix is very large,
   //       processing 8 rows at once might be counter productive wrt cache.
 #ifndef GCC_ONE_VECTORPAIR_BUG
-  const Index n8 = lhs.stride() * sizeof(LhsScalar) > 32000 ? (rows - 7) : (rows - 7);
+  const Index n8 = rows - 7;
   const Index n4 = rows - 3;
   const Index n2 = rows - 1;
 #endif
@@ -2759,7 +2766,7 @@ EIGEN_STRONG_INLINE void gemv_complex_row(mapper_index_t<LhsMapper> rows, mapper
   // TODO: fine tune the following heuristic. The rationale is that if the matrix is very large,
   //       processing 8 rows at once might be counter productive wrt cache.
 #ifndef GCC_ONE_VECTORPAIR_BUG
-  const Index n8 = lhs.stride() * sizeof(LhsScalar) > 32000 ? (rows - 7) : (rows - 7);
+  const Index n8 = rows - 7;
   const Index n4 = rows - 3;
   const Index n2 = rows - 1;
 #endif

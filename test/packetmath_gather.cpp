@@ -58,21 +58,22 @@ std::vector<Index> large_strides() {
 template <typename Scalar, typename Packet>
 void pgather_pscatter_large_stride() {
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
-  if (PacketSize < 2) return;
-  for (Index s : large_strides<Packet>()) {
-    // Opaque, as in production: clang 14-20 merge _mm_set_pd(p[0x7fffffff], p[0]) into one load at a constant stride.
-    volatile Index runtime_stride = s;
-    const Index stride = runtime_stride;
-    large_stride_lanes<Scalar> lanes(PacketSize, stride);
-    if (lanes.from == nullptr) continue;
-    Scalar actual[PacketSize], expected[PacketSize];
-    for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(i + 1);
-    internal::pstoreu(actual, internal::pgather<Scalar, Packet>(lanes.from, stride));
-    VERIFY(areEqualBits(expected, actual, PacketSize, false));
-    for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(2 * i + 3);
-    internal::pscatter<Scalar, Packet>(lanes.from, internal::ploadu<Packet>(expected), stride);
-    for (Index i = 0; i < PacketSize; ++i) actual[i] = lanes.from[i * stride];
-    VERIFY(areEqualBits(expected, actual, PacketSize, false));
+  EIGEN_IF_CONSTEXPR (PacketSize >= 2) {
+    for (Index s : large_strides<Packet>()) {
+      // Opaque, as in production: clang 14-20 merge _mm_set_pd(p[0x7fffffff], p[0]) into one load at a constant stride.
+      volatile Index runtime_stride = s;
+      const Index stride = runtime_stride;
+      large_stride_lanes<Scalar> lanes(PacketSize, stride);
+      if (lanes.from == nullptr) continue;
+      Scalar actual[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
+      for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(i + 1);
+      internal::pstoreu(actual, internal::pgather<Scalar, Packet>(lanes.from, stride));
+      VERIFY(areEqualBits(expected, actual, PacketSize, false));
+      for (Index i = 0; i < PacketSize; ++i) expected[i] = Scalar(2 * i + 3);
+      internal::pscatter<Scalar, Packet>(lanes.from, internal::ploadu<Packet>(expected), stride);
+      for (Index i = 0; i < PacketSize; ++i) actual[i] = lanes.from[i * stride];
+      VERIFY(areEqualBits(expected, actual, PacketSize, false));
+    }
   }
 }
 
@@ -88,7 +89,7 @@ void masked_pgather_pscatter_large_stride() {
     const Index stride = runtime_stride;
     large_stride_lanes<Scalar> lanes(PacketSize, stride, mask);
     if (lanes.from == nullptr) continue;
-    Scalar actual[PacketSize], expected[PacketSize];
+    Scalar actual[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
     for (Index i = 0; i < PacketSize; ++i) expected[i] = (i % 2 == 0) ? Scalar(i + 1) : Scalar(-1);
     internal::pstoreu(actual, internal::pgather(internal::pset1<Packet>(Scalar(-1)), lanes.from, stride, mask));
     VERIFY(areEqualBits(expected, actual, PacketSize, false));
@@ -107,16 +108,16 @@ struct runall<Scalar, Packet, false, false> {
     using Bits = typename numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
     const Bits nan_payload = numext::bit_cast<Bits>(NumTraits<Scalar>::quiet_NaN()) | Bits(0x123);
     samples.push_back(numext::bit_cast<Scalar>(nan_payload));
-    Scalar actual[PacketSize], expected[PacketSize];
+    Scalar actual[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
     for (Index stride : {Index(-7), Index(-2), Index(-1), Index(0), Index(1), Index(2), Index(3), Index(7)}) {
-      const Index span = (PacketSize - 1) * numext::abs(stride) + 1;
-      for (Index offset = 0; offset < PacketSize; ++offset) {
+      const std::size_t span = (PacketSize - 1) * static_cast<std::size_t>(numext::abs(stride)) + 1;
+      for (std::size_t offset = 0; offset < PacketSize; ++offset) {
         // Exact-size new[] lets sanitizers detect reads past the last gathered coefficient.
         std::unique_ptr<Scalar[]> storage(new Scalar[span + offset]);
         Scalar* data = storage.get() + offset;
         const Scalar* from = stride < 0 ? data + span - 1 : data;
-        for (Index rotation = 0; rotation < Index(samples.size()); ++rotation) {
-          for (Index i = 0; i < span; ++i) data[i] = samples[(i + rotation) % samples.size()];
+        for (std::size_t rotation = 0; rotation < samples.size(); ++rotation) {
+          for (std::size_t i = 0; i < span; ++i) data[i] = samples[(i + rotation) % samples.size()];
           for (Index i = 0; i < PacketSize; ++i) expected[i] = from[i * stride];
           volatile Index runtime_stride = stride;
           internal::pstoreu(actual, internal::pgather<Scalar, Packet>(from, runtime_stride));

@@ -137,7 +137,7 @@ static void test_shuffling_cost_and_block_requirements() {
 
   const auto scalar_cost = eval.costPerCoeff(/*vectorized=*/false);
   const auto vec_cost = eval.costPerCoeff(/*vectorized=*/true);
-  if (ShuffleEval::PacketAccess && ShuffleEval::PacketSize > 1) {
+  EIGEN_IF_CONSTEXPR (ShuffleEval::PacketAccess && ShuffleEval::PacketSize > 1) {
     VERIFY(vec_cost.compute_cycles() < scalar_cost.compute_cycles());
   }
 

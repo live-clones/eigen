@@ -11,7 +11,7 @@
 // self-adjoint view (dense result), in both operand orders, against dense references.
 
 #include "sparse.h"
-#include "NonCommutativeScalar.h"
+#include "noncommutative_product_helpers.h"
 
 // Fills a sparse matrix and its dense reference with the same values, with row and column `empty` left empty.
 template <typename Scalar, int Order, typename StorageIndex>
@@ -196,10 +196,7 @@ void sparse_dense_view_products(Index rows, Index size, bool compressed) {
   SparseType S(rows, size), T(size, rows);
   init_sparse_operand(referenceS, S, internal::random<Index>(0, numext::mini(rows, size) - 1), compressed);
   init_sparse_operand(referenceT, T, internal::random<Index>(0, numext::mini(rows, size) - 1), compressed);
-  // A real diagonal, as a self-adjoint matrix has: the imaginary part of a stored diagonal is read by the dense
-  // assignment of a self-adjoint view and ignored by the dense self-adjoint product kernel.
   DenseMatrix A = DenseMatrix::Random(size, size);
-  A.diagonal() = A.diagonal().real().template cast<Scalar>();
 
   check_view_products(S, T, referenceS, referenceT, A.template triangularView<Upper>());
   check_view_products(S, T, referenceS, referenceT, A.template triangularView<Lower>());
@@ -309,7 +306,6 @@ void sparse_dense_view_products(Index rows, Index size, bool compressed) {
   // A real sparse operand with a complex view, and the reverse.
   const SparseMatrix<RealScalar, Order, StorageIndex> realS = referenceS.real().sparseView();
   ComplexMatrix complexA = ComplexMatrix::Random(size, size);
-  complexA.diagonal() = complexA.diagonal().real().template cast<ComplexScalar>();
   VERIFY_IS_APPROX(ComplexMatrix(realS * complexA.template selfadjointView<Lower>()),
                    ComplexMatrix(referenceS.real() * dense_view(complexA.template selfadjointView<Lower>())));
   const SparseMatrix<ComplexScalar, Order, StorageIndex> complexT =
@@ -318,6 +314,32 @@ void sparse_dense_view_products(Index rows, Index size, bool compressed) {
   VERIFY_IS_APPROX(ComplexMatrix(realA.template triangularView<UnitLower>() * complexT),
                    ComplexMatrix(dense_view(realA.template triangularView<UnitLower>()) *
                                  referenceT.template cast<ComplexScalar>()));
+}
+
+// A dense view takes the order-preserving path of the noncommutative scalars, a sparse factor the one of its own
+// kernel.
+template <int Order>
+void sparse_dense_view_noncommutative(Index size) {
+  using namespace noncommutative_product;
+  const DenseQ a = random_matrix<DenseQ>(size, size);
+  DenseQ b = DenseQ::Constant(size, size, Scalar(0));
+  SparseMatrix<Scalar, Order> sparse(size, size);
+  for (Index j = 0; j < size; ++j)
+    for (Index i = 0; i < size; ++i)
+      if (internal::random<int>(0, 2) != 0) sparse.insert(i, j) = b(i, j) = random_scalar();
+  const auto s = a.template selfadjointView<Lower>();
+  const auto t = a.template triangularView<Upper>();
+  const DenseQ h = selfadjoint<Lower>(a), u = triangular<Upper>(a);
+  DenseQ result(size, size);
+
+  verify_assignments(result, sparse * s, product(b, h));
+  verify_assignments(result, s * sparse, product(h, b));
+  verify_assignments(result, sparse * t, product(b, u));
+  verify_assignments(result, t * sparse, product(u, b));
+  verify_assignments(result, sparse.template triangularView<Lower>() * s, product(triangular<Lower>(b), h));
+  verify_assignments(result, s * sparse.template triangularView<Lower>(), product(h, triangular<Lower>(b)));
+  verify_assignments(result, sparse.template selfadjointView<Lower>() * s, product(selfadjoint<Lower>(b), h));
+  verify_assignments(result, sparse.template selfadjointView<Lower>() * t, product(selfadjoint<Lower>(b), u));
 }
 
 template <typename Scalar, int Order, typename StorageIndex>
@@ -343,4 +365,9 @@ EIGEN_DECLARE_TEST(sparse_structured_products) {
   }
   CALL_SUBTEST_4((sparse_scaled_permutation_scale_side<ColMajor>()));
   CALL_SUBTEST_4((sparse_scaled_permutation_scale_side<RowMajor>()));
+  for (Index size : {4, 20}) {
+    TEST_SET_BUT_UNUSED_VARIABLE(size);
+    CALL_SUBTEST_4(sparse_dense_view_noncommutative<ColMajor>(size));
+    CALL_SUBTEST_4(sparse_dense_view_noncommutative<RowMajor>(size));
+  }
 }

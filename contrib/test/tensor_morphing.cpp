@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -144,7 +145,7 @@ static void test_const_slice() {
   DSizes<DenseIndex, 1> offsets;
   offsets[0] = 0;
   TensorRef<const Tensor<const T, 1>> slice_ref(m.slice(offsets, m.dimensions()));
-  VERIFY_IS_EQUAL(slice_ref(0), 42);
+  VERIFY_IS_EQUAL(slice_ref(0), b[0]);
 }
 
 template <typename T, int DataLayout>
@@ -256,7 +257,7 @@ static void test_slice_raw_data() {
   VERIFY_IS_EQUAL(slice1.dimensions().TotalSize(), 1);
   VERIFY_IS_EQUAL(slice1.data()[0], tensor(1, 2, 3, 4));
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     extents = Eigen::DSizes<ptrdiff_t, 4>(2, 1, 1, 1);
     auto slice2 = SliceEvaluator(tensor.slice(offsets, extents), DefaultDevice());
     VERIFY_IS_EQUAL(slice2.dimensions().TotalSize(), 2);
@@ -275,7 +276,7 @@ static void test_slice_raw_data() {
   VERIFY_IS_EQUAL(slice3.dimensions().TotalSize(), 2);
   VERIFY_IS_EQUAL(slice3.data(), static_cast<T*>(0));
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     offsets = Eigen::DSizes<ptrdiff_t, 4>(0, 2, 3, 4);
     extents = Eigen::DSizes<ptrdiff_t, 4>(3, 2, 1, 1);
     auto slice4 = SliceEvaluator(tensor.slice(offsets, extents), DefaultDevice());
@@ -297,7 +298,7 @@ static void test_slice_raw_data() {
     }
   }
 
-  if (DataLayout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (DataLayout == ColMajor) {
     offsets = Eigen::DSizes<ptrdiff_t, 4>(0, 0, 0, 4);
     extents = Eigen::DSizes<ptrdiff_t, 4>(3, 5, 7, 2);
     auto slice5 = SliceEvaluator(tensor.slice(offsets, extents), DefaultDevice());
@@ -646,7 +647,25 @@ static void test_empty_slice() {
 // The type/layout sweeps reach CALL_SUBTEST_N through CALL_SUBTESTS_TYPES_LAYOUTS,
 // which the configure-time suffix scan cannot see; list the parts explicitly.
 // EIGEN_SUFFIXES;1;2;3;4;5;6;7;8
+// The product of the new extents must not wrap around to the input's size.
+template <int DataLayout>
+static void test_reshape_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntTensor = Tensor<float, 2, DataLayout, int>;
+  const auto rejected = [](const auto& input, int rows, int cols) {
+    return evaluator_rejects_extents(input.reshape(array<int, 2>{{rows, cols}}));
+  };
+  const IntTensor column(65536, 1);
+  VERIFY(!rejected(column, 1, 65536));
+  VERIFY(rejected(column, 65536, 65537));  // 2^32 + 2^16 wraps to the input's 2^16 coefficients
+  const IntTensor empty(0, 3);
+  VERIFY(rejected(empty, 65536, 65536));  // 2^32 wraps to zero
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_morphing) {
+  CALL_SUBTEST_1(test_reshape_extent_overflow<ColMajor>());
+  CALL_SUBTEST_1(test_reshape_extent_overflow<RowMajor>());
   CALL_SUBTEST_1(test_simple_reshape<void>());
   CALL_SUBTEST_1(test_static_reshape<void>());
   CALL_SUBTEST_1(test_reshape_as_lvalue<void>());

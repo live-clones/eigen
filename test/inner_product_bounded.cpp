@@ -28,8 +28,10 @@ void bounded_inner_products(const Scalar& imaginary_unit = Scalar(0)) {
     Bounded a(size), b(size);
     Scalar dot = 0, product = 0;
     for (Index i = 0; i < size; ++i) {
-      a(i) = Scalar(i % 5 - 2) + imaginary_unit * Scalar(i % 3 - 1);
-      b(i) = Scalar(i % 3 + 1) + imaginary_unit * Scalar(i % 2);
+      a(i) = internal::scalar_from_index<Scalar>(i % 5 - 2) +
+             imaginary_unit * internal::scalar_from_index<Scalar>(i % 3 - 1);
+      b(i) =
+          internal::scalar_from_index<Scalar>(i % 3 + 1) + imaginary_unit * internal::scalar_from_index<Scalar>(i % 2);
       dot += numext::conj(a(i)) * b(i);
       product += a(i) * b(i);
     }

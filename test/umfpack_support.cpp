@@ -81,6 +81,31 @@ void check_umfpack_factors() {
   check_umfpack_factors<Scalar, StorageIndex>(UMFPACK_SCALE_MAX);
 }
 
+// umfpack_solve() takes contiguous columns, which a row-major rhs or destination does not have.
+template <typename T>
+void test_umfpack_rowmajor_dense() {
+  using ColDense = Matrix<T, Dynamic, Dynamic, ColMajor>;
+  using RowDense = Matrix<T, Dynamic, Dynamic, RowMajor>;
+
+  const Index n = 20, nrhs = 6;
+  ColDense dA = ColDense::Random(n, n);
+  dA.diagonal().array() += T(typename NumTraits<T>::Real(2 * n));
+  UmfPackLU<SparseMatrix<T, ColMajor> > lu;
+  lu.compute(dA.sparseView());
+  VERIFY_IS_EQUAL(lu.info(), Success);
+
+  const RowDense B = RowDense::Random(n, nrhs);
+  const ColDense colB = B;
+  const ColDense X = lu.solve(colB);
+  VERIFY_IS_APPROX(dA * X, colB);
+  const RowDense rowX = lu.solve(B);
+  VERIFY_IS_APPROX(rowX, X);
+  const ColDense fromRowRhs = lu.solve(B);
+  VERIFY_IS_APPROX(fromRowRhs, X);
+  const RowDense toRowX = lu.solve(colB);
+  VERIFY_IS_APPROX(toRowX, X);
+}
+
 EIGEN_DECLARE_TEST(umfpack_support) {
   CALL_SUBTEST_1((test_umfpack_support_T<double, int>()));
   CALL_SUBTEST_2((test_umfpack_support_T<std::complex<double>, int>()));
@@ -90,4 +115,6 @@ EIGEN_DECLARE_TEST(umfpack_support) {
   CALL_SUBTEST_5((check_umfpack_factors<std::complex<double>, int>()));
   CALL_SUBTEST_6((check_umfpack_factors<double, long>()));
   CALL_SUBTEST_6((check_umfpack_factors<std::complex<double>, long>()));
+  CALL_SUBTEST_1(test_umfpack_rowmajor_dense<double>());
+  CALL_SUBTEST_2(test_umfpack_rowmajor_dense<std::complex<double> >());
 }

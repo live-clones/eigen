@@ -385,9 +385,7 @@ template <typename SparseMatrixType_>
 void ComplexQZ<MatrixType>::computeSparse(const SparseMatrixType_& A, const SparseMatrixType_& B, bool computeQZ) {
   EIGEN_INTERNAL_ASSERT_SQUARE_MSG(A, "A is not a square matrix");
   EIGEN_INTERNAL_ASSERT_SAME_SHAPE_MSG(A, B, "B is not a square matrix or B is not of the same size as A");
-  // S, T, Q and Z are dense and the iteration costs O(n^3), so a sparse QR of B would save no order of work. The dense
-  // reduction is also backward stable where SparseQR's reflectors are not (they form sums of squares unscaled), and it
-  // does not drop a column of B that holds a NaN.
+  // S, T, Q and Z are dense and the iteration costs O(n^3), so a sparse QR of B would save no order of work.
   m_S = A.toDense();
   m_T = B.toDense();
   computeInPlace(computeQZ);

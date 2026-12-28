@@ -9,7 +9,7 @@ static void matrix_checks(benchmark::State& state) {
   static_assert(Operation == 0 || Operation == 1, "Only zero and constant checks are benchmarked");
   Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic> a(state.range(0), state.range(0));
   a.setConstant(Operation == 0 ? Scalar(0) : Scalar(0.5));
-  if (FailurePosition != 0) a(FailurePosition == 1 ? 0 : a.size() - 1) = Scalar(2);
+  EIGEN_IF_CONSTEXPR (FailurePosition != 0) a(FailurePosition == 1 ? 0 : a.size() - 1) = Scalar(2);
   const auto check = [&a]() { return Operation == 0 ? a.isZero() : a.isApproxToConstant(Scalar(0.5)); };
   if (check() != (FailurePosition == 0)) {
     state.SkipWithError("incorrect fuzzy comparison");

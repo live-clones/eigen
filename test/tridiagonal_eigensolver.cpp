@@ -294,9 +294,8 @@ void tridiagonal_eigensolver_eigenvectors() {
     VERIFY_IS_EQUAL((onecall.eigenvectors() - V).cwiseAbs().maxCoeff(), RealScalar(0));
 
     // The direct API on the same eigenvalues reproduces the staged result exactly, unless T splits into
-    // disconnected blocks (xSTEBZ's criterion, here with a 2x margin): the staged pass knows its eigenvalues
-    // are only good to the bisection tolerance and may re-bisect a small block, while supplied eigenvalues
-    // are taken as exact.
+    // disconnected blocks (xSTEBZ's criterion, here with a 2x margin): the staged pass re-bisects a small block
+    // whenever the bisection tolerance is too coarse for it, the direct API only when the supplied values are.
     TridiagonalEigenSolver<RealScalar> dir;
     dir.computeEigenvectors(diag, offdiag, w);
     VERIFY_IS_EQUAL(dir.eigenvectors().rows(), n);
@@ -736,9 +735,10 @@ void tridiagonal_eigensolver_subnormal_staged() {
 // diag(big, tridiag(1, 2, 1)) in float: the staged eigenvalues are accurate to eps * big, which passes the small
 // block's Sturm check yet left inverse iteration with |v_i' v_j| ~ (eps * big / gap)^3, O(1) for big ~ 1e4 and
 // nb = 1000. The staged pass re-bisects the block at its own scale, so its vectors are those of the block solved alone.
+// So does the direct API given the same eigenvalues, although it does not know their error.
 // (Double needs ||T|| / ||T_b|| ~ 1e7 before the shift error matters, past where the Sturm check already refines.)
 template <typename Scalar>
-void tridiagonal_eigensolver_staged_small_block() {
+void tridiagonal_eigensolver_small_block() {
   using VectorType = Matrix<Scalar, Dynamic, 1>;
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
   const Index nb = 1000;
@@ -760,6 +760,105 @@ void tridiagonal_eigensolver_staged_small_block() {
   // Vectors in different xSTEIN clusters are orthogonal to about eps * ||T_b|| / ortol, with ortol = 1e-3 ||T_b||.
   const Scalar cross_cluster_bound = Scalar(1e3) * NumTraits<Scalar>::epsilon();
   VERIFY((block.transpose() * block - MatrixType::Identity(nb, nb)).cwiseAbs().maxCoeff() <= cross_cluster_bound);
+
+  TridiagonalEigenSolver<Scalar> supplied;
+  supplied.computeEigenvectors(d, e, staged.eigenvalues());
+  VERIFY_IS_EQUAL(supplied.info(), Success);
+  VERIFY_IS_EQUAL(supplied.eigenvalues(), staged.eigenvalues());
+  VERIFY((supplied.eigenvectors().array() == staged.eigenvectors().array()).all());
+}
+
+// computeEigenvectors() on part of a split matrix's spectrum returns the eigenvectors of the requested eigenvalues, not
+// those of eigenvalues that the request skips.
+template <typename Scalar>
+void tridiagonal_eigensolver_supplied_subset() {
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar eps = NumTraits<Scalar>::epsilon();
+  auto check = [&](const VectorType& d, const VectorType& e, const VectorType& w, const MatrixType& V, Scalar tol) {
+    VERIFY_IS_EQUAL(V.cols(), w.size());
+    MatrixType R = d.asDiagonal() * V - V * w.asDiagonal();
+    R.topRows(e.size()) += e.asDiagonal() * V.bottomRows(e.size());
+    R.bottomRows(e.size()) += e.asDiagonal() * V.topRows(e.size());
+    VERIFY(R.colwise().norm().maxCoeff() <= tol);
+    const Scalar orthogonality = (V.transpose() * V - MatrixType::Identity(w.size(), w.size())).cwiseAbs().maxCoeff();
+    VERIFY(orthogonality <= Scalar(1e3) * eps);  // the cross-cluster bound of xSTEIN's grouping
+  };
+  auto check_supplied = [&](const VectorType& d, const VectorType& e, const VectorType& w, Scalar tol) {
+    TridiagonalEigenSolver<Scalar> es;
+    es.computeEigenvectors(d, e, w);
+    VERIFY_IS_EQUAL(es.info(), Success);
+    check(d, e, w, es.eigenvectors(), tol);
+  };
+
+  // diag(10, tridiag(1, 2, 1)): the residual bound is relative to the block, whose norm is at most 4, and below the
+  // spacing of its eigenvalues except at the ends of the spectrum for large nb.
+  for (Index nb : {Index(4), Index(60), Index(1000)}) {
+    VectorType d = VectorType::Constant(nb + 1, Scalar(2)), e = VectorType::Ones(nb);
+    d(0) = Scalar(10);
+    e(0) = Scalar(0);
+    const Scalar tol = Scalar(64 * 4) * eps;
+    TridiagonalEigenSolver<Scalar> all, range;
+    all.computeEigenvalues(d, e);
+    // A contiguous range, staged: the eigenvalue below it is not requested.
+    const Index first = nb / 20 + 1, last = numext::mini(first + 10, nb);
+    range.compute(d, e, ComputeEigenvectors, EigenvalueRange::indices(first, last));
+    VERIFY_IS_EQUAL(range.info(), Success);
+    check(d, e, range.eigenvalues(), range.eigenvectors(), tol);
+    // Every step-th eigenvalue from several offsets; a step of nb + 1 requests a single one.
+    for (Index step : {Index(2), Index(3), nb + 1}) {
+      for (Index offset = 0; offset < step; offset += numext::maxi(Index(1), step / 8)) {
+        const VectorType w = all.eigenvalues()(seqN(offset, numext::div_ceil(nb + 1 - offset, step), step));
+        check_supplied(d, e, w, tol);
+      }
+    }
+  }
+
+  // Coarse requests, off by more than the matrix-scale tolerance: the block's eigenvalues are 2 +- (sqrt(5) +- 1) / 2.
+  VectorType d(5), e(4), w(2);
+  d << Scalar(2), Scalar(2), Scalar(2), Scalar(2), Scalar(10);
+  e << Scalar(1), Scalar(1), Scalar(1), Scalar(0);
+  w << Scalar(0.384), Scalar(2.616);
+  check_supplied(d, e, w, Scalar(3e-3));
+
+  // A request off by an error at the scale of the matrix, for a block 1e-3 times as large.
+  const Scalar tau = Scalar(20) * eps;
+  d.head(4) *= Scalar(1e-3);
+  e *= Scalar(1e-3);
+  w << Scalar(0.5e-3) * (Scalar(3) - numext::sqrt(Scalar(5))) + tau, Scalar(10);
+  check_supplied(d, e, w, Scalar(64 * 10) * eps);
+
+  // Diagonal matrices where the midpoint between the first two requests puts the wrong eigenvalues in an interval.
+  w.resize(3);
+  e.setZero();
+  d << Scalar(1), Scalar(1) + tau, Scalar(5), Scalar(6), Scalar(10);
+  w << Scalar(1), Scalar(1) + Scalar(4) * tau, Scalar(10);
+  check_supplied(d, e, w, Scalar(3.5) * tau);  // 3 tau if matched, 4 tau if the first two are swapped
+  // The whole spectrum, coarse, with the blocks out of order. Both 0.8 and 1.1 are below the midpoint of the first two
+  // requests, and 1.1 is nearer to 1, but only 1 -> 0.8, 1.3 -> 1.1 leaves every request within 0.2.
+  VectorType d3(3), e3 = VectorType::Zero(2);
+  d3 << Scalar(1.1), Scalar(0.8), Scalar(10);
+  w << Scalar(1), Scalar(1.3), Scalar(10);
+  check_supplied(d3, e3, w, Scalar(0.25));
+  d << Scalar(1) - Scalar(15) * tau, Scalar(1), Scalar(1), Scalar(5), Scalar(10);
+  w << Scalar(1) - tau, Scalar(1) - tau / Scalar(2), Scalar(10);
+  check_supplied(d, e, w, Scalar(2) * tau);
+
+  // diag(0, [1 1; 1 1 + 10 eps]): the second block's eigenvalue 5 eps is 0 to that block's rounding, so a request for 0
+  // matches both, and the first block wins. A mode that flushes subnormals finds only the second match.
+  if (ScopedFlushToZero::hardwareMode() == FlushToZeroMode::None) {
+    d3 << Scalar(0), Scalar(1), Scalar(1) + Scalar(10) * eps;
+    e3 << Scalar(0), Scalar(1);
+    check_supplied(d3, e3, VectorType::Zero(1), Scalar(0));
+  }
+
+  // Two equal blocks: each eigenvalue is double, and both copies are requested.
+  VectorType d2 = VectorType::Constant(8, Scalar(2)), e2 = VectorType::Ones(7), w2(4);
+  e2(3) = Scalar(0);
+  TridiagonalEigenSolver<Scalar> all;
+  all.computeEigenvalues(d2, e2);
+  w2 << all.eigenvalues().template head<2>(), all.eigenvalues().template segment<2>(4);
+  check_supplied(d2, e2, w2, Scalar(64 * 4) * eps);
 }
 
 // Runs f() and checks that it raises neither FE_OVERFLOW nor FE_INVALID, where <cfenv> defines them.
@@ -927,6 +1026,19 @@ void tridiagonal_eigensolver_block_assignment_overflow() {
         }
         VERIFY_IS_EQUAL(in_a, na);
       }
+      // One eigenvalue at a time: matched in its interval, or outside the spectrum and matched to one still unclaimed,
+      // if necessary farther than highest away. The result is one of the eigenvectors above, the last one for the
+      // largest eigenvalue.
+      const MatrixType V = staged.eigenvectors();
+      for (Scalar x : {-highest, w(0), w(n - 1), highest}) {
+        const VectorType single = VectorType::Constant(1, x);
+        verify_no_overflow_or_invalid(
+            [&] { tridiagonal_staged_and_supplied_eigenvectors(staged, supplied, d, e, single); });
+        VERIFY_IS_EQUAL(supplied.info(), Success);
+        const VectorType overlap = (V.transpose() * supplied.eigenvectors()).cwiseAbs();
+        const Scalar expected = x == w(n - 1) ? overlap(n - 1) : overlap.maxCoeff();
+        VERIFY(numext::abs(expected - Scalar(1)) <= Scalar(128) * Scalar(n) * eps);
+      }
     }
   };
   VectorType ad(1), ae(0);
@@ -944,6 +1056,16 @@ void tridiagonal_eigensolver_block_assignment_overflow() {
   ad << highest - Scalar(2) * c, Scalar(0);
   ae << c;
   check(ad, ae, Scalar(1));
+
+  // Two distinct requests for two eigenvalues at -highest: sorting the eigenvalues must not bisect them, since the
+  // result can round to -inf.
+  const VectorType d2 = VectorType::Constant(2, -highest), e2 = VectorType::Zero(1);
+  VectorType w2(2);
+  w2 << -highest, -highest / Scalar(2);
+  TridiagonalEigenSolver<Scalar> both;
+  verify_no_overflow_or_invalid([&] { both.computeEigenvectors(d2, e2, w2); });
+  VERIFY_IS_EQUAL(both.info(), Success);
+  VERIFY_IS_EQUAL(both.eigenvectors().cwiseAbs(), (MatrixType::Identity(2, 2)));
 }
 
 // The Rayleigh-Ritz refinement symmetrizes the projection of T onto a cluster, whose entries reach the cluster's
@@ -965,7 +1087,9 @@ void tridiagonal_eigensolver_refinement_overflow() {
 EIGEN_DECLARE_TEST(tridiagonal_eigensolver) {
   CALL_SUBTEST_1(tridiagonal_eigensolver_subnormal_staged<double>());
   CALL_SUBTEST_2(tridiagonal_eigensolver_subnormal_staged<float>());
-  CALL_SUBTEST_2(tridiagonal_eigensolver_staged_small_block<float>());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_small_block<float>());
+  CALL_SUBTEST_1(tridiagonal_eigensolver_supplied_subset<double>());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_supplied_subset<float>());
   CALL_SUBTEST_1(tridiagonal_eigensolver_block_gate_fp_exceptions<double>());
   CALL_SUBTEST_2(tridiagonal_eigensolver_block_gate_fp_exceptions<float>());
   CALL_SUBTEST_2(tridiagonal_eigensolver_power_of_two_scaling<>());

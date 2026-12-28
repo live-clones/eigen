@@ -100,7 +100,7 @@ void comparisons(const MatrixType& m) {
 
   MatrixType m1 = MatrixType::Random(rows, cols), m2 = MatrixType::Random(rows, cols), m3(rows, cols);
   // Exclude lowest() and highest() for integers so +/- 1 and abs() + 1 cannot overflow.
-  if (NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger) {
     const Scalar hi = Scalar(NumTraits<Scalar>::highest() - Scalar(1));
     const Scalar lo = NumTraits<Scalar>::IsSigned ? Scalar(-hi) : Scalar(0);
     setRandomInRange(m1, lo, hi);
@@ -185,7 +185,7 @@ void cwise_min_max(const MatrixType& m) {
 
   MatrixType m1 = MatrixType::Random(rows, cols);
   // Exclude lowest() for signed integers so negation cannot overflow.
-  if (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned) {
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned) {
     setRandomInRange(m1, Scalar(-NumTraits<Scalar>::highest()), NumTraits<Scalar>::highest());
   }
 
@@ -221,7 +221,7 @@ void cwise_min_max(const MatrixType& m) {
   VERIFY_IS_APPROX(m1.array(), (m1.array().max)(minM1));
 
   // Test NaN propagation for min/max.
-  if (!NumTraits<Scalar>::IsInteger) {
+  EIGEN_IF_CONSTEXPR (!NumTraits<Scalar>::IsInteger) {
     m1(0, 0) = NumTraits<Scalar>::quiet_NaN();
     // Elementwise.
     VERIFY((numext::isnan)(m1.template cwiseMax<PropagateNaN>(MatrixType::Constant(rows, cols, Scalar(1)))(0, 0)));

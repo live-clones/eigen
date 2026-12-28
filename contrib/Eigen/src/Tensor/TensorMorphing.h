@@ -122,8 +122,13 @@ struct TensorEvaluator<const TensorReshapingOp<NewDimensions, ArgType>, Device> 
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_impl(op.expression(), device), m_dimensions(op.dimensions()) {
     // The total size of the reshaped tensor must be equal to the total size
-    // of the input tensor.
-    eigen_assert(internal::array_prod(m_impl.dimensions()) == internal::array_prod(op.dimensions()));
+    // of the input tensor. Compare the checked product: the plain one can wrap around to the input's size.
+    array<Index, static_cast<std::size_t>(NumOutputDims)> new_dims;
+    for (std::size_t i = 0; i < NumOutputDims; ++i)
+      new_dims[i] = internal::checked_tensor_dimension<Index>(internal::dimension_at(op.dimensions(), i));
+    const Index new_size = internal::checked_array_prod(new_dims);
+    eigen_assert(internal::array_prod(m_impl.dimensions()) == new_size);
+    EIGEN_UNUSED_VARIABLE(new_size);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -371,48 +376,15 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_impl(op.expression(), device), m_device(device), m_dimensions(op.sizes()), m_offsets(op.startIndices()) {
     m_is_identity = true;
-    for (int i = 0; i < internal::array_size<Dimensions>::value; ++i) {
+    for (std::size_t i = 0; i < internal::array_size<Dimensions>::value; ++i) {
       eigen_assert(m_impl.dimensions()[i] >= op.sizes()[i] + op.startIndices()[i]);
       if (m_impl.dimensions()[i] != op.sizes()[i] || op.startIndices()[i] != 0) {
         m_is_identity = false;
       }
     }
 
-    initStrides(m_impl.dimensions(), op.sizes());
-  }
-
-  template <int ND = NumDims>
-  EIGEN_STRONG_INLINE std::enable_if_t<ND == 0, void> initStrides(
-      const typename TensorEvaluator<ArgType, Device>::Dimensions& /*input_dims*/, const Sizes& /*output_dims*/) {}
-
-  template <int ND = NumDims>
-  EIGEN_STRONG_INLINE std::enable_if_t<(ND > 0), void> initStrides(
-      const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims, const Sizes& output_dims) {
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_inputStrides[0] = 1;
-      for (int i = 1; i < ND; ++i) {
-        m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
-      }
-
-      // Don't initialize m_fastOutputStrides[0] since it won't ever be accessed.
-      m_outputStrides[0] = 1;
-      for (int i = 1; i < ND; ++i) {
-        m_outputStrides[i] = m_outputStrides[i - 1] * output_dims[i - 1];
-        m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
-      }
-    } else {
-      m_inputStrides[ND - 1] = 1;
-      for (int i = ND - 2; i >= 0; --i) {
-        m_inputStrides[i] = m_inputStrides[i + 1] * input_dims[i + 1];
-      }
-
-      // Don't initialize m_fastOutputStrides[NumDims-1] since it won't ever be accessed.
-      m_outputStrides[ND - 1] = 1;
-      for (int i = ND - 2; i >= 0; --i) {
-        m_outputStrides[i] = m_outputStrides[i + 1] * output_dims[i + 1];
-        m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
-      }
-    }
+    m_inputStrides = internal::strides_impl<Layout, Index, NumDims>(m_impl.dimensions());
+    m_outputStrides = internal::strides<Layout>(op.sizes(), m_fastOutputStrides);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -423,14 +395,15 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
       if (data && m_impl.data()) {
         Index contiguous_values = 1;
         EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-          for (int i = 0; i < NumDims; ++i) {
+          for (std::size_t i = 0; i < NumDims; ++i) {
             contiguous_values *= dimensions()[i];
             if (dimensions()[i] != m_impl.dimensions()[i]) {
               break;
             }
           }
         } else {
-          for (int i = NumDims - 1; i >= 0; --i) {
+          for (std::size_t i = NumDims; i > 0;) {
+            --i;
             contiguous_values *= dimensions()[i];
             if (dimensions()[i] != m_impl.dimensions()[i]) {
               break;
@@ -444,7 +417,7 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
           for (Index i = 0; i < internal::array_prod(dimensions()); i += contiguous_values) {
             Index offset = srcCoeff(i);
             m_device.memcpy((void*)(m_device.get(data + i)), m_device.get(src + offset),
-                            contiguous_values * sizeof(Scalar));
+                            static_cast<std::size_t>(contiguous_values) * sizeof(Scalar));
           }
           return false;
         }
@@ -484,7 +457,8 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
     Index indices[] = {index, index + packetSize - 1};
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx0 = indices[0] / m_fastOutputStrides[i];
         const Index idx1 = indices[1] / m_fastOutputStrides[i];
         inputIndices[0] += (idx0 + m_offsets[i]) * m_inputStrides[i];
@@ -496,7 +470,7 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
       inputIndices[1] += (indices[1] + m_offsets[0]);
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx0 = indices[0] / m_fastOutputStrides[i];
         const Index idx1 = indices[1] / m_fastOutputStrides[i];
         inputIndices[0] += (idx0 + m_offsets[i]) * m_inputStrides[i];
@@ -512,7 +486,7 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
       return rslt;
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      std::remove_const_t<CoeffReturnType> values[packetSize];
+      std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(packetSize)];
       values[0] = m_impl.coeff(inputIndices[0]);
       values[packetSize - 1] = m_impl.coeff(inputIndices[1]);
       EIGEN_UNROLL_LOOP
@@ -547,10 +521,10 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
     if (result) {
       Index offset = 0;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-        for (int i = 0; i < NumDims; ++i) {
+        for (std::size_t i = 0; i < NumDims; ++i) {
           if (m_dimensions[i] != m_impl.dimensions()[i]) {
             offset += m_offsets[i] * m_inputStrides[i];
-            for (int j = i + 1; j < NumDims; ++j) {
+            for (std::size_t j = i + 1; j < NumDims; ++j) {
               if (m_dimensions[j] > 1) {
                 return nullptr;
               }
@@ -560,10 +534,12 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
           }
         }
       } else {
-        for (int i = NumDims - 1; i >= 0; --i) {
+        for (std::size_t i = NumDims; i > 0;) {
+          --i;
           if (m_dimensions[i] != m_impl.dimensions()[i]) {
             offset += m_offsets[i] * m_inputStrides[i];
-            for (int j = i - 1; j >= 0; --j) {
+            for (std::size_t j = i; j > 0;) {
+              --j;
               if (m_dimensions[j] > 1) {
                 return nullptr;
               }
@@ -591,7 +567,8 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
     Index inputIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = ND - 1; i > 0; --i) {
+      for (std::size_t i = ND; i > 1;) {
+        --i;
         const Index idx = index / m_fastOutputStrides[i];
         inputIndex += (idx + m_offsets[i]) * m_inputStrides[i];
         index -= idx * m_outputStrides[i];
@@ -599,7 +576,7 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
       inputIndex += (index + m_offsets[0]);
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < ND - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < ND; ++i) {
         const Index idx = index / m_fastOutputStrides[i];
         inputIndex += (idx + m_offsets[i]) * m_inputStrides[i];
         index -= idx * m_outputStrides[i];
@@ -609,9 +586,9 @@ struct TensorEvaluator<const TensorSlicingOp<StartIndices, Sizes, ArgType>, Devi
     return inputIndex;
   }
 
-  array<Index, NumDims> m_outputStrides;
-  array<internal::TensorIntDivisor<Index>, NumDims> m_fastOutputStrides;
-  array<Index, NumDims> m_inputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_outputStrides;
+  array<internal::TensorIntDivisor<Index>, static_cast<std::size_t>(NumDims)> m_fastOutputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_inputStrides;
   TensorEvaluator<ArgType, Device> m_impl;
   const Device EIGEN_DEVICE_REF m_device;
   Dimensions m_dimensions;
@@ -672,7 +649,8 @@ struct TensorEvaluator<TensorSlicingOp<StartIndices, Sizes, ArgType>, Device>
     Index indices[] = {index, index + packetSize - 1};
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx0 = indices[0] / this->m_fastOutputStrides[i];
         const Index idx1 = indices[1] / this->m_fastOutputStrides[i];
         inputIndices[0] += (idx0 + this->m_offsets[i]) * this->m_inputStrides[i];
@@ -684,7 +662,7 @@ struct TensorEvaluator<TensorSlicingOp<StartIndices, Sizes, ArgType>, Device>
       inputIndices[1] += (indices[1] + this->m_offsets[0]);
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx0 = indices[0] / this->m_fastOutputStrides[i];
         const Index idx1 = indices[1] / this->m_fastOutputStrides[i];
         inputIndices[0] += (idx0 + this->m_offsets[i]) * this->m_inputStrides[i];
@@ -699,7 +677,7 @@ struct TensorEvaluator<TensorSlicingOp<StartIndices, Sizes, ArgType>, Device>
       this->m_impl.template writePacket<StoreMode>(inputIndices[0], x);
     } else {
       EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-      CoeffReturnType values[packetSize];
+      CoeffReturnType values[static_cast<std::size_t>(packetSize)];
       internal::pstore<CoeffReturnType, PacketReturnType>(values, x);
       this->m_impl.coeffRef(inputIndices[0]) = values[0];
       this->m_impl.coeffRef(inputIndices[1]) = values[packetSize - 1];
@@ -804,73 +782,32 @@ struct TensorEvaluator<const TensorStridingSlicingOp<StartIndices, StopIndices, 
 
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_impl(op.expression(), device), m_device(device), m_strides(op.strides()) {
-    // Handle degenerate intervals by gracefully clamping and allowing m_dimensions to be zero
-    DSizes<Index, NumDims> startIndicesClamped, stopIndicesClamped;
-    for (ptrdiff_t i = 0; i < internal::array_size<Dimensions>::value; ++i) {
-      eigen_assert(m_strides[i] != 0 && "0 stride is invalid");
-      if (m_strides[i] > 0) {
-        startIndicesClamped[i] = clamp(op.startIndices()[i], 0, m_impl.dimensions()[i]);
-        stopIndicesClamped[i] = clamp(op.stopIndices()[i], 0, m_impl.dimensions()[i]);
-      } else {
-        /* implies m_strides[i] < 0 by assert */
-        startIndicesClamped[i] = clamp(op.startIndices()[i], -1, m_impl.dimensions()[i] - 1);
-        stopIndicesClamped[i] = clamp(op.stopIndices()[i], -1, m_impl.dimensions()[i] - 1);
-      }
-      m_startIndices[i] = startIndicesClamped[i];
-    }
-
-    using InputDimensions = typename TensorEvaluator<ArgType, Device>::Dimensions;
-    const InputDimensions& input_dims = m_impl.dimensions();
-
-    // compute output tensor shape
+    const auto& input_dims = m_impl.dimensions();
     m_is_identity = true;
-    for (int i = 0; i < NumDims; i++) {
-      Index interval = stopIndicesClamped[i] - startIndicesClamped[i];
-      if (interval == 0 || ((interval < 0) != (m_strides[i] < 0))) {
+    Index input_stride = 1;
+    for (std::size_t k = 0; k < NumDims; ++k) {
+      const std::size_t i = static_cast<int>(Layout) == static_cast<int>(ColMajor) ? k : NumDims - 1 - k;
+      const Index extent = input_dims[i];
+      const auto& stride = m_strides[i];
+      eigen_assert(stride != 0 && "0 stride is invalid");
+      // A backward slice may stop one position before the first element.
+      const Index lower = stride > 0 ? 0 : -1;
+      const Index upper = extent + lower;
+      const Index start = clamp(op.startIndices()[i], lower, upper);
+      const Index stop = clamp(op.stopIndices()[i], lower, upper);
+      const Index interval = stop - start;
+      if (interval == 0 || ((interval < 0) != (stride < 0))) {
         m_dimensions[i] = 0;
       } else {
-        m_dimensions[i] = (interval / m_strides[i]) + (interval % m_strides[i] != 0 ? 1 : 0);
+        m_dimensions[i] = interval / stride + (interval % stride != 0);
         eigen_assert(m_dimensions[i] >= 0);
       }
-      if (m_strides[i] != 1 || interval != m_impl.dimensions()[i]) {
-        m_is_identity = false;
-      }
+      if (stride != 1 || interval != extent) m_is_identity = false;
+      m_offsets[i] = start * input_stride;
+      m_inputStrides[i] = stride * input_stride;
+      if (k + 1 < NumDims) input_stride *= extent;
     }
-
-    Strides output_dims = m_dimensions;
-
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_inputStrides[0] = m_strides[0];
-      m_offsets[0] = startIndicesClamped[0];
-      Index previousDimProduct = 1;
-      for (int i = 1; i < NumDims; ++i) {
-        previousDimProduct *= input_dims[i - 1];
-        m_inputStrides[i] = previousDimProduct * m_strides[i];
-        m_offsets[i] = startIndicesClamped[i] * previousDimProduct;
-      }
-
-      // Don't initialize m_fastOutputStrides[0] since it won't ever be accessed.
-      m_outputStrides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
-        m_outputStrides[i] = m_outputStrides[i - 1] * output_dims[i - 1];
-        m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
-      }
-    } else {
-      m_inputStrides[NumDims - 1] = m_strides[NumDims - 1];
-      m_offsets[NumDims - 1] = startIndicesClamped[NumDims - 1];
-      Index previousDimProduct = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        previousDimProduct *= input_dims[i + 1];
-        m_inputStrides[i] = previousDimProduct * m_strides[i];
-        m_offsets[i] = startIndicesClamped[i] * previousDimProduct;
-      }
-
-      m_outputStrides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_outputStrides[i] = m_outputStrides[i + 1] * output_dims[i + 1];
-        m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
-      }
-    }
+    m_outputStrides = internal::strides<Layout>(m_dimensions, m_fastOutputStrides);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -919,7 +856,7 @@ struct TensorEvaluator<const TensorStridingSlicingOp<StartIndices, StopIndices, 
     Index inner_pos;
     const Index base = srcCoeffInner(index, inner_pos);
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<PacketReturnType>::alignment)
-    std::remove_const_t<CoeffReturnType> values[PacketSize];
+    std::remove_const_t<CoeffReturnType> values[static_cast<std::size_t>(PacketSize)];
     if (inner_pos + PacketSize <= inner_size) {
       const Index inner_stride = m_inputStrides[inner_dim];
       if (inner_stride == 1) {
@@ -1012,7 +949,8 @@ struct TensorEvaluator<const TensorStridingSlicingOp<StartIndices, StopIndices, 
     Index inputIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_fastOutputStrides[i];
         inputIndex += idx * m_inputStrides[i] + m_offsets[i];
         index -= idx * m_outputStrides[i];
@@ -1020,7 +958,7 @@ struct TensorEvaluator<const TensorStridingSlicingOp<StartIndices, StopIndices, 
       inputIndex += index * m_inputStrides[0] + m_offsets[0];
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_fastOutputStrides[i];
         inputIndex += idx * m_inputStrides[i] + m_offsets[i];
         index -= idx * m_outputStrides[i];
@@ -1044,13 +982,12 @@ struct TensorEvaluator<const TensorStridingSlicingOp<StartIndices, StopIndices, 
 #endif
   }
 
-  array<Index, NumDims> m_outputStrides;
-  array<internal::TensorIntDivisor<Index>, NumDims> m_fastOutputStrides;
-  array<Index, NumDims> m_inputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_outputStrides;
+  array<internal::TensorIntDivisor<Index>, static_cast<std::size_t>(NumDims)> m_fastOutputStrides;
+  array<Index, static_cast<std::size_t>(NumDims)> m_inputStrides;
   bool m_is_identity;
   TensorEvaluator<ArgType, Device> m_impl;
   const Device EIGEN_DEVICE_REF m_device;
-  DSizes<Index, NumDims> m_startIndices;  // clamped startIndices
   DSizes<Index, NumDims> m_dimensions;
   DSizes<Index, NumDims> m_offsets;  // offset in a flattened shape
   const Strides m_strides;
@@ -1177,7 +1114,7 @@ struct TensorEvaluator<TensorStridingSlicingOp<StartIndices, StopIndices, Stride
     // expression with coefficient and packet access as `src`.
     void* mem = nullptr;
     if (block_buffer == nullptr) {
-      mem = this->m_device.allocate(desc.size() * sizeof(Scalar));
+      mem = this->m_device.allocate(internal::allocation_bytes<Scalar>(desc.size()));
       ScalarNoConst* buf = static_cast<ScalarNoConst*>(mem);
 
       TensorBlockAssignment::Run(TensorBlockAssignment::target(desc.dimensions(), block_strides, buf), block.expr());

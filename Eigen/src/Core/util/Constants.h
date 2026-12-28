@@ -460,7 +460,7 @@ constexpr int operator|(DecompositionOptions decomposition_option, QRPreconditio
 enum ComputationInfo {
   /** Computation was successful. */
   Success = 0,
-  /** The provided data did not satisfy the prerequisites. */
+  /** The provided data did not satisfy the prerequisites, or a result overflowed. */
   NumericalIssue = 1,
   /** Iterative procedure did not converge. */
   NoConvergence = 2,

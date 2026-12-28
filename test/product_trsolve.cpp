@@ -38,7 +38,7 @@ struct triangle_only_functor {
   Scalar operator()(Index i, Index j) const {
     const bool outside = ((Mode & Upper) ? i > j : i < j) || (i == j && (Mode & UnitDiag));
     if (outside) *touched = true;
-    return i == j ? Scalar(2) : Scalar(1) / Scalar(Index(2) + i + j);
+    return i == j ? Scalar(2) : Scalar(1) / Scalar(typename NumTraits<Scalar>::Real(Index(2) + i + j));
   }
 };
 
@@ -180,7 +180,7 @@ void trsolve(int size = Size, int cols = Cols) {
     VERIFY_TRSM_ONTHERIGHT(cmLhs.template triangularView<Upper>(), map4);
   }
 
-  if (Size == Dynamic) {
+  EIGEN_IF_CONSTEXPR (Size == Dynamic) {
     cmLhs.resize(0, 0);
     cmRhs.resize(0, cmRhs.cols());
     Matrix<Scalar, Size, Cols, colmajor> res = cmLhs.template triangularView<Lower>().solve(cmRhs);
@@ -201,7 +201,7 @@ void trsolve(int size = Size, int cols = Cols) {
 template <int>
 void trsolve_strided_boundary() {
   using Scalar = double;
-  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;  // the strided Maps below assume column-major
 
   const int sizes[] = {1, 2, 3, 4, 8, 12, 16, 24, 32, 47, 48, 49, 64};
   for (int si = 0; si < 13; ++si) {
@@ -297,7 +297,7 @@ void trsolve_strided_boundary() {
   // Complex with non-unit stride: tests conjugation in the scalar fallback path.
   {
     using CScalar = std::complex<double>;
-    using CMatrixX = Matrix<CScalar, Dynamic, Dynamic>;
+    using CMatrixX = Matrix<CScalar, Dynamic, Dynamic, ColMajor>;  // for the column-major strides below
     int n = 32;
     CMatrixX lhs = CMatrixX::Random(n, n);
     lhs *= CScalar(0.1);
@@ -471,7 +471,7 @@ void trsolve_no_malloc_all() {
 template <typename Scalar>
 void trsolve_panels(int size, int cols, bool allCases) {
   using RealScalar = typename NumTraits<Scalar>::Real;
-  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   using RowMatrixX = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
 
   const std::ptrdiff_t l1 = 32768, l2 = 65536;
@@ -561,8 +561,9 @@ void trsolve_ignores_scratch_padding() {
       const MatrixX rhs = MatrixX::Random(rows, cols);
       MatrixX x = rhs;
       {
-        const Index psize = internal::packet_traits<Scalar>::size;
-        const Index size = ((numext::mini<Index>(15 * psize, cols) + psize - 1) / psize + 4) * psize * 64;
+        constexpr std::size_t psize = internal::packet_traits<Scalar>::size;
+        const std::size_t panel_cols = (std::min)(15 * psize, static_cast<std::size_t>(cols));
+        const std::size_t size = ((panel_cols + psize - 1) / psize + 4) * psize * 64;
         Scalar* block = static_cast<Scalar*>(internal::handmade_aligned_malloc(sizeof(Scalar) * size, 64));
         std::fill(block, block + size, NumTraits<Scalar>::highest());
         internal::handmade_aligned_free(block);
@@ -943,25 +944,25 @@ void trsolve_is_finite_values() {
   const Real finite_vals[] = {Real(0), Real(1), -Real(1), (std::numeric_limits<Real>::min)(),
                               (std::numeric_limits<Real>::max)()};
   for (const Real v : finite_vals) {
-    VERIFY(internal::trsv_is_finite(v));
-    VERIFY(internal::trsv_is_finite(Complex(v, Real(1))));
-    VERIFY(internal::trsv_is_finite(Complex(Real(1), v)));
+    VERIFY(internal::is_finite_by_bits(v));
+    VERIFY(internal::is_finite_by_bits(Complex(v, Real(1))));
+    VERIFY(internal::is_finite_by_bits(Complex(Real(1), v)));
   }
 #if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
-  if (std::numeric_limits<Real>::has_infinity) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_infinity) {
     const Real inf = (std::numeric_limits<Real>::infinity)();
-    VERIFY(!internal::trsv_is_finite(inf));
-    VERIFY(!internal::trsv_is_finite(-inf));
-    VERIFY(!internal::trsv_is_finite(Complex(inf, Real(0))));
-    VERIFY(!internal::trsv_is_finite(Complex(Real(0), inf)));
-    VERIFY(!internal::trsv_is_finite(Complex(inf, -inf)));
+    VERIFY(!internal::is_finite_by_bits(inf));
+    VERIFY(!internal::is_finite_by_bits(-inf));
+    VERIFY(!internal::is_finite_by_bits(Complex(inf, Real(0))));
+    VERIFY(!internal::is_finite_by_bits(Complex(Real(0), inf)));
+    VERIFY(!internal::is_finite_by_bits(Complex(inf, -inf)));
   }
-  if (std::numeric_limits<Real>::has_quiet_NaN) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_quiet_NaN) {
     const Real nan = (std::numeric_limits<Real>::quiet_NaN)();
-    VERIFY(!internal::trsv_is_finite(nan));
-    VERIFY(!internal::trsv_is_finite(Complex(nan, Real(1))));
-    VERIFY(!internal::trsv_is_finite(Complex(Real(1), nan)));
-    VERIFY(!internal::trsv_is_finite(Complex(nan, nan)));
+    VERIFY(!internal::is_finite_by_bits(nan));
+    VERIFY(!internal::is_finite_by_bits(Complex(nan, Real(1))));
+    VERIFY(!internal::is_finite_by_bits(Complex(Real(1), nan)));
+    VERIFY(!internal::is_finite_by_bits(Complex(nan, nan)));
   }
 #endif
 }
@@ -976,14 +977,14 @@ void trsolve_safe_reciprocal_scalars() {
   VERIFY(internal::has_safe_reciprocal(Real(1) / smallest));
   VERIFY(!internal::has_safe_reciprocal(Real(0)));
   VERIFY(!internal::has_safe_reciprocal(largest));
-  if (std::numeric_limits<Real>::has_denorm != std::denorm_absent) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_denorm != std::denorm_absent) {
     VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::denorm_min)()));
   }
 #if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
-  if (std::numeric_limits<Real>::has_infinity) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_infinity) {
     VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::infinity)()));
   }
-  if (std::numeric_limits<Real>::has_quiet_NaN) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Real>::has_quiet_NaN) {
     VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::quiet_NaN)()));
   }
 #endif

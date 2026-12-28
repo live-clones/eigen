@@ -116,7 +116,7 @@ void homogeneous(void) {
     const Wide gamma = rounding / (Wide(1) - rounding);
     for (Index path = 0; path < 4; ++path) {
       for (Index j = 0; j < pts.cols(); ++j) {
-        Wide reference[Size + 1] = {}, magnitude[Size + 1] = {};
+        Wide reference[static_cast<std::size_t>(Size + 1)] = {}, magnitude[static_cast<std::size_t>(Size + 1)] = {};
         for (Index row = 0; row <= Size; ++row) {
           for (Index k = 0; k <= Size; ++k) {
             const Wide term = Wide(path == 3 ? t2(k, row) : t2(row, k)) * (k == Size ? Wide(1) : Wide(pts(k, j)));
@@ -183,14 +183,15 @@ void check_empty_homogeneous_extrema(const Expression&, Index, std::false_type) 
 template <typename Expression>
 void check_empty_homogeneous_reductions(const Expression& expression, Index appended_ones) {
   using Scalar = typename Expression::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
   VERIFY_IS_EQUAL(expression.size(), appended_ones);
-  VERIFY_IS_EQUAL(expression.sum(), Scalar(appended_ones));
+  VERIFY_IS_EQUAL(expression.sum(), Scalar(RealScalar(appended_ones)));
   VERIFY_IS_EQUAL(expression.prod(), Scalar(1));
   check_empty_homogeneous_extrema(expression, appended_ones, internal::bool_constant<!NumTraits<Scalar>::IsComplex>());
   if (appended_ones > 0) {
     // This associative functor has identity -1, not a guessed sum/product identity.
     VERIFY_IS_EQUAL(expression.redux([](Scalar a, Scalar b) { return a + b + Scalar(1); }),
-                    Scalar(2 * appended_ones - 1));
+                    Scalar(RealScalar(2 * appended_ones - 1)));
   }
 }
 

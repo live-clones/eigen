@@ -47,9 +47,6 @@
 #if __has_warning("-Wconstant-logical-operand")
 #pragma clang diagnostic ignored "-Wconstant-logical-operand"
 #endif
-#if __has_warning("-Wimplicit-int-float-conversion")
-#pragma clang diagnostic ignored "-Wimplicit-int-float-conversion"
-#endif
 #if (defined(__ALTIVEC__) || defined(__VSX__)) && (!defined(__STDC_VERSION__) || (__STDC_VERSION__ < 201112L))
 // warning: generic selections are a C11-specific feature
 // ignoring warnings thrown at vec_ctf in Altivec/PacketMath.h

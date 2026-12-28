@@ -55,6 +55,22 @@ static void test_rank_zero() {
   Eigen::DSizes<ptrdiff_t, 0> dscalar;
   VERIFY_IS_EQUAL((int)dscalar.TotalSize(), 1);
   VERIFY_IS_EQUAL((int)dscalar.rank(), 0);
+  const array<ptrdiff_t, 0> origin{};
+  VERIFY_IS_EQUAL(dscalar.IndexOfColMajor(origin), 0);
+  VERIFY_IS_EQUAL(dscalar.IndexOfRowMajor(origin), 0);
+  VERIFY_IS_EQUAL(scalar.IndexOfColMajor(origin), 0);
+  VERIFY_IS_EQUAL(scalar.IndexOfRowMajor(origin), 0);
+}
+
+static void test_linear_index() {
+  constexpr Sizes<2, 3, 5> fixed;
+  STATIC_CHECK(fixed[0] == 2 && fixed[1] == 3 && fixed[2] == 5);
+  const array<int, 3> indices{{1, 1, 2}};
+  const DSizes<int, 3> dims(fixed);
+  VERIFY_IS_EQUAL(fixed.IndexOfColMajor(indices), 15);
+  VERIFY_IS_EQUAL(fixed.IndexOfRowMajor(indices), 22);
+  VERIFY_IS_EQUAL(dims.IndexOfColMajor(indices), 15);
+  VERIFY_IS_EQUAL(dims.IndexOfRowMajor(indices), 22);
 }
 
 static void test_dimension_products() {
@@ -226,6 +242,7 @@ EIGEN_DECLARE_TEST(tensor_dimension) {
   CALL_SUBTEST(test_fixed_size());
   CALL_SUBTEST(test_match());
   CALL_SUBTEST(test_rank_zero());
+  CALL_SUBTEST(test_linear_index());
   CALL_SUBTEST(test_dimension_products());
   CALL_SUBTEST(test_index_type_promotion());
   CALL_SUBTEST(test_unsigned_dimensions());

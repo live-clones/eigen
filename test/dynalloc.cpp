@@ -27,11 +27,11 @@ void check_handmade_aligned_malloc() {
   // Hand-make alignment needs at least sizeof(void*) to store the offset.
   constexpr int alignment = (std::max<int>)(EIGEN_DEFAULT_ALIGN_BYTES, sizeof(void *));
 
-  for (int i = 1; i < 1000; i++) {
+  for (std::size_t i = 1; i < 1000; i++) {
     char *p = (char *)internal::handmade_aligned_malloc(i, alignment);
     VERIFY(std::uintptr_t(p) % ALIGNMENT == 0);
     // if the buffer is wrongly allocated this will give a bad write --> check with valgrind
-    for (int j = 0; j < i; j++) p[j] = 0;
+    for (std::size_t j = 0; j < i; j++) p[j] = 0;
     internal::handmade_aligned_free(p);
   }
 
@@ -52,21 +52,21 @@ void check_handmade_aligned_malloc() {
 }
 
 void check_aligned_malloc() {
-  for (int i = ALIGNMENT; i < 1000; i++) {
+  for (std::size_t i = ALIGNMENT; i < 1000; i++) {
     char *p = (char *)internal::aligned_malloc(i);
     VERIFY(std::uintptr_t(p) % ALIGNMENT == 0);
     // if the buffer is wrongly allocated this will give a bad write --> check with valgrind
-    for (int j = 0; j < i; j++) p[j] = 0;
+    for (std::size_t j = 0; j < i; j++) p[j] = 0;
     internal::aligned_free(p);
   }
 }
 
 void check_aligned_new() {
-  for (int i = ALIGNMENT; i < 1000; i++) {
+  for (std::size_t i = ALIGNMENT; i < 1000; i++) {
     float *p = internal::aligned_new<float>(i);
     VERIFY(std::uintptr_t(p) % ALIGNMENT == 0);
     // if the buffer is wrongly allocated this will give a bad write --> check with valgrind
-    for (int j = 0; j < i; j++) p[j] = 0;
+    for (std::size_t j = 0; j < i; j++) p[j] = 0;
     internal::aligned_delete(p, i);
   }
 }
@@ -97,7 +97,7 @@ class MyClassA {
 template <typename T>
 void check_dynaligned() {
   // TODO have to be updated once we support multiple alignment values
-  if (T::SizeAtCompileTime % ALIGNMENT == 0) {
+  EIGEN_IF_CONSTEXPR (T::SizeAtCompileTime % ALIGNMENT == 0) {
     T *obj = new T;
     VERIFY(T::NeedsToAlign == 1);
     VERIFY(std::uintptr_t(obj) % ALIGNMENT == 0);
@@ -173,8 +173,8 @@ template <int Alignment>
 void check_typed_scratch() {
   using T = ScratchScalar<Alignment>;
   STATIC_CHECK((std::is_same<decltype(internal::scratch_malloc<T>(sizeof(T))), T *>::value));
-  const Index sizes[] = {1, 3, EIGEN_STACK_ALLOCATION_LIMIT / sizeof(T) + 1};
-  for (Index size : sizes) {
+  const std::size_t sizes[] = {1, 3, EIGEN_STACK_ALLOCATION_LIMIT / sizeof(T) + 1};
+  for (std::size_t size : sizes) {
     T *raw = internal::scratch_malloc<T>(sizeof(T) * size);
     VERIFY(std::uintptr_t(raw) % Alignment == 0);
     VERIFY_IS_EQUAL(T::alive, 0);
@@ -182,12 +182,12 @@ void check_typed_scratch() {
     internal::scratch_free<T>(raw);
     {
       ei_declare_aligned_stack_constructed_variable(T, data, size, nullptr);
-      VERIFY_IS_EQUAL(T::alive, size);
-      for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(data[i].value, 17);
+      VERIFY_IS_EQUAL(T::alive, Index(size));
+      for (std::size_t i = 0; i < size; ++i) VERIFY_IS_EQUAL(data[i].value, 17);
     }
     VERIFY_IS_EQUAL(T::alive, 0);
     T *data = internal::scratch_new<T>(size);
-    VERIFY_IS_EQUAL(T::alive, size);
+    VERIFY_IS_EQUAL(T::alive, Index(size));
     internal::scratch_delete(data, size);
     VERIFY_IS_EQUAL(T::alive, 0);
   }
@@ -240,7 +240,8 @@ void check_overaligned_dynamic_storage() {
   overaligned_scalar_misplaced_objects() = 0;
   std::vector<void *> perturbation;
   for (int n = 1; n <= 24; ++n) {
-    perturbation.push_back(std::malloc(8 * n));
+    const auto count = static_cast<std::size_t>(n);
+    perturbation.push_back(std::malloc(8 * count));
     Vec v(n);
     VERIFY(aligned(v.data()));
     v.conservativeResize(n + 5);
@@ -253,13 +254,13 @@ void check_overaligned_dynamic_storage() {
     VERIFY(aligned(m.data()));
     m.conservativeResize(n + 1, 4);
     VERIFY(aligned(m.data()));
-    StdVec std_vec(n);
+    StdVec std_vec(count);
     VERIFY(aligned(std_vec.data()));
-    std_vec.resize(3 * n);
+    std_vec.resize(3 * count);
     VERIFY(aligned(std_vec.data()));
-    Scalar *array = internal::aligned_new<Scalar>(n);
+    Scalar *array = internal::aligned_new<Scalar>(count);
     VERIFY(aligned(array));
-    internal::aligned_delete(array, n);
+    internal::aligned_delete(array, count);
   }
   for (void *p : perturbation) std::free(p);
   VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
@@ -275,7 +276,8 @@ void check_page_aligned_storage() {
   overaligned_scalar_misplaced_objects() = 0;
   std::vector<void *> perturbation;
   for (int n = 1; n <= 12; ++n) {
-    perturbation.push_back(std::malloc(24 * n));
+    const auto count = static_cast<std::size_t>(n);
+    perturbation.push_back(std::malloc(24 * count));
     Vec v(n);
     for (int i = 0; i < n; ++i) v(i) = Scalar(i);
     for (int size : {n + 1, 7 * n, 3 * n, n}) {
@@ -288,16 +290,31 @@ void check_page_aligned_storage() {
       std_vec.push_back(Scalar(i));
       VERIFY(aligned(std_vec.data()));
     }
-    for (int i = 0; i < 3 * n; ++i) VERIFY_IS_EQUAL(std_vec[i].value, float(i));
-    Scalar *array = internal::aligned_new<Scalar>(n);
+    for (std::size_t i = 0; i < 3 * count; ++i) VERIFY_IS_EQUAL(std_vec[i].value, float(i));
+    Scalar *array = internal::aligned_new<Scalar>(count);
     VERIFY(aligned(array));
-    internal::aligned_delete(array, n);
+    internal::aligned_delete(array, count);
   }
   for (void *p : perturbation) std::free(p);
   VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
 }
 
 EIGEN_DECLARE_TEST(dynalloc) {
+#ifdef EIGEN_EXCEPTIONS
+  VERIFY(throws_bad_alloc([] { internal::allocation_bytes<float>((std::numeric_limits<std::size_t>::max)()); }));
+#if EIGEN_HAS_BUILTIN_INT128
+  // Truncating this count to size_t would request an empty allocation.
+  const __uint128_t wide_count = __uint128_t((std::numeric_limits<std::size_t>::max)()) + 1;
+  VERIFY(throws_bad_alloc([&] {
+    float *ptr = internal::conditional_aligned_new_auto<float, true>(wide_count);
+    internal::conditional_aligned_delete_auto<float, true>(ptr, 0);
+  }));
+  VERIFY(throws_bad_alloc([&] {
+    ei_declare_aligned_stack_constructed_variable(float, ptr, wide_count, nullptr);
+    EIGEN_UNUSED_VARIABLE(ptr);
+  }));
+#endif
+#endif
   CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<512, false>>()));
   CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<512, true>>()));
   CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<4096, false>>()));

@@ -95,7 +95,7 @@ GPU work in this module runs asynchronously, so refactors that would be harmless
 
 - Packet API or math changes: run the relevant parts of `packetmath`, the generic packet tests, and
   `special_packetmath`; exercise every locally available affected backend.
-- Core device-callability changes: build and run the relevant `gpu_basic` or `gpu_example` target with the available
+- Core device-callability changes: build and run the relevant `gpu_*` target of `test/CMakeLists.txt` with the available
   CUDA/HIP compiler.
 - Tensor device changes: run the operation's CPU Tensor test plus the matching CUDA/HIP/SYCL test where available.
 - `contrib/Eigen/GPU` changes: run the focused target under `contrib/test/GPU/` and any affected library

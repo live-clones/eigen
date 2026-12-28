@@ -8,7 +8,8 @@ template <typename Packet>
 void check_twoprod_packet() {
   using Scalar = typename internal::unpacket_traits<Packet>::type;
   constexpr Index size = internal::unpacket_traits<Packet>::size;
-  EIGEN_ALIGN_MAX Scalar x[size], y[size], hi[size], lo[size], residual[size];
+  EIGEN_ALIGN_MAX Scalar x[static_cast<std::size_t>(size)], y[static_cast<std::size_t>(size)],
+      hi[static_cast<std::size_t>(size)], lo[static_cast<std::size_t>(size)], residual[static_cast<std::size_t>(size)];
   const Scalar epsilon = NumTraits<Scalar>::epsilon();
   volatile int one = 1;
   for (int sign : {-1, 1}) {
@@ -43,7 +44,7 @@ void check_twoprod_contraction() {
   for (int sign : {-1, 1}) {
     const T x = T(sign) * (one + epsilon), y = one - epsilon;
     T hi, lo;
-    internal::twoprod(x, T(0), y, hi, lo);
+    internal::fast_twoprod(x, T(0), y, T(0), hi, lo);
     VERIFY_IS_EQUAL(hi, T(sign));
     VERIFY_IS_EQUAL(lo, -T(sign) * epsilon * epsilon);
   }

@@ -509,6 +509,10 @@ EIGEN_STRONG_INLINE Packet1cd pset1<Packet1cd>(const std::complex<double>& from)
   /* here we really have to use unaligned loads :( */
   return ploadu<Packet1cd>(&from);
 }
+template <>
+EIGEN_STRONG_INLINE Packet1cd pset1_computed<Packet1cd>(const std::complex<double>& from) {
+  return Packet1cd(vzip1q_f64(vdupq_n_f64(numext::real(from)), vdupq_n_f64(numext::imag(from))));
+}
 
 template <>
 EIGEN_STRONG_INLINE Packet1cd padd<Packet1cd>(const Packet1cd& a, const Packet1cd& b) {

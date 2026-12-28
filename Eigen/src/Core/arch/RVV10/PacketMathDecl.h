@@ -301,6 +301,7 @@ struct rvv_default_float_packet_traits : rvv_default_packet_traits<Scalar, Packe
     HasPow = 1,
     HasSqrt = 1,
     HasCbrt = 1,
+    HasRcbrt = 1,
     HasRsqrt = 1,
     HasTanh = EIGEN_FAST_MATH,
     HasErf = EIGEN_FAST_MATH,

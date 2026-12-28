@@ -124,10 +124,10 @@ void zeroSizedMatrix() {
   MatrixType t1;
   using Scalar = typename MatrixType::Scalar;
 
-  if (MatrixType::SizeAtCompileTime == Dynamic || MatrixType::SizeAtCompileTime == 0) {
+  EIGEN_IF_CONSTEXPR (MatrixType::SizeAtCompileTime == Dynamic || MatrixType::SizeAtCompileTime == 0) {
     zeroReduction(t1);
-    if (MatrixType::RowsAtCompileTime == Dynamic) VERIFY(t1.rows() == 0);
-    if (MatrixType::ColsAtCompileTime == Dynamic) VERIFY(t1.cols() == 0);
+    EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic) VERIFY(t1.rows() == 0);
+    EIGEN_IF_CONSTEXPR (MatrixType::ColsAtCompileTime == Dynamic) VERIFY(t1.cols() == 0);
 
     MatrixType reversed = t1;
     reversed.reverseInPlace();
@@ -138,7 +138,7 @@ void zeroSizedMatrix() {
       VERIFY(transposed == t1.transpose());
     }
 
-    if (MatrixType::RowsAtCompileTime == Dynamic && MatrixType::ColsAtCompileTime == Dynamic) {
+    EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic && MatrixType::ColsAtCompileTime == Dynamic) {
       MatrixType t2(0, 0);
       VERIFY(t2.rows() == 0);
       VERIFY(t2.cols() == 0);
@@ -148,7 +148,7 @@ void zeroSizedMatrix() {
     }
   }
 
-  if (MatrixType::MaxColsAtCompileTime != 0 && MatrixType::MaxRowsAtCompileTime != 0) {
+  EIGEN_IF_CONSTEXPR (MatrixType::MaxColsAtCompileTime != 0 && MatrixType::MaxRowsAtCompileTime != 0) {
     Index rows = MatrixType::RowsAtCompileTime == Dynamic ? internal::random<Index>(1, 10)
                                                           : Index(MatrixType::RowsAtCompileTime);
     Index cols = MatrixType::ColsAtCompileTime == Dynamic ? internal::random<Index>(1, 10)
@@ -172,7 +172,7 @@ template <typename VectorType>
 void zeroSizedVector() {
   VectorType t1;
 
-  if (VectorType::SizeAtCompileTime == Dynamic || VectorType::SizeAtCompileTime == 0) {
+  EIGEN_IF_CONSTEXPR (VectorType::SizeAtCompileTime == Dynamic || VectorType::SizeAtCompileTime == 0) {
     zeroReduction(t1);
     VERIFY(t1.size() == 0);
     VectorType t2(DenseIndex(0));  // Select the size constructor.

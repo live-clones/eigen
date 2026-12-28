@@ -209,16 +209,7 @@ EIGEN_STRONG_INLINE std::complex<float> pfirst<Packet4cf>(const Packet4cf& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet4cf preverse(const Packet4cf& a) {
-  __m128 low = _mm256_extractf128_ps(a.v, 0);
-  __m128 high = _mm256_extractf128_ps(a.v, 1);
-  __m128d lowd = _mm_castps_pd(low);
-  __m128d highd = _mm_castps_pd(high);
-  low = _mm_castpd_ps(_mm_shuffle_pd(lowd, lowd, 0x1));
-  high = _mm_castpd_ps(_mm_shuffle_pd(highd, highd, 0x1));
-  __m256 result = _mm256_setzero_ps();
-  result = _mm256_insertf128_ps(result, low, 1);
-  result = _mm256_insertf128_ps(result, high, 0);
-  return Packet4cf(result);
+  return Packet4cf(_mm256_castpd_ps(preverse(Packet4d(_mm256_castps_pd(a.v)))));
 }
 
 template <>
@@ -363,6 +354,12 @@ EIGEN_STRONG_INLINE Packet2cd pset1<Packet2cd>(const std::complex<double>& from)
   // in case casting to a __m128d* is really not safe, then we can still fallback to this version: (much slower though)
   //   return Packet2cd(_mm256_loadu2_m128d((const double*)&from,(const double*)&from));
   return Packet2cd(_mm256_broadcast_pd((const __m128d*)(const void*)&from));
+}
+template <>
+EIGEN_STRONG_INLINE Packet2cd pset1_computed<Packet2cd>(const std::complex<double>& from) {
+  // Not a four-lane _mm256_set_pd, which GCC 15.2 miscompiles for a complex product; see EIGEN_GCC15_SLP_BUG.
+  const __m128d v = pset1_computed<Packet1cd>(from).v;
+  return Packet2cd(_mm256_insertf128_pd(_mm256_castpd128_pd256(v), v, 1));
 }
 
 // The generic ploaddup broadcasts a copy made by pload1_scalar, which keeps GCC from folding

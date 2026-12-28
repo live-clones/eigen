@@ -23,10 +23,10 @@ void fill_input(BoolArray& input, std::uint32_t state) {
                (Pattern == Sparse && state % 10 == 0) || (Pattern == Random && (state >> 31) != 0);
   }
   if (input.size() == 0) return;
-  if (Pattern == FirstTrue) input[0] = true;
-  if (Pattern == LastTrue) input[input.size() - 1] = true;
-  if (Pattern == FirstFalse) input[0] = false;
-  if (Pattern == LastFalse) input[input.size() - 1] = false;
+  EIGEN_IF_CONSTEXPR (Pattern == FirstTrue) input[0] = true;
+  EIGEN_IF_CONSTEXPR (Pattern == LastTrue) input[input.size() - 1] = true;
+  EIGEN_IF_CONSTEXPR (Pattern == FirstFalse) input[0] = false;
+  EIGEN_IF_CONSTEXPR (Pattern == LastFalse) input[input.size() - 1] = false;
 }
 
 }  // namespace benchmark_detail

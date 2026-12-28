@@ -117,6 +117,20 @@ It is easy to perform arithmetic operations on sparse matrices provided that the
   </td> 
 </tr>
 
+<tr class="alt">
+  <td> add subtract a diagonal or permutation matrix </td>
+  <td> \code
+  sm2 = sm1 + diag;   sm2 = diag - sm1;
+  sm2 = sm1 - perm;   sm2 = perm.inverse() + sm1;
+  sm2 += diag;        sm2 -= perm;
+  sm2 = perm; \endcode
+  </td>
+  <td>
+  diag is a diagonal matrix and perm a permutation or scaled permutation matrix.
+  The sums are evaluated into a sparse matrix with the storage order of sm1.
+  </td>
+</tr>
+
 <tr class="alt"><td>
   scalar product</td><td>\code
   sm3 = sm1 * s1;   sm3 *= s1; 

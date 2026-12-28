@@ -99,13 +99,13 @@ class TensorExecutor<Expression, DefaultDevice, /*Vectorizable=*/true,
       // Give compiler a strong possibility to unroll the loop. But don't insist
       // on unrolling, because if the function is expensive compiler should not
       // unroll the loop at the expense of inlining.
-      const StorageIndex UnrolledSize = (size / (4 * PacketSize)) * 4 * PacketSize;
+      const StorageIndex UnrolledSize = static_cast<StorageIndex>((size / (4 * PacketSize)) * 4 * PacketSize);
       for (StorageIndex i = 0; i < UnrolledSize; i += 4 * PacketSize) {
         for (StorageIndex j = 0; j < 4; j++) {
-          evaluator.evalPacket(i + j * PacketSize);
+          evaluator.evalPacket(static_cast<StorageIndex>(i + j * PacketSize));
         }
       }
-      const StorageIndex VectorizedSize = (size / PacketSize) * PacketSize;
+      const StorageIndex VectorizedSize = static_cast<StorageIndex>((size / PacketSize) * PacketSize);
       for (StorageIndex i = UnrolledSize; i < VectorizedSize; i += PacketSize) {
         evaluator.evalPacket(i);
       }
@@ -203,12 +203,12 @@ TensorExecutorTilingContext<TensorBlockMapper> GetTensorExecutorTilingContext(co
 
   TensorBlockMapper block_mapper(typename TensorBlockMapper::Dimensions(evaluator.dimensions()), requirements);
 
-  size_t block_size = block_mapper.blockTotalSize();
+  size_t block_size = static_cast<size_t>(block_mapper.blockTotalSize());
   const size_t align = numext::maxi(EIGEN_MAX_ALIGN_BYTES, 1);
   const size_t aligned_blocksize =
       align * numext::div_ceil<size_t>(block_size * sizeof(typename Evaluator::Scalar), align);
 
-  return {block_mapper, requirements.cost_per_coeff * block_size, aligned_blocksize};
+  return {block_mapper, requirements.cost_per_coeff * static_cast<double>(block_size), aligned_blocksize};
 }
 
 template <typename Evaluator, typename StorageIndex, bool Vectorizable>

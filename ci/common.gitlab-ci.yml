@@ -72,6 +72,13 @@
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_PROJECT_NAMESPACE == "libeigen"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/all-tests/"
 
+# The EIGEN_DEFAULT_TO_ROW_MAJOR jobs run in the weekly scheduled pipeline only.
+.rules:libeigen:row-major:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $EIGEN_CI_SCHEDULE_SCOPE == "gpu"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_NAMESPACE == "libeigen"
+
 # The EIGEN_TEST_OPENMP jobs: the full-suite triggers, the `openmp-tests` label,
 # and any merge request that changes code compiled only under EIGEN_HAS_OPENMP,
 # whatever its labels.  No other job compiles that code.  Every merge-request
@@ -171,6 +178,7 @@
       changes:
         - Eigen/src/Core/arch/SSE/**/*
         - Eigen/src/Core/arch/AVX/**/*
+        - Eigen/src/Geometry/arch/AVX/**/*
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/affected-tests/" && $CI_MERGE_REQUEST_LABELS =~ "/all-platforms|sse-tests|avx-tests/"
 
 .rules:libeigen:affected-tests:avx512:
@@ -180,6 +188,8 @@
         - Eigen/src/Core/arch/SSE/**/*
         - Eigen/src/Core/arch/AVX/**/*
         - Eigen/src/Core/arch/AVX512/**/*
+        - Eigen/src/Geometry/arch/AVX/**/*
+        - Eigen/src/Geometry/arch/AVX512/**/*
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/affected-tests/" && $CI_MERGE_REQUEST_LABELS =~ "/all-platforms|sse-tests|avx-tests|avx512-tests/"
 
 # The AVX512-FP16 headers are excluded unless -mavx512fp16 is active, so the
@@ -252,7 +262,7 @@
 
 # Consumers of the select:tests artifacts, on either platform.  Kept here rather
 # than beside the jobs so the artifact contract is spelled once; ci/select.gitlab-ci.yml
-# produces these paths.
+# produces the initial selection. Linux publishes a filter with each build.
 .affected:build:
   needs: [ select:tests ]
   variables:
@@ -260,7 +270,7 @@
 
 .affected:test:
   variables:
-    EIGEN_CI_CTEST_REGEX_FILE: affected/ctest_regex.txt
+    EIGEN_CI_CTEST_REGEX_FILE: ${EIGEN_CI_BUILDDIR}/affected-regex.txt
 
 # The smoke tier keeps the shared ccache pool that every other tier scopes per
 # merge request (EIGEN_CI_CCACHE_SCOPE, set in the workflow rules; a job

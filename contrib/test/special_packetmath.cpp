@@ -29,7 +29,7 @@ void packet_erf_subnormals() {
   for (Bits n : samples) {
     for (Bits sign : {Bits(0), Sign}) {
       for (int lane = 0; lane < PacketSize; ++lane) {
-        Scalar input[PacketSize], output[PacketSize];
+        Scalar input[static_cast<std::size_t>(PacketSize)], output[static_cast<std::size_t>(PacketSize)];
         for (int i = 0; i < PacketSize; ++i) input[i] = Scalar(0.5);
         input[lane] = numext::bit_cast<Scalar>(Bits(sign | n));
         internal::pstoreu(output, internal::perf(internal::ploadu<Packet>(input)));
@@ -50,7 +50,8 @@ void packet_erf_subnormals() {
   const Scalar neighbors[] = {Scalar(0), numext::bit_cast<Scalar>(Sign), std::numeric_limits<Scalar>::infinity(),
                               std::numeric_limits<Scalar>::quiet_NaN()};
   for (Scalar neighbor : neighbors) {
-    Scalar values[PacketSize], before[PacketSize], after[PacketSize];
+    Scalar values[static_cast<std::size_t>(PacketSize)], before[static_cast<std::size_t>(PacketSize)],
+        after[static_cast<std::size_t>(PacketSize)];
     for (int i = 0; i < PacketSize; ++i) values[i] = neighbor;
     internal::pstoreu(before, internal::perf(internal::ploadu<Packet>(values)));
     if ((numext::bit_cast<Bits>(neighbor) & (Sign - 1)) == 0) {
@@ -129,9 +130,11 @@ void packetmath_real() {
   const int PacketSize = internal::unpacket_traits<Packet>::size;
 
   const int size = PacketSize * 4;
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data1[PacketSize * 4] = {};
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data2[PacketSize * 4] = {};
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar ref[PacketSize * 4] = {};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar data1[static_cast<std::size_t>(PacketSize * 4)] = {};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment)
+  Scalar data2[static_cast<std::size_t>(PacketSize * 4)] = {};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar ref[static_cast<std::size_t>(PacketSize * 4)] = {};
 
   {
     data1[0] = std::numeric_limits<Scalar>::quiet_NaN();
@@ -139,14 +142,14 @@ void packetmath_real() {
     h.store(data2, internal::plgamma(h.load(data1)));
     VERIFY((numext::isnan)(data2[0]));
   }
-  if (internal::packet_traits<Scalar>::HasErf) {
+  EIGEN_IF_CONSTEXPR (internal::packet_traits<Scalar>::HasErf) {
     data1[0] = std::numeric_limits<Scalar>::quiet_NaN();
     data1[1] = std::numeric_limits<Scalar>::infinity();
     data1[2] = -std::numeric_limits<Scalar>::infinity();
     data1[3] = (std::numeric_limits<Scalar>::max)();
     if (size >= 8) {
       data1[4] = -(std::numeric_limits<Scalar>::max)();
-      if (sizeof(Scalar) >= 8) {
+      EIGEN_IF_CONSTEXPR (sizeof(Scalar) >= 8) {
         data1[5] = Scalar(1e200);
         data1[6] = Scalar(-1e200);
       } else {
@@ -172,14 +175,14 @@ void packetmath_real() {
       }
     }
   }
-  if (internal::packet_traits<Scalar>::HasErfc) {
+  EIGEN_IF_CONSTEXPR (internal::packet_traits<Scalar>::HasErfc) {
     data1[0] = std::numeric_limits<Scalar>::quiet_NaN();
     data1[1] = std::numeric_limits<Scalar>::infinity();
     data1[2] = -std::numeric_limits<Scalar>::infinity();
     data1[3] = (std::numeric_limits<Scalar>::max)();
     if (size >= 8) {
       data1[4] = -(std::numeric_limits<Scalar>::max)();
-      if (sizeof(Scalar) >= 8) {
+      EIGEN_IF_CONSTEXPR (sizeof(Scalar) >= 8) {
         data1[5] = Scalar(1e200);
         data1[6] = Scalar(-1e200);
       } else {
@@ -239,8 +242,8 @@ void packetmath_real() {
   // Boundary values for which a naive i0(x) = exp(|x|) * i0e(x) overflows even though the result is
   // finite.  CHECK_CWISE1_IF cannot detect that on its own: its reference is the scalar path through
   // the same generic_i0, so both sides would be +inf and compare equal.  Check finiteness explicitly.
-  if (PacketTraits::HasBessel &&
-      (internal::is_same<Scalar, float>::value || internal::is_same<Scalar, double>::value)) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasBessel &&
+                      (internal::is_same<Scalar, float>::value || internal::is_same<Scalar, double>::value)) {
     Scalar boundary = internal::is_same<Scalar, float>::value ? Scalar(90) : Scalar(713);
     for (int i = 0; i < size; ++i) {
       data1[i] = (i % 2 == 0) ? boundary : -boundary;
@@ -289,7 +292,7 @@ void packetmath_real() {
 
   CHECK_CWISE1_IF(internal::packet_traits<Scalar>::HasLGamma, std::lgamma, internal::plgamma);
   CHECK_CWISE1_IF(internal::packet_traits<Scalar>::HasErf, std::erf, internal::perf);
-  if (PacketTraits::HasErfc) {
+  EIGEN_IF_CONSTEXPR (PacketTraits::HasErfc) {
     constexpr uint64_t kMaxSubnormalUlps = 4;
     test::packet_helper<PacketTraits::HasErfc, Packet> h;
     const auto check_erfc = [&]() {

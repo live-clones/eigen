@@ -161,7 +161,8 @@ EIGEN_STRONG_INLINE PacketXcf ploadquad<PacketXcf>(const std::complex<float>* fr
   // As ploaddup, one zip further: size/4 values, each repeated four times. At
   // the smallest vector length size/4 rounds to zero, where one value still
   // has to be read.
-  constexpr uint64_t kQuarter = numext::maxi(uint64_t(packet_traits<std::complex<float>>::size) / 4, uint64_t(1));
+  constexpr uint64_t kSize = packet_traits<std::complex<float>>::size;
+  constexpr uint64_t kQuarter = numext::maxi(kSize / 4, uint64_t(1));
   svuint64_t lo =
       svreinterpret_u64_f32(svld1_f32(svwhilelt_b32(uint64_t(0), 2 * kQuarter), reinterpret_cast<const float*>(from)));
   lo = svzip1_u64(lo, lo);

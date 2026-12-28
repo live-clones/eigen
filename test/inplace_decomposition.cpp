@@ -190,7 +190,7 @@ void inplace_selfadjoint_eigensolver(Index size) {
   VERIFY((A1 * A - A * es.eigenvalues().asDiagonal()).norm() <= tolerance * A1.norm());
   VERIFY(A.isUnitary(tolerance));
 
-  if (MatrixType::RowsAtCompileTime == Dynamic) {
+  EIGEN_IF_CONSTEXPR (MatrixType::RowsAtCompileTime == Dynamic) {
     MatrixType big = MatrixType::Random(size + 3, size + 2);
     Ref<MatrixType> B = big.block(2, 1, size, size);
     B = random_selfadjoint<MatrixType>(size);
@@ -389,7 +389,8 @@ void inplace_inner_stride(Index size) {
   for (Index inner : {Index(1), Index(2), Index(3)}) {
     const Stride<Dynamic, Dynamic> stride(inner * size + 3, inner);
     const MatrixType R = MatrixType::Random(size, size);
-    const MatrixType A0 = R.adjoint() * R + MatrixType::Identity(size, size) * Scalar(size);
+    const MatrixType A0 =
+        R.adjoint() * R + MatrixType::Identity(size, size) * Scalar(typename NumTraits<Scalar>::Real(size));
     const VectorType b = VectorType::Random(size);
     VectorType storage = VectorType::Random(stride.outer() * size);
     const VectorType saved = storage;

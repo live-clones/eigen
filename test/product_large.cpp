@@ -60,7 +60,7 @@ void gemv_bfloat16_strided_tail() {
 }
 #endif
 
-#if (defined(EIGEN_VECTORIZE_AVX512) && EIGEN_USE_AVX512_GEMM_KERNELS) || defined(EIGEN_VECTORIZE_VSX)
+#if defined(EIGEN_VECTORIZE_SSE2) || defined(EIGEN_VECTORIZE_VSX)
 // Place packed A, packed B, and C right before PROT_NONE guard pages to catch
 // any out-of-bounds lookahead or tail over-read in GEBP kernels.
 template <typename Scalar, int ResIncr = Dynamic>
@@ -102,8 +102,13 @@ void gebp_guard_page_tail() {
         for (Index inc : {1, 2}) {
           if (ResIncr == 1 && inc != 1) continue;
           for (Scalar alpha : {Scalar(1), Scalar(2)}) {
-            Index ldc = m * inc;
-            Scalar* C = arenaC.place_at_end<Scalar>(ldc * n);
+            // The last coefficient touches the guard page also when C is strided, and the scalars in between must keep
+            // their value.
+            const Index ldc = m * inc;
+            const Index span = m > 0 && n > 0 ? (n - 1) * ldc + (m - 1) * inc + 1 : 0;
+            const Scalar unused(-7);
+            Scalar* C = arenaC.place_at_end<Scalar>(span);
+            std::fill_n(C, span, unused);
             for (Index j = 0; j < n; ++j) {
               for (Index i = 0; i < m; ++i) {
                 C[j * ldc + i * inc] = C0(i, j);
@@ -119,6 +124,7 @@ void gebp_guard_page_tail() {
               Map<const Matrix<Scalar, Dynamic, Dynamic, ColMajor>, 0, InnerStride<Dynamic>> Cmap(
                   C, m, n, InnerStride<Dynamic>(inc));
               VERIFY_IS_APPROX(Cmap, Cref);
+              for (Index i = 0; i < span; ++i) VERIFY(i % inc == 0 || C[i] == unused);
             }
           }
         }
@@ -174,8 +180,9 @@ void gebp_bfloat16_panel_mode() {
   using Traits = internal::gebp_traits<bfloat16, bfloat16>;
   using ResMapper = internal::blas_data_mapper<bfloat16, Index, ColMajor>;
   using Mapper = internal::const_blas_data_mapper<bfloat16, Index, ColMajor>;
-  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
-  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic>;
+  // Column-major, as the mappers below read and write them.
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic, ColMajor>;
+  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic, ColMajor>;
   internal::gemm_pack_lhs<bfloat16, Index, Mapper, Traits::mr, Traits::LhsProgress, typename Traits::LhsPacket4Packing,
                           ColMajor, false, true>
       pack_lhs;
@@ -576,8 +583,9 @@ void gemm_padded_scaled_product() {
 // Sizes that are not multiples of 8 end that array inside a packet of the conversion back to bfloat16.
 template <int>
 void bfloat16_products_above_stack_limit() {
-  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
-  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic>;
+  // Column-major: the kernel below is run through column-major mappers.
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic, ColMajor>;
+  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic, ColMajor>;
   const Index limit = EIGEN_STACK_ALLOCATION_LIMIT / Index(sizeof(float));
   // Entries in {-1, 0, 1} make the products exact in bfloat16 (see gemv_bfloat16_col_major_tail).
   const Index rows = limit + 3;
@@ -665,8 +673,7 @@ EIGEN_DECLARE_TEST(product_large) {
   CALL_SUBTEST_6(gemv_small_cols_systematic<0>());
   CALL_SUBTEST_6(gemv_rowmajor_large_stride_varied_rows<0>());
   CALL_SUBTEST_6(product_extreme_aspect_ratios<0>());
-#if defined(__unix__) && \
-    ((defined(EIGEN_VECTORIZE_AVX512) && EIGEN_USE_AVX512_GEMM_KERNELS) || defined(EIGEN_VECTORIZE_VSX))
+#if defined(__unix__) && (defined(EIGEN_VECTORIZE_SSE2) || defined(EIGEN_VECTORIZE_VSX))
   CALL_SUBTEST_6(gebp_guard_page_tail<float>());
   CALL_SUBTEST_6(gebp_guard_page_tail<double>());
   CALL_SUBTEST_6(gebp_guard_page_tail<std::complex<float>>());

@@ -205,7 +205,44 @@ static void test_striding_large_extents() {
   }
 }
 
+template <int DataLayout>
+static void test_large_striding_dimensions() {
+  using ByteTensor = Tensor<unsigned char, 1, DataLayout>;
+  unsigned char dummy = 0;
+  DefaultDevice device;
+  const Index maximum = (std::numeric_limits<Index>::max)();
+  for (Index size : {Index(0), Index(1), (Index(1) << 24) + 1, (Index(1) << 24) + 3, maximum}) {
+    TensorMap<ByteTensor> input(&dummy, size);
+    for (Index step : {Index(1), Index(2), Index(3), maximum}) {
+      array<Index, 1> strides{{step}};
+      const auto expression = input.stride(strides);
+      TensorEvaluator<const decltype(expression), DefaultDevice> evaluator(expression, device);
+      VERIFY_IS_EQUAL(evaluator.dimensions()[0], size / step + Index(size % step != 0));
+    }
+  }
+
+  // A stride may be wider than the Tensor's index type, even when the result has one element.
+  unsigned char storage[17] = {};
+  TensorMap<Tensor<unsigned char, 1, DataLayout, int>> narrow_input(storage, 17);
+  array<std::int64_t, 1> wide_stride{{std::int64_t(1) << 32}};
+  Tensor<unsigned char, 1, DataLayout, int> singleton = narrow_input.stride(wide_stride);
+  VERIFY_IS_EQUAL(singleton.size(), 1);
+  VERIFY_IS_EQUAL(singleton(0), storage[0]);
+
+  // Odd extents beyond float's consecutive-integer range used to round down or up.
+  for (Index size : {(Index(1) << 24) + 1, (Index(1) << 24) + 3}) {
+    ByteTensor input(size);
+    input.setConstant(42);
+    array<Index, 1> strides{{1}};
+    ByteTensor result = input.stride(strides);
+    VERIFY_IS_EQUAL(result.size(), size);
+    for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(result(i), input(i));
+  }
+}
+
 EIGEN_DECLARE_TEST(tensor_striding) {
+  CALL_SUBTEST(test_large_striding_dimensions<ColMajor>());
+  CALL_SUBTEST(test_large_striding_dimensions<RowMajor>());
   CALL_SUBTEST(test_simple_striding<ColMajor>());
   CALL_SUBTEST(test_simple_striding<RowMajor>());
   CALL_SUBTEST(test_striding_as_lvalue<ColMajor>());

@@ -98,24 +98,24 @@ EIGEN_STRONG_INLINE Packet4Xi pmax<Packet4Xi>(const Packet4Xi& a, const Packet4X
 template <>
 EIGEN_STRONG_INLINE Packet4Xi pcmp_le<Packet4Xi>(const Packet4Xi& a, const Packet4Xi& b) {
   PacketMask8 mask = __riscv_vmsle_vv_i32m4_b8(a, b, unpacket_traits<Packet4Xi>::size);
-  return __riscv_vmerge_vxm_i32m4(pzero(a), 0xffffffff, mask, unpacket_traits<Packet4Xi>::size);
+  return __riscv_vmerge_vxm_i32m4(pzero(a), -1, mask, unpacket_traits<Packet4Xi>::size);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xi pcmp_lt<Packet4Xi>(const Packet4Xi& a, const Packet4Xi& b) {
   PacketMask8 mask = __riscv_vmslt_vv_i32m4_b8(a, b, unpacket_traits<Packet4Xi>::size);
-  return __riscv_vmerge_vxm_i32m4(pzero(a), 0xffffffff, mask, unpacket_traits<Packet4Xi>::size);
+  return __riscv_vmerge_vxm_i32m4(pzero(a), -1, mask, unpacket_traits<Packet4Xi>::size);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xi pcmp_eq<Packet4Xi>(const Packet4Xi& a, const Packet4Xi& b) {
   PacketMask8 mask = __riscv_vmseq_vv_i32m4_b8(a, b, unpacket_traits<Packet4Xi>::size);
-  return __riscv_vmerge_vxm_i32m4(pzero(a), 0xffffffff, mask, unpacket_traits<Packet4Xi>::size);
+  return __riscv_vmerge_vxm_i32m4(pzero(a), -1, mask, unpacket_traits<Packet4Xi>::size);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xi ptrue<Packet4Xi>(const Packet4Xi& /*a*/) {
-  return __riscv_vmv_v_x_i32m4(0xffffffffu, unpacket_traits<Packet4Xi>::size);
+  return __riscv_vmv_v_x_i32m4(-1, unpacket_traits<Packet4Xi>::size);
 }
 
 template <>
@@ -203,13 +203,15 @@ EIGEN_STRONG_INLINE void pstoreu<numext::int32_t>(numext::int32_t* to, const Pac
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet4Xi pgather<numext::int32_t, Packet4Xi>(const numext::int32_t* from, Index stride) {
-  return __riscv_vlse32_v_i32m4(from, stride * sizeof(numext::int32_t), unpacket_traits<Packet4Xi>::size);
+  return __riscv_vlse32_v_i32m4(from, stride * static_cast<std::ptrdiff_t>(sizeof(numext::int32_t)),
+                                unpacket_traits<Packet4Xi>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<numext::int32_t, Packet4Xi>(numext::int32_t* to, const Packet4Xi& from,
                                                                    Index stride) {
-  __riscv_vsse32(to, stride * sizeof(numext::int32_t), from, unpacket_traits<Packet4Xi>::size);
+  __riscv_vsse32(to, stride * static_cast<std::ptrdiff_t>(sizeof(numext::int32_t)), from,
+                 unpacket_traits<Packet4Xi>::size);
 }
 
 template <>
@@ -268,7 +270,7 @@ EIGEN_STRONG_INLINE numext::int32_t predux_max<Packet4Xi>(const Packet4Xi& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4Xi, N>& kernel) {
-  numext::int32_t buffer[unpacket_traits<Packet4Xi>::size * N] = {0};
+  numext::int32_t buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xi>::size * N)] = {0};
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -542,12 +544,13 @@ EIGEN_STRONG_INLINE void pstoreu<float>(float* to, const Packet4Xf& from) {
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet4Xf pgather<float, Packet4Xf>(const float* from, Index stride) {
-  return __riscv_vlse32_v_f32m4(from, stride * sizeof(float), unpacket_traits<Packet4Xf>::size);
+  return __riscv_vlse32_v_f32m4(from, stride * static_cast<std::ptrdiff_t>(sizeof(float)),
+                                unpacket_traits<Packet4Xf>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<float, Packet4Xf>(float* to, const Packet4Xf& from, Index stride) {
-  __riscv_vsse32(to, stride * sizeof(float), from, unpacket_traits<Packet4Xf>::size);
+  __riscv_vsse32(to, stride * static_cast<std::ptrdiff_t>(sizeof(float)), from, unpacket_traits<Packet4Xf>::size);
 }
 
 template <>
@@ -651,7 +654,7 @@ EIGEN_STRONG_INLINE Packet2Xf predux_half(const Packet4Xf& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4Xf, N>& kernel) {
-  float buffer[unpacket_traits<Packet4Xf>::size * N];
+  float buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xf>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -753,24 +756,24 @@ EIGEN_STRONG_INLINE Packet4Xl pmax<Packet4Xl>(const Packet4Xl& a, const Packet4X
 template <>
 EIGEN_STRONG_INLINE Packet4Xl pcmp_le<Packet4Xl>(const Packet4Xl& a, const Packet4Xl& b) {
   PacketMask16 mask = __riscv_vmsle_vv_i64m4_b16(a, b, unpacket_traits<Packet4Xl>::size);
-  return __riscv_vmerge_vxm_i64m4(pzero(a), 0xffffffffffffffff, mask, unpacket_traits<Packet4Xl>::size);
+  return __riscv_vmerge_vxm_i64m4(pzero(a), -1, mask, unpacket_traits<Packet4Xl>::size);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xl pcmp_lt<Packet4Xl>(const Packet4Xl& a, const Packet4Xl& b) {
   PacketMask16 mask = __riscv_vmslt_vv_i64m4_b16(a, b, unpacket_traits<Packet4Xl>::size);
-  return __riscv_vmerge_vxm_i64m4(pzero(a), 0xffffffffffffffff, mask, unpacket_traits<Packet4Xl>::size);
+  return __riscv_vmerge_vxm_i64m4(pzero(a), -1, mask, unpacket_traits<Packet4Xl>::size);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xl pcmp_eq<Packet4Xl>(const Packet4Xl& a, const Packet4Xl& b) {
   PacketMask16 mask = __riscv_vmseq_vv_i64m4_b16(a, b, unpacket_traits<Packet4Xl>::size);
-  return __riscv_vmerge_vxm_i64m4(pzero(a), 0xffffffffffffffff, mask, unpacket_traits<Packet4Xl>::size);
+  return __riscv_vmerge_vxm_i64m4(pzero(a), -1, mask, unpacket_traits<Packet4Xl>::size);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xl ptrue<Packet4Xl>(const Packet4Xl& /*a*/) {
-  return __riscv_vmv_v_x_i64m4(0xffffffffffffffffu, unpacket_traits<Packet4Xl>::size);
+  return __riscv_vmv_v_x_i64m4(-1, unpacket_traits<Packet4Xl>::size);
 }
 
 template <>
@@ -858,13 +861,15 @@ EIGEN_STRONG_INLINE void pstoreu<numext::int64_t>(numext::int64_t* to, const Pac
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet4Xl pgather<numext::int64_t, Packet4Xl>(const numext::int64_t* from, Index stride) {
-  return __riscv_vlse64_v_i64m4(from, stride * sizeof(numext::int64_t), unpacket_traits<Packet4Xl>::size);
+  return __riscv_vlse64_v_i64m4(from, stride * static_cast<std::ptrdiff_t>(sizeof(numext::int64_t)),
+                                unpacket_traits<Packet4Xl>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<numext::int64_t, Packet4Xl>(numext::int64_t* to, const Packet4Xl& from,
                                                                    Index stride) {
-  __riscv_vsse64(to, stride * sizeof(numext::int64_t), from, unpacket_traits<Packet4Xl>::size);
+  __riscv_vsse64(to, stride * static_cast<std::ptrdiff_t>(sizeof(numext::int64_t)), from,
+                 unpacket_traits<Packet4Xl>::size);
 }
 
 template <>
@@ -923,7 +928,7 @@ EIGEN_STRONG_INLINE numext::int64_t predux_max<Packet4Xl>(const Packet4Xl& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4Xl, N>& kernel) {
-  numext::int64_t buffer[unpacket_traits<Packet4Xl>::size * N] = {0};
+  numext::int64_t buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xl>::size * N)] = {0};
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -1198,12 +1203,13 @@ EIGEN_STRONG_INLINE void pstoreu<double>(double* to, const Packet4Xd& from) {
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet4Xd pgather<double, Packet4Xd>(const double* from, Index stride) {
-  return __riscv_vlse64_v_f64m4(from, stride * sizeof(double), unpacket_traits<Packet4Xd>::size);
+  return __riscv_vlse64_v_f64m4(from, stride * static_cast<std::ptrdiff_t>(sizeof(double)),
+                                unpacket_traits<Packet4Xd>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<double, Packet4Xd>(double* to, const Packet4Xd& from, Index stride) {
-  __riscv_vsse64(to, stride * sizeof(double), from, unpacket_traits<Packet4Xd>::size);
+  __riscv_vsse64(to, stride * static_cast<std::ptrdiff_t>(sizeof(double)), from, unpacket_traits<Packet4Xd>::size);
 }
 
 template <>
@@ -1305,7 +1311,7 @@ EIGEN_STRONG_INLINE Packet2Xd predux_half(const Packet4Xd& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4Xd, N>& kernel) {
-  double buffer[unpacket_traits<Packet4Xd>::size * N];
+  double buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xd>::size * N)];
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -1428,7 +1434,7 @@ EIGEN_STRONG_INLINE Packet4Xs pcmp_eq<Packet4Xs>(const Packet4Xs& a, const Packe
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xs ptrue<Packet4Xs>(const Packet4Xs& /*a*/) {
-  return __riscv_vmv_v_x_i16m4(static_cast<unsigned short>(0xffffu), unpacket_traits<Packet4Xs>::size);
+  return __riscv_vmv_v_x_i16m4(-1, unpacket_traits<Packet4Xs>::size);
 }
 
 template <>
@@ -1511,13 +1517,15 @@ EIGEN_STRONG_INLINE void pstoreu<numext::int16_t>(numext::int16_t* to, const Pac
 
 template <>
 EIGEN_DEVICE_FUNC inline Packet4Xs pgather<numext::int16_t, Packet4Xs>(const numext::int16_t* from, Index stride) {
-  return __riscv_vlse16_v_i16m4(from, stride * sizeof(numext::int16_t), unpacket_traits<Packet4Xs>::size);
+  return __riscv_vlse16_v_i16m4(from, stride * static_cast<std::ptrdiff_t>(sizeof(numext::int16_t)),
+                                unpacket_traits<Packet4Xs>::size);
 }
 
 template <>
 EIGEN_DEVICE_FUNC inline void pscatter<numext::int16_t, Packet4Xs>(numext::int16_t* to, const Packet4Xs& from,
                                                                    Index stride) {
-  __riscv_vsse16(to, stride * sizeof(numext::int16_t), from, unpacket_traits<Packet4Xs>::size);
+  __riscv_vsse16(to, stride * static_cast<std::ptrdiff_t>(sizeof(numext::int16_t)), from,
+                 unpacket_traits<Packet4Xs>::size);
 }
 
 template <>
@@ -1576,7 +1584,7 @@ EIGEN_STRONG_INLINE numext::int16_t predux_max<Packet4Xs>(const Packet4Xs& a) {
 
 template <int N>
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4Xs, N>& kernel) {
-  numext::int16_t buffer[unpacket_traits<Packet4Xs>::size * N] = {0};
+  numext::int16_t buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xs>::size * N)] = {0};
   int i = 0;
 
   for (i = 0; i < N; i++) {

@@ -51,8 +51,8 @@ EIGEN_STRONG_INLINE Packet4Xf __riscv_vreinterpret_v_f64m4_f32m4(const Packet4Xd
 }
 
 EIGEN_STRONG_INLINE void prealimag2(const Packet4Xcf& a, Packet4Xf& real, Packet4Xf& imag) {
-  const PacketMask8 mask =
-      __riscv_vreinterpret_v_i8m1_b8(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask8 mask = __riscv_vreinterpret_v_i8m1_b8(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet4Xu res = __riscv_vreinterpret_v_f32m4_u32m4(a.v);
   real = __riscv_vreinterpret_v_u32m4_f32m4(
       __riscv_vslide1up_vx_u32m4_tumu(mask, res, res, 0, unpacket_traits<Packet4Xi>::size));
@@ -92,8 +92,8 @@ template <>
 EIGEN_STRONG_INLINE Packet4Xcf pcplxflip<Packet4Xcf>(const Packet4Xcf& a) {
 #ifndef __riscv_zvbb
   Packet4Xu res = __riscv_vreinterpret_v_f32m4_u32m4(a.v);
-  const PacketMask8 mask =
-      __riscv_vreinterpret_v_i8m1_b8(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask8 mask = __riscv_vreinterpret_v_i8m1_b8(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet4Xu data = __riscv_vslide1down_vx_u32m4(res, 0, unpacket_traits<Packet4Xi>::size);
   Packet4Xf res2 = __riscv_vreinterpret_v_u32m4_f32m4(
       __riscv_vslide1up_vx_u32m4_tumu(mask, data, res, 0, unpacket_traits<Packet4Xi>::size));
@@ -186,16 +186,24 @@ EIGEN_STRONG_INLINE Packet4Xcf pdup(const Packet2Xcf& a) {
                                 unpacket_traits<Packet4Xd>::size)));
 }
 
+// std::complex<float> may be only 4-byte aligned, and RVV may fault on a misaligned 64-bit element. The loads read
+// 32-bit elements, and the gathers and scatters use 64-bit elements only from an 8-byte aligned base.
 template <>
 EIGEN_STRONG_INLINE Packet4Xcf ploaddup<Packet4Xcf>(const std::complex<float>* from) {
-  Packet4Xl res = ploaddup<Packet4Xl>(reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)));
-  return Packet4Xcf(__riscv_vreinterpret_v_i64m4_f32m4(res));
+  constexpr int n = unpacket_traits<Packet4Xcf>::size;
+  const Packet4Xl pairs =
+      __riscv_vreinterpret_v_f32m4_i64m4(__riscv_vle32_v_f32m4(reinterpret_cast<const float*>(from), 2 * (n / 2)));
+  const Packet4Xul idx = __riscv_vsrl_vx_u64m4(__riscv_vid_v_u64m4(n), 1, n);
+  return Packet4Xcf(__riscv_vreinterpret_v_i64m4_f32m4(__riscv_vrgather_vv_i64m4(pairs, idx, n)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xcf ploadquad<Packet4Xcf>(const std::complex<float>* from) {
-  Packet4Xl res = ploadquad<Packet4Xl>(reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)));
-  return Packet4Xcf(__riscv_vreinterpret_v_i64m4_f32m4(res));
+  constexpr int n = unpacket_traits<Packet4Xcf>::size;
+  const Packet4Xl pairs = __riscv_vreinterpret_v_f32m4_i64m4(
+      __riscv_vle32_v_f32m4(reinterpret_cast<const float*>(from), 2 * numext::div_ceil<int>(n, 4)));
+  const Packet4Xul idx = __riscv_vsrl_vx_u64m4(__riscv_vid_v_u64m4(n), 2, n);
+  return Packet4Xcf(__riscv_vreinterpret_v_i64m4_f32m4(__riscv_vrgather_vv_i64m4(pairs, idx, n)));
 }
 
 template <>
@@ -211,16 +219,35 @@ EIGEN_STRONG_INLINE void pstoreu<std::complex<float>>(std::complex<float>* to, c
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet4Xcf
 pgather<std::complex<float>, Packet4Xcf>(const std::complex<float>* from, Index stride) {
-  return Packet4Xcf(__riscv_vreinterpret_v_i64m4_f32m4(pgather<int64_t, Packet4Xl>(
-      reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)), stride)));
+  if (reinterpret_cast<std::uintptr_t>(from) % 8 == 0) {
+    return Packet4Xcf(__riscv_vreinterpret_v_i64m4_f32m4(pgather<numext::int64_t, Packet4Xl>(
+        reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)), stride)));
+  }
+  constexpr int n = unpacket_traits<Packet4Xcf>::size;
+  const float* parts = reinterpret_cast<const float*>(from);
+  const std::ptrdiff_t byte_stride = std::ptrdiff_t(stride) * std::ptrdiff_t(sizeof(std::complex<float>));
+  const Packet2Xu re = __riscv_vreinterpret_v_f32m2_u32m2(__riscv_vlse32_v_f32m2(parts, byte_stride, n));
+  const Packet2Xu im = __riscv_vreinterpret_v_f32m2_u32m2(__riscv_vlse32_v_f32m2(parts + 1, byte_stride, n));
+  // re + im + (2^32 - 1) * im = re + 2^32 * im: the 64-bit lane (re, im).
+  const Packet4Xul pairs = __riscv_vwmaccu_vx_u64m4(__riscv_vwaddu_vv_u64m4(re, im, n), 0xffffffffu, im, n);
+  return Packet4Xcf(__riscv_vreinterpret_v_u32m4_f32m4(__riscv_vreinterpret_v_u64m4_u32m4(pairs)));
 }
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void pscatter<std::complex<float>, Packet4Xcf>(std::complex<float>* to,
                                                                                      const Packet4Xcf& from,
                                                                                      Index stride) {
-  pscatter<int64_t, Packet4Xl>(reinterpret_cast<numext::int64_t*>(reinterpret_cast<void*>(to)),
-                               __riscv_vreinterpret_v_f32m4_i64m4(from.v), stride);
+  if (reinterpret_cast<std::uintptr_t>(to) % 8 == 0) {
+    pscatter<numext::int64_t, Packet4Xl>(reinterpret_cast<numext::int64_t*>(reinterpret_cast<void*>(to)),
+                                         __riscv_vreinterpret_v_f32m4_i64m4(from.v), stride);
+    return;
+  }
+  constexpr int n = unpacket_traits<Packet4Xcf>::size;
+  float* parts = reinterpret_cast<float*>(to);
+  const std::ptrdiff_t byte_stride = std::ptrdiff_t(stride) * std::ptrdiff_t(sizeof(std::complex<float>));
+  const Packet4Xul pairs = __riscv_vreinterpret_v_f32m4_u64m4(from.v);
+  __riscv_vsse32(parts, byte_stride, __riscv_vreinterpret_v_u32m2_f32m2(__riscv_vnsrl_wx_u32m2(pairs, 0, n)), n);
+  __riscv_vsse32(parts + 1, byte_stride, __riscv_vreinterpret_v_u32m2_f32m2(__riscv_vnsrl_wx_u32m2(pairs, 32, n)), n);
 }
 
 template <>
@@ -239,8 +266,8 @@ EIGEN_STRONG_INLINE std::complex<float> predux<Packet4Xcf>(const Packet4Xcf& a) 
   Packet4Xl res = __riscv_vreinterpret_v_f32m4_i64m4(a.v);
   Packet4Xf real = __riscv_vreinterpret_v_i64m4_f32m4(
       __riscv_vand_vx_i64m4(res, 0x00000000ffffffffull, unpacket_traits<Packet4Xl>::size));
-  Packet4Xf imag = __riscv_vreinterpret_v_i64m4_f32m4(
-      __riscv_vand_vx_i64m4(res, 0xffffffff00000000ull, unpacket_traits<Packet4Xl>::size));
+  Packet4Xf imag =
+      __riscv_vreinterpret_v_i64m4_f32m4(__riscv_vand_vx_i64m4(res, -0x100000000LL, unpacket_traits<Packet4Xl>::size));
   return std::complex<float>(predux<Packet4Xf>(real), predux<Packet4Xf>(imag));
 }
 
@@ -251,7 +278,7 @@ EIGEN_STRONG_INLINE Packet4Xcf pdiv<Packet4Xcf>(const Packet4Xcf& a, const Packe
 
 template <int N>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void ptranspose(PacketBlock<Packet4Xcf, N>& kernel) {
-  numext::int64_t buffer[unpacket_traits<Packet4Xl>::size * N] = {0};
+  numext::int64_t buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xl>::size * N)] = {0};
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -318,8 +345,8 @@ EIGEN_STRONG_INLINE Packet2Xf __riscv_vreinterpret_v_f64m2_f32m2(const Packet2Xd
 }
 
 EIGEN_STRONG_INLINE void prealimag2(const Packet1Xcf& a, Packet1Xf& real, Packet1Xf& imag) {
-  const PacketMask32 mask =
-      __riscv_vreinterpret_v_i8m1_b32(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask32 mask = __riscv_vreinterpret_v_i8m1_b32(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet1Xu res = __riscv_vreinterpret_v_f32m1_u32m1(a.v);
   real = __riscv_vreinterpret_v_u32m1_f32m1(
       __riscv_vslide1up_vx_u32m1_tumu(mask, res, res, 0, unpacket_traits<Packet1Xi>::size));
@@ -359,8 +386,8 @@ template <>
 EIGEN_STRONG_INLINE Packet1Xcf pcplxflip<Packet1Xcf>(const Packet1Xcf& a) {
 #ifndef __riscv_zvbb
   Packet1Xu res = __riscv_vreinterpret_v_f32m1_u32m1(a.v);
-  const PacketMask32 mask =
-      __riscv_vreinterpret_v_i8m1_b32(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask32 mask = __riscv_vreinterpret_v_i8m1_b32(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet1Xu data = __riscv_vslide1down_vx_u32m1(res, 0, unpacket_traits<Packet1Xi>::size);
   Packet1Xf res2 = __riscv_vreinterpret_v_u32m1_f32m1(
       __riscv_vslide1up_vx_u32m1_tumu(mask, data, res, 0, unpacket_traits<Packet1Xf>::size));
@@ -453,16 +480,23 @@ EIGEN_STRONG_INLINE Packet2Xcf pdup(const Packet1Xcf& a) {
                                 unpacket_traits<Packet2Xd>::size)));
 }
 
+// The same alignment rules as for Packet4Xcf above.
 template <>
 EIGEN_STRONG_INLINE Packet1Xcf ploaddup<Packet1Xcf>(const std::complex<float>* from) {
-  Packet1Xl res = ploaddup<Packet1Xl>(reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)));
-  return Packet1Xcf(__riscv_vreinterpret_v_i64m1_f32m1(res));
+  constexpr int n = unpacket_traits<Packet1Xcf>::size;
+  const Packet1Xl pairs =
+      __riscv_vreinterpret_v_f32m1_i64m1(__riscv_vle32_v_f32m1(reinterpret_cast<const float*>(from), 2 * (n / 2)));
+  const Packet1Xul idx = __riscv_vsrl_vx_u64m1(__riscv_vid_v_u64m1(n), 1, n);
+  return Packet1Xcf(__riscv_vreinterpret_v_i64m1_f32m1(__riscv_vrgather_vv_i64m1(pairs, idx, n)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xcf ploadquad<Packet1Xcf>(const std::complex<float>* from) {
-  Packet1Xl res = ploadquad<Packet1Xl>(reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)));
-  return Packet1Xcf(__riscv_vreinterpret_v_i64m1_f32m1(res));
+  constexpr int n = unpacket_traits<Packet1Xcf>::size;
+  const Packet1Xl pairs = __riscv_vreinterpret_v_f32m1_i64m1(
+      __riscv_vle32_v_f32m1(reinterpret_cast<const float*>(from), 2 * numext::div_ceil<int>(n, 4)));
+  const Packet1Xul idx = __riscv_vsrl_vx_u64m1(__riscv_vid_v_u64m1(n), 2, n);
+  return Packet1Xcf(__riscv_vreinterpret_v_i64m1_f32m1(__riscv_vrgather_vv_i64m1(pairs, idx, n)));
 }
 
 template <>
@@ -478,16 +512,36 @@ EIGEN_STRONG_INLINE void pstoreu<std::complex<float>>(std::complex<float>* to, c
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet1Xcf
 pgather<std::complex<float>, Packet1Xcf>(const std::complex<float>* from, Index stride) {
-  return Packet1Xcf(__riscv_vreinterpret_v_i64m1_f32m1(pgather<int64_t, Packet1Xl>(
-      reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)), stride)));
+  if (reinterpret_cast<std::uintptr_t>(from) % 8 == 0) {
+    return Packet1Xcf(__riscv_vreinterpret_v_i64m1_f32m1(pgather<numext::int64_t, Packet1Xl>(
+        reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)), stride)));
+  }
+  constexpr int n = unpacket_traits<Packet1Xcf>::size;
+  const float* parts = reinterpret_cast<const float*>(from);
+  const std::ptrdiff_t byte_stride = std::ptrdiff_t(stride) * std::ptrdiff_t(sizeof(std::complex<float>));
+  const vuint32mf2_t re = __riscv_vreinterpret_v_f32mf2_u32mf2(__riscv_vlse32_v_f32mf2(parts, byte_stride, n));
+  const vuint32mf2_t im = __riscv_vreinterpret_v_f32mf2_u32mf2(__riscv_vlse32_v_f32mf2(parts + 1, byte_stride, n));
+  // re + im + (2^32 - 1) * im = re + 2^32 * im: the 64-bit lane (re, im).
+  const Packet1Xul pairs = __riscv_vwmaccu_vx_u64m1(__riscv_vwaddu_vv_u64m1(re, im, n), 0xffffffffu, im, n);
+  return Packet1Xcf(__riscv_vreinterpret_v_u32m1_f32m1(__riscv_vreinterpret_v_u64m1_u32m1(pairs)));
 }
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void pscatter<std::complex<float>, Packet1Xcf>(std::complex<float>* to,
                                                                                      const Packet1Xcf& from,
                                                                                      Index stride) {
-  pscatter<int64_t, Packet1Xl>(reinterpret_cast<numext::int64_t*>(reinterpret_cast<void*>(to)),
-                               __riscv_vreinterpret_v_f32m1_i64m1(from.v), stride);
+  if (reinterpret_cast<std::uintptr_t>(to) % 8 == 0) {
+    pscatter<numext::int64_t, Packet1Xl>(reinterpret_cast<numext::int64_t*>(reinterpret_cast<void*>(to)),
+                                         __riscv_vreinterpret_v_f32m1_i64m1(from.v), stride);
+    return;
+  }
+  constexpr int n = unpacket_traits<Packet1Xcf>::size;
+  float* parts = reinterpret_cast<float*>(to);
+  const std::ptrdiff_t byte_stride = std::ptrdiff_t(stride) * std::ptrdiff_t(sizeof(std::complex<float>));
+  const Packet1Xul pairs = __riscv_vreinterpret_v_f32m1_u64m1(from.v);
+  __riscv_vsse32(parts, byte_stride, __riscv_vreinterpret_v_u32mf2_f32mf2(__riscv_vnsrl_wx_u32mf2(pairs, 0, n)), n);
+  __riscv_vsse32(parts + 1, byte_stride, __riscv_vreinterpret_v_u32mf2_f32mf2(__riscv_vnsrl_wx_u32mf2(pairs, 32, n)),
+                 n);
 }
 
 template <>
@@ -506,8 +560,8 @@ EIGEN_STRONG_INLINE std::complex<float> predux<Packet1Xcf>(const Packet1Xcf& a) 
   Packet1Xl res = __riscv_vreinterpret_v_f32m1_i64m1(a.v);
   Packet1Xf real = __riscv_vreinterpret_v_i64m1_f32m1(
       __riscv_vand_vx_i64m1(res, 0x00000000ffffffffull, unpacket_traits<Packet1Xl>::size));
-  Packet1Xf imag = __riscv_vreinterpret_v_i64m1_f32m1(
-      __riscv_vand_vx_i64m1(res, 0xffffffff00000000ull, unpacket_traits<Packet1Xl>::size));
+  Packet1Xf imag =
+      __riscv_vreinterpret_v_i64m1_f32m1(__riscv_vand_vx_i64m1(res, -0x100000000LL, unpacket_traits<Packet1Xl>::size));
   return std::complex<float>(predux<Packet1Xf>(real), predux<Packet1Xf>(imag));
 }
 
@@ -518,7 +572,7 @@ EIGEN_STRONG_INLINE Packet1Xcf pdiv<Packet1Xcf>(const Packet1Xcf& a, const Packe
 
 template <int N>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void ptranspose(PacketBlock<Packet1Xcf, N>& kernel) {
-  numext::int64_t buffer[unpacket_traits<Packet1Xl>::size * N] = {0};
+  numext::int64_t buffer[static_cast<std::size_t>(unpacket_traits<Packet1Xl>::size * N)] = {0};
   int i = 0;
 
   for (i = 0; i < N; i++) {
@@ -561,8 +615,8 @@ EIGEN_STRONG_INLINE Packet4Xd pcast<Packet4Xcd, Packet4Xd>(const Packet4Xcd& a) 
 }
 
 EIGEN_STRONG_INLINE void prealimag2(const Packet4Xcd& a, Packet4Xd& real, Packet4Xd& imag) {
-  const PacketMask16 mask =
-      __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask16 mask = __riscv_vreinterpret_v_i8m1_b16(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   real = __riscv_vfslide1up_vf_f64m4_tumu(mask, a.v, a.v, 0.0, unpacket_traits<Packet4Xd>::size);
   imag = __riscv_vfslide1down_vf_f64m4_tumu(__riscv_vmnot_m_b16(mask, unpacket_traits<Packet1Xs>::size), a.v, a.v, 0.0,
                                             unpacket_traits<Packet4Xd>::size);
@@ -570,8 +624,8 @@ EIGEN_STRONG_INLINE void prealimag2(const Packet4Xcd& a, Packet4Xd& real, Packet
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xcd pset1<Packet4Xcd>(const std::complex<double>& from) {
-  const PacketMask16 mask =
-      __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask16 mask = __riscv_vreinterpret_v_i8m1_b16(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet4Xd res = __riscv_vmerge_vvm_f64m4(pset1<Packet4Xd>(from.real()), pset1<Packet4Xd>(from.imag()), mask,
                                            unpacket_traits<Packet4Xd>::size);
   return Packet4Xcd(res);
@@ -594,16 +648,16 @@ EIGEN_STRONG_INLINE Packet4Xcd pnegate(const Packet4Xcd& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xcd pconj(const Packet4Xcd& a) {
-  const PacketMask16 mask =
-      __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask16 mask = __riscv_vreinterpret_v_i8m1_b16(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   return Packet4Xcd(__riscv_vfsgnjn_vv_f64m4_tumu(mask, a.v, a.v, a.v, unpacket_traits<Packet4Xd>::size));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet4Xcd pcplxflip<Packet4Xcd>(const Packet4Xcd& a) {
   Packet4Xul res = __riscv_vreinterpret_v_f64m4_u64m4(a.v);
-  const PacketMask16 mask =
-      __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask16 mask = __riscv_vreinterpret_v_i8m1_b16(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet4Xul data = __riscv_vslide1down_vx_u64m4(res, 0, unpacket_traits<Packet4Xl>::size);
   Packet4Xd res2 = __riscv_vreinterpret_v_u64m4_f64m4(
       __riscv_vslide1up_vx_u64m4_tumu(mask, data, res, 0, unpacket_traits<Packet4Xl>::size));
@@ -638,9 +692,8 @@ EIGEN_STRONG_INLINE Packet4Xcd pcmp_eq(const Packet4Xcd& a, const Packet4Xcd& b)
   Packet4Xl c = __riscv_vundefined_i64m4();
   Packet1Xsu mask =
       __riscv_vreinterpret_v_b16_u16m1(__riscv_vmfeq_vv_f64m4_b16(a.v, b.v, unpacket_traits<Packet4Xd>::size));
-  Packet1Xsu mask_r =
-      __riscv_vsrl_vx_u16m1(__riscv_vand_vx_u16m1(mask, static_cast<short>(0xaaaa), unpacket_traits<Packet1Xs>::size),
-                            1, unpacket_traits<Packet1Xs>::size);
+  Packet1Xsu mask_r = __riscv_vsrl_vx_u16m1(__riscv_vand_vx_u16m1(mask, 0xaaaau, unpacket_traits<Packet1Xs>::size), 1,
+                                            unpacket_traits<Packet1Xs>::size);
   mask = __riscv_vand_vv_u16m1(mask, mask_r, unpacket_traits<Packet1Xs>::size);
   mask = __riscv_vor_vv_u16m1(__riscv_vsll_vx_u16m1(mask, 1, unpacket_traits<Packet1Xs>::size), mask,
                               unpacket_traits<Packet1Xs>::size);
@@ -738,11 +791,12 @@ pgather<std::complex<double>, Packet4Xcd>(const std::complex<double>* from, Inde
       __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0x55), unpacket_traits<Packet1Xc>::size));
   const double* from2 = reinterpret_cast<const double*>(from);
   Packet4Xd res = __riscv_vundefined_f64m4();
-  res = __riscv_vlse64_v_f64m4_tumu(mask, res, &from2[0 - (0 * stride)], stride * sizeof(double),
+  res = __riscv_vlse64_v_f64m4_tumu(mask, res, &from2[0 - (0 * stride)],
+                                    stride * static_cast<std::ptrdiff_t>(sizeof(double)),
                                     unpacket_traits<Packet4Xd>::size);
-  res =
-      __riscv_vlse64_v_f64m4_tumu(__riscv_vmnot_m_b16(mask, unpacket_traits<Packet1Xs>::size), res,
-                                  &from2[1 - (1 * stride)], stride * sizeof(double), unpacket_traits<Packet4Xd>::size);
+  res = __riscv_vlse64_v_f64m4_tumu(__riscv_vmnot_m_b16(mask, unpacket_traits<Packet1Xs>::size), res,
+                                    &from2[1 - (1 * stride)], stride * static_cast<std::ptrdiff_t>(sizeof(double)),
+                                    unpacket_traits<Packet4Xd>::size);
   return Packet4Xcd(res);
 }
 
@@ -753,10 +807,11 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void pscatter<std::complex<double>, Packet
   const PacketMask16 mask =
       __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0x55), unpacket_traits<Packet1Xc>::size));
   double* to2 = reinterpret_cast<double*>(to);
-  __riscv_vsse64_v_f64m4_m(mask, &to2[0 - (0 * stride)], stride * sizeof(double), from.v,
+  __riscv_vsse64_v_f64m4_m(mask, &to2[0 - (0 * stride)], stride * static_cast<std::ptrdiff_t>(sizeof(double)), from.v,
                            unpacket_traits<Packet4Xd>::size);
   __riscv_vsse64_v_f64m4_m(__riscv_vmnot_m_b16(mask, unpacket_traits<Packet1Xs>::size), &to2[1 - (1 * stride)],
-                           stride * sizeof(double), from.v, unpacket_traits<Packet4Xd>::size);
+                           stride * static_cast<std::ptrdiff_t>(sizeof(double)), from.v,
+                           unpacket_traits<Packet4Xd>::size);
 }
 
 template <>
@@ -776,8 +831,8 @@ EIGEN_STRONG_INLINE Packet4Xcd preverse(const Packet4Xcd& a) {
 
 template <>
 EIGEN_STRONG_INLINE std::complex<double> predux<Packet4Xcd>(const Packet4Xcd& a) {
-  const PacketMask16 mask =
-      __riscv_vreinterpret_v_i8m1_b16(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask16 mask = __riscv_vreinterpret_v_i8m1_b16(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet4Xl res = __riscv_vreinterpret_v_f64m4_i64m4(a.v);
   Packet4Xd real = __riscv_vreinterpret_v_i64m4_f64m4(
       __riscv_vand_vx_i64m4_tumu(mask, res, res, 0, unpacket_traits<Packet4Xl>::size));
@@ -793,7 +848,7 @@ EIGEN_STRONG_INLINE Packet4Xcd pdiv<Packet4Xcd>(const Packet4Xcd& a, const Packe
 
 template <int N>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void ptranspose(PacketBlock<Packet4Xcd, N>& kernel) {
-  double buffer[unpacket_traits<Packet4Xd>::size * N];
+  double buffer[static_cast<std::size_t>(unpacket_traits<Packet4Xd>::size * N)];
   int i = 0;
 
   const PacketMask16 mask =
@@ -829,7 +884,9 @@ EIGEN_STRONG_INLINE Packet4Xcd pexp<Packet4Xcd>(const Packet4Xcd& a) {
 }
 
 template <typename Packet = Packet4Xcd>
-EIGEN_STRONG_INLINE Packet2Xcd predux_half(const Packet4Xcd& a) {
+EIGEN_STRONG_INLINE std::enable_if_t<
+    std::is_same<Packet, Packet4Xcd>::value && (unpacket_traits<Packet4Xcd>::size % 8) == 0, Packet2Xcd>
+predux_half(const Packet4Xcd& a) {
   return Packet2Xcd(__riscv_vfadd_vv_f64m2(__riscv_vget_v_f64m4_f64m2(a.v, 0), __riscv_vget_v_f64m4_f64m2(a.v, 1),
                                            unpacket_traits<Packet2Xd>::size));
 }
@@ -847,8 +904,8 @@ EIGEN_STRONG_INLINE Packet1Xd pcast<Packet1Xcd, Packet1Xd>(const Packet1Xcd& a) 
 }
 
 EIGEN_STRONG_INLINE void prealimag2(const Packet1Xcd& a, Packet1Xd& real, Packet1Xd& imag) {
-  const PacketMask64 mask =
-      __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask64 mask = __riscv_vreinterpret_v_i8m1_b64(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   real = __riscv_vfslide1up_vf_f64m1_tumu(mask, a.v, a.v, 0.0, unpacket_traits<Packet1Xd>::size);
   imag = __riscv_vfslide1down_vf_f64m1_tumu(__riscv_vmnot_m_b64(mask, unpacket_traits<Packet1Xl>::size), a.v, a.v, 0.0,
                                             unpacket_traits<Packet1Xd>::size);
@@ -856,8 +913,8 @@ EIGEN_STRONG_INLINE void prealimag2(const Packet1Xcd& a, Packet1Xd& real, Packet
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xcd pset1<Packet1Xcd>(const std::complex<double>& from) {
-  const PacketMask64 mask =
-      __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask64 mask = __riscv_vreinterpret_v_i8m1_b64(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet1Xd res = __riscv_vmerge_vvm_f64m1(pset1<Packet1Xd>(from.real()), pset1<Packet1Xd>(from.imag()), mask,
                                            unpacket_traits<Packet1Xd>::size);
   return Packet1Xcd(res);
@@ -880,16 +937,16 @@ EIGEN_STRONG_INLINE Packet1Xcd pnegate(const Packet1Xcd& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xcd pconj(const Packet1Xcd& a) {
-  const PacketMask64 mask =
-      __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask64 mask = __riscv_vreinterpret_v_i8m1_b64(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   return Packet1Xcd(__riscv_vfsgnjn_vv_f64m1_tumu(mask, a.v, a.v, a.v, unpacket_traits<Packet1Xd>::size));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xcd pcplxflip<Packet1Xcd>(const Packet1Xcd& a) {
   Packet1Xul res = __riscv_vreinterpret_v_f64m1_u64m1(a.v);
-  const PacketMask64 mask =
-      __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask64 mask = __riscv_vreinterpret_v_i8m1_b64(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet1Xul data = __riscv_vslide1down_vx_u64m1(res, 0, unpacket_traits<Packet1Xl>::size);
   Packet1Xd res2 = __riscv_vreinterpret_v_u64m1_f64m1(
       __riscv_vslide1up_vx_u64m1_tumu(mask, data, res, 0, unpacket_traits<Packet1Xl>::size));
@@ -1026,11 +1083,12 @@ pgather<std::complex<double>, Packet1Xcd>(const std::complex<double>* from, Inde
       __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0x55), unpacket_traits<Packet1Xc>::size));
   const double* from2 = reinterpret_cast<const double*>(from);
   Packet1Xd res = __riscv_vundefined_f64m1();
-  res = __riscv_vlse64_v_f64m1_tumu(mask, res, &from2[0 - (0 * stride)], stride * sizeof(double),
+  res = __riscv_vlse64_v_f64m1_tumu(mask, res, &from2[0 - (0 * stride)],
+                                    stride * static_cast<std::ptrdiff_t>(sizeof(double)),
                                     unpacket_traits<Packet1Xd>::size);
-  res =
-      __riscv_vlse64_v_f64m1_tumu(__riscv_vmnot_m_b64(mask, unpacket_traits<Packet1Xl>::size), res,
-                                  &from2[1 - (1 * stride)], stride * sizeof(double), unpacket_traits<Packet1Xd>::size);
+  res = __riscv_vlse64_v_f64m1_tumu(__riscv_vmnot_m_b64(mask, unpacket_traits<Packet1Xl>::size), res,
+                                    &from2[1 - (1 * stride)], stride * static_cast<std::ptrdiff_t>(sizeof(double)),
+                                    unpacket_traits<Packet1Xd>::size);
   return Packet1Xcd(res);
 }
 
@@ -1041,10 +1099,11 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void pscatter<std::complex<double>, Packet
   const PacketMask64 mask =
       __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0x55), unpacket_traits<Packet1Xc>::size));
   double* to2 = reinterpret_cast<double*>(to);
-  __riscv_vsse64_v_f64m1_m(mask, &to2[0 - (0 * stride)], stride * sizeof(double), from.v,
+  __riscv_vsse64_v_f64m1_m(mask, &to2[0 - (0 * stride)], stride * static_cast<std::ptrdiff_t>(sizeof(double)), from.v,
                            unpacket_traits<Packet1Xd>::size);
   __riscv_vsse64_v_f64m1_m(__riscv_vmnot_m_b64(mask, unpacket_traits<Packet1Xl>::size), &to2[1 - (1 * stride)],
-                           stride * sizeof(double), from.v, unpacket_traits<Packet1Xd>::size);
+                           stride * static_cast<std::ptrdiff_t>(sizeof(double)), from.v,
+                           unpacket_traits<Packet1Xd>::size);
 }
 
 template <>
@@ -1064,8 +1123,8 @@ EIGEN_STRONG_INLINE Packet1Xcd preverse(const Packet1Xcd& a) {
 
 template <>
 EIGEN_STRONG_INLINE std::complex<double> predux<Packet1Xcd>(const Packet1Xcd& a) {
-  const PacketMask64 mask =
-      __riscv_vreinterpret_v_i8m1_b64(__riscv_vmv_v_x_i8m1(static_cast<char>(0xaa), unpacket_traits<Packet1Xc>::size));
+  const PacketMask64 mask = __riscv_vreinterpret_v_i8m1_b64(
+      __riscv_vmv_v_x_i8m1(static_cast<numext::int8_t>(-86), unpacket_traits<Packet1Xc>::size));
   Packet1Xl res = __riscv_vreinterpret_v_f64m1_i64m1(a.v);
   Packet1Xd real = __riscv_vreinterpret_v_i64m1_f64m1(
       __riscv_vand_vx_i64m1_tumu(mask, res, res, 0, unpacket_traits<Packet1Xl>::size));
@@ -1081,7 +1140,7 @@ EIGEN_STRONG_INLINE Packet1Xcd pdiv<Packet1Xcd>(const Packet1Xcd& a, const Packe
 
 template <int N>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void ptranspose(PacketBlock<Packet1Xcd, N>& kernel) {
-  double buffer[unpacket_traits<Packet1Xd>::size * N];
+  double buffer[static_cast<std::size_t>(unpacket_traits<Packet1Xd>::size * N)];
   int i = 0;
 
   const PacketMask64 mask =

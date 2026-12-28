@@ -297,7 +297,7 @@ static void verify_conjugated_products(int n) {
   // RowMajor GEMM normally transposes the computation. Call the packed kernel
   // too, so RowMajor C actually reaches its horizontal ZA slice store.
   if (n <= sme_tile<Scalar>()) {
-    std::vector<Scalar> packedA(n * 65), packedB(n * 65);
+    std::vector<Scalar> packedA(static_cast<std::size_t>(n * 65)), packedB(static_cast<std::size_t>(n * 65));
     for (Index k = 0; k < 65; ++k) {
       for (Index i = 0; i < n; ++i) {
         set_packed(packedA.data(), Index(n), k, i, deepA(i, k));
@@ -847,7 +847,7 @@ static void test_neon_small_blocks() {
         const bool panel_mode = (rows + cols + depth) % 2 == 0;
         const bool strided_c = (rows + depth) % 3 == 0;
         verify_neon_small_block<Scalar, false, false>(rows, cols, depth, alpha, panel_mode, strided_c);
-        if (NumTraits<Scalar>::IsComplex) {
+        EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
           // A real alpha has its own store; conjugation is folded into the accumulators before it.
           verify_neon_small_block<Scalar, false, false>(rows, cols, depth, real_alpha, panel_mode, strided_c);
           verify_neon_small_block<Scalar, true, false>(rows, cols, depth, alpha, panel_mode, strided_c);
@@ -1044,13 +1044,16 @@ struct ByValueRowMajorRhsMapper {
 template <bool PanelMode>
 static Index packed_len(Index outer, Index depth, Index unit, Index dst_stride, Index dst_offset) {
   // `outer` is rows (LHS) or cols (RHS); `unit` is the panel width mr or nr.
-  if (!PanelMode) return outer * depth;
-  Index end = 0;
-  for (Index i = 0; i < outer; i += unit) {
-    const Index w = numext::mini(unit, outer - i);
-    end = numext::maxi(end, i * dst_stride + dst_offset * w + depth * w);
+  EIGEN_IF_CONSTEXPR (!PanelMode) {
+    return outer * depth;
+  } else {
+    Index end = 0;
+    for (Index i = 0; i < outer; i += unit) {
+      const Index w = numext::mini(unit, outer - i);
+      end = numext::maxi(end, i * dst_stride + dst_offset * w + depth * w);
+    }
+    return end;
   }
-  return end;
 }
 
 template <typename Scalar, bool PanelMode, bool Conjugate, typename MatrixType>
@@ -1508,7 +1511,7 @@ static void test_complex_alpha_range() {
         }
         // One packed panel through each kernel at every depth; a larger runtime SVL may exceed its static width.
         if (n <= numext::mini(sme_mr<Scalar>(), sme_nr<Scalar>())) {
-          std::vector<Scalar> pa(n * depth), pb(n * depth);
+          std::vector<Scalar> pa(static_cast<std::size_t>(n * depth)), pb(static_cast<std::size_t>(n * depth));
           for (Index k = 0; k < depth; ++k) {
             for (Index i = 0; i < n; ++i) {
               set_packed(pa.data(), Index(n), k, i, a(i, k));
@@ -1553,20 +1556,20 @@ static void test_neon_real_alpha_overflow() {
   const Real big = Real(0.75) * NumTraits<Real>::highest();
   for (Index rows : {Index(1), PS, PS + 1, 2 * PS + 1}) {
     if (rows > MR) continue;
-    std::vector<Scalar> pa(rows * depth), pb(cols * depth);
+    std::vector<Scalar> pa(static_cast<std::size_t>(rows * depth)), pb(static_cast<std::size_t>(cols * depth));
     for (Index k = 0; k < depth; ++k) {
       for (Index i = 0; i < rows; ++i) set_packed(pa.data(), rows, k, i, Scalar(1, big));
       for (Index j = 0; j < cols; ++j) set_packed(pb.data(), cols, k, j, Scalar(1, 0));
     }
     for (Index rs : {Index(1), Index(2)}) {
       const Index cs = rs * rows;
-      std::vector<Scalar> c(cs * cols, Scalar(5, 0));
+      std::vector<Scalar> c(static_cast<std::size_t>(cs * cols), Scalar(5, 0));
       internal::sme_gebp_neon<Scalar, false, false>(c.data(), rs, cs, pa.data(), pb.data(), rows, depth, cols,
                                                     Scalar(-1, 0), depth, depth, Index(0), Index(0));
       for (Index j = 0; j < cols; ++j) {
         for (Index i = 0; i < rows; ++i) {
-          VERIFY_IS_EQUAL(c[j * cs + i * rs].real(), Real(3));
-          VERIFY(c[j * cs + i * rs].imag() == -NumTraits<Real>::infinity());
+          VERIFY_IS_EQUAL(c[static_cast<std::size_t>(j * cs + i * rs)].real(), Real(3));
+          VERIFY(c[static_cast<std::size_t>(j * cs + i * rs)].imag() == -NumTraits<Real>::infinity());
         }
       }
     }
@@ -1593,23 +1596,25 @@ template <typename Scalar>
 static void test_tile_pair_stores() {
   const int svl = internal::sme_packet_traits<Scalar>::size();
   const Index ldc = 2 * svl + 7;
-  std::vector<Scalar> a(2 * svl), b(2 * svl);
-  for (int i = 0; i < 2 * svl; ++i) {
+  std::vector<Scalar> a(static_cast<std::size_t>(2 * svl)), b(a.size());
+  for (std::size_t i = 0; i < a.size(); ++i) {
     a[i] = Scalar(i % 7 + 1);
     b[i] = Scalar(i % 5 + 2);
   }
   const int widths[] = {1, 2, 3, 4, 5, svl - 1, svl, svl + 1, svl + 2, 2 * svl - 1, 2 * svl};
-  std::vector<Scalar> out(ldc * (2 * svl + 3)), expected(out.size());
+  std::vector<Scalar> out(static_cast<std::size_t>(ldc * (2 * svl + 3))), expected(out.size());
   for (int rows = svl + 1; rows <= 2 * svl; ++rows) {
     for (int cols : widths) {
       if (cols > 2 * svl) continue;
       std::fill(out.begin(), out.end(), Scalar(-9999));
       expected = out;
       for (int j = 0; j < cols; ++j)
-        for (int i = 0; i < rows; ++i) expected[2 + i + (1 + j) * ldc] += Scalar(2) * a[i] * b[j];
+        for (int i = 0; i < rows; ++i)
+          expected[static_cast<std::size_t>(2 + i + (1 + j) * ldc)] +=
+              Scalar(2) * a[static_cast<std::size_t>(i)] * b[static_cast<std::size_t>(j)];
       internal::sme_fpsr_guard guard;
       sme_test_store_grid(out.data(), ldc, a.data(), b.data(), rows, cols);
-      for (Index i = 0; i < Index(out.size()); ++i) VERIFY_IS_EQUAL(out[i], expected[i]);
+      for (std::size_t i = 0; i < out.size(); ++i) VERIFY_IS_EQUAL(out[i], expected[i]);
     }
   }
 }

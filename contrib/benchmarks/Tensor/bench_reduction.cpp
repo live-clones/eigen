@@ -17,6 +17,24 @@ using namespace Eigen;
 
 using Scalar = SCALAR;
 
+template <int Layout>
+static void BM_Trace(benchmark::State& state) {
+  const Index extent = state.range(0);
+  const Index outputs = state.range(1);
+  Tensor<Scalar, 3, Layout> input(extent, outputs, extent);
+  input.setRandom();
+  const Eigen::array<Index, 2> axes{{0, 2}};
+  Tensor<Scalar, 1, Layout> result(outputs);
+  for (auto _ : state) {
+    result = input.trace(axes);
+    benchmark::DoNotOptimize(result.data());
+    benchmark::ClobberMemory();
+  }
+}
+
+BENCHMARK_TEMPLATE(BM_Trace, ColMajor)->Args({2, 2})->Args({2, 1024})->Args({16, 1024});
+BENCHMARK_TEMPLATE(BM_Trace, RowMajor)->Args({2, 2})->Args({2, 1024})->Args({16, 1024});
+
 // --- Full reduction (rank-2) ---
 template <typename ReduceOp>
 static void BM_FullReduction(benchmark::State& state) {

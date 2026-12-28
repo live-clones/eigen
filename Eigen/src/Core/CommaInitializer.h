@@ -36,6 +36,7 @@ struct CommaInitializer {
       : m_xpr(xpr), m_row(0), m_col(1), m_currentBlockRows(1) {
     EIGEN_INTERNAL_ASSERT_NONEMPTY_MSG(m_xpr, "Cannot comma-initialize a 0x0 matrix (operator<<)");
     m_xpr.coeffRef(0, 0) = s;
+    EIGEN_GCC15_ISOLATE_COEFF(m_xpr.coeffRef(0, 0));
   }
 
   template <typename OtherDerived>
@@ -68,6 +69,7 @@ struct CommaInitializer {
     eigen_assert(m_col < m_xpr.cols() && "Too many coefficients passed to comma initializer (operator<<)");
     eigen_assert(m_currentBlockRows == 1);
     m_xpr.coeffRef(m_row, m_col++) = s;
+    EIGEN_GCC15_ISOLATE_COEFF(m_xpr.coeffRef(m_row, m_col - 1));
     return *this;
   }
 

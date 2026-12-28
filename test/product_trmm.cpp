@@ -22,16 +22,7 @@
 #endif
 
 #include "guard_page_buffer.h"
-
-// Sets the coefficients that the triangular view of the given Mode does not own, including implicit diagonals, to NaN.
-template <int Mode, typename MatrixType>
-void poison_outside_triangle(MatrixType& a) {
-  using Scalar = typename MatrixType::Scalar;
-  for (Index j = 0; j < a.cols(); ++j)
-    for (Index i = 0; i < a.rows(); ++i)
-      if (((Mode & Lower) ? i < j : i > j) || ((Mode & (UnitDiag | ZeroDiag)) && i == j))
-        a(i, j) = Scalar(NumTraits<typename NumTraits<Scalar>::Real>::quiet_NaN());
-}
+#include "noncommutative_product_helpers.h"
 
 template <typename T>
 int get_random_size() {
@@ -73,7 +64,7 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
   VERIFY_IS_APPROX(ge_xs.noalias() = mat.template triangularView<Mode>() * ge_right, tri * ge_right);
   VERIFY_IS_APPROX(ge_sx.noalias() = ge_left * mat.template triangularView<Mode>(), ge_left * tri);
 
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(
         ge_xs.noalias() = (s1 * mat.adjoint()).template triangularView<Mode>() * (s2 * ge_left.transpose()),
         s1 * triTr.conjugate() * (s2 * ge_left.transpose()));
@@ -90,7 +81,7 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
                    ge_right.adjoint() * triTr.conjugate());
 
   ge_xs_save = ge_xs;
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(
         (ge_xs_save + s1 * triTr.conjugate() * (s2 * ge_left.adjoint())).eval(),
         ge_xs.noalias() += (s1 * mat.adjoint()).template triangularView<Mode>() * (s2 * ge_left.adjoint()));
@@ -100,12 +91,12 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
       ge_xs.noalias() += (s1 * mat.transpose()).template triangularView<Mode>() * (s2 * ge_left.adjoint()));
   ge_sx.setRandom();
   ge_sx_save = ge_sx;
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(
         ge_sx_save - (ge_right.adjoint() * (-s1 * triTr).conjugate()).eval(),
         ge_sx.noalias() -= (ge_right.adjoint() * (-s1 * mat).adjoint().template triangularView<Mode>()).eval());
 
-  if ((Mode & UnitDiag) == 0)
+  EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == 0)
     VERIFY_IS_APPROX(ge_xs = (s1 * mat).adjoint().template triangularView<Mode>() * ge_left.adjoint(),
                      numext::conj(s1) * triTr.conjugate() * ge_left.adjoint());
   VERIFY_IS_APPROX(ge_xs = (s1 * mat).transpose().template triangularView<Mode>() * ge_left.adjoint(),
@@ -124,8 +115,8 @@ void trmm(int rows = get_random_size<Scalar>(), int cols = get_random_size<Scala
 
   // TODO check with sub-matrix expressions ?
 
-  // Triangular times triangular or self-adjoint view: the right factor is densified and the product
-  // runs the TRMM kernel of the left one.
+  // Triangular times triangular or self-adjoint view. Two factors stored in the same part run
+  // triangular_triangular_product; otherwise the right factor is densified for the TRMM kernel of the left one.
   {
     using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
     using ResXX = Matrix<Scalar, Dynamic, Dynamic, ResOrder>;
@@ -279,7 +270,8 @@ void trmm_wide_depth_blocks() {
   using Kernel = internal::product_triangular_matrix_matrix<Scalar, Index, Mode, true, LhsOrder, false, ColMajor, false,
                                                             ColMajor, 1>;
   using Lhs = Matrix<Scalar, Dynamic, Dynamic, LhsOrder>;
-  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  // The kernel above takes a column-major rhs and result.
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   const Index panel = Kernel::HorizontalPanelWidth, nr = Kernel::Traits::nr;
   // Depth blocks of one full horizontal panel plus a row, and of three plus a partial one; an RHS of one column, which
   // only SME slices horizontally, and of one and two micro panels; an lhs block of every row, and of one panel, which
@@ -313,7 +305,7 @@ void trmm_blocks_up_to_largest_index() {
   using RightLower = internal::product_triangular_matrix_matrix<Scalar, Index, Lower, false, ColMajor, false, ColMajor,
                                                                 false, ColMajor, 1>;
   // Only a 32-bit Index on a 64-bit target leaves the address space room for n coefficients.
-  if (sizeof(void*) <= sizeof(Index)) return;
+  EIGEN_IF_CONSTEXPR (sizeof(void*) <= sizeof(Index)) return;
   // n + 1 + 1 fits Index, as the public products require; blocks of 2^20 leave a partial one at the end.
   const Index n = NumTraits<Index>::highest() - 2, block = Index(1) << 20;
   const Scalar one(1);
@@ -336,6 +328,55 @@ void trmm_blocks_up_to_largest_index() {
   VERIFY_IS_EQUAL(res, Scalar(0));
 }
 #endif
+
+// A vector whose inner stride is not 1, as the triangle of a product and as the general factor beside one.
+template <typename Scalar, int Mode>
+void trmm_strided_vectors() {
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  using RowMat = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
+  // Large enough to reach the blocked kernel.
+  const Index n = internal::random<Index>(EIGEN_GEMM_TO_COEFFBASED_THRESHOLD, 80);
+  const Index k = internal::random<Index>(1, 40);
+  const Dense colMajor = Dense::Random(3, n);
+  const RowMat rowMajor = RowMat::Random(n, 3);
+  const auto row = colMajor.row(1);
+  const auto col = rowMajor.col(1);
+  const Dense plainRow = row, plainCol = col;
+  const Scalar s = internal::random<Scalar>();
+  const Dense b = Dense::Random(n, k), a = Dense::Random(k, n);
+
+  // Vector triangle. For k = 1 the first and the last product can be one inner product that cancels.
+  const Dense rowTri = plainRow.template triangularView<Mode>().toDenseMatrix();
+  const Dense colTri = plainCol.template triangularView<Mode>().toDenseMatrix();
+  VERIFY(verifyProduct(Dense(row.template triangularView<Mode>() * b), rowTri.lazyProduct(b), rowTri, b));
+  VERIFY_IS_APPROX(Dense(a.leftCols(1) * row.template triangularView<Mode>()),
+                   Dense(a.leftCols(1).lazyProduct(rowTri)));
+  VERIFY_IS_APPROX(Dense(col.template triangularView<Mode>() * b.topRows(1)), Dense(colTri.lazyProduct(b.topRows(1))));
+  VERIFY(verifyProduct(Dense(a * col.template triangularView<Mode>()), a.lazyProduct(colTri), a, colTri));
+  Dense res = Dense::Random(n, k);
+  const Dense ref = res + s * colTri.lazyProduct(b.topRows(1)).eval();
+  res.noalias() += s * (col.template triangularView<Mode>() * b.topRows(1));
+  VERIFY_IS_APPROX(res, ref);
+
+  // Vector as the general factor, beside a trapezoidal triangle.
+  const Dense tall = Dense::Random(k, 1), wide = Dense::Random(1, k);
+  const Dense tallTri = tall.template triangularView<Mode>().toDenseMatrix();
+  const Dense wideTri = wide.template triangularView<Mode>().toDenseMatrix();
+  VERIFY_IS_APPROX(Dense(tall.template triangularView<Mode>() * row), Dense(tallTri.lazyProduct(plainRow)));
+  VERIFY_IS_APPROX(Dense(col * wide.template triangularView<Mode>()), Dense(plainCol.lazyProduct(wideTri)));
+  VERIFY_IS_APPROX(Dense(tall.template triangularView<Mode>() * (s * row).conjugate()),
+                   Dense(tallTri.lazyProduct((s * plainRow).conjugate())));
+}
+
+template <typename Scalar>
+void trmm_strided_vectors_modes() {
+  trmm_strided_vectors<Scalar, Lower>();
+  trmm_strided_vectors<Scalar, Upper>();
+  trmm_strided_vectors<Scalar, UnitLower>();
+  trmm_strided_vectors<Scalar, UnitUpper>();
+  trmm_strided_vectors<Scalar, StrictlyLower>();
+  trmm_strided_vectors<Scalar, StrictlyUpper>();
+}
 
 #define CALL_ALL_ORDERS(NB, SCALAR, MODE)                                             \
   EIGEN_CAT(CALL_SUBTEST_, NB)((trmm<SCALAR, MODE, ColMajor, ColMajor, ColMajor>())); \
@@ -367,8 +408,8 @@ void trmm_blocking_space_size_check() {
   STATIC_CHECK(kPanelAlignBytes / int(sizeof(Scalar)) <= kExpectedSlack);
   struct ExpectedGemmBlockingSpace : internal::level3_blocking<Scalar, Scalar> {
 #if EIGEN_MAX_STATIC_ALIGN_BYTES >= EIGEN_DEFAULT_ALIGN_BYTES
-    EIGEN_ALIGN_MAX Scalar a[R * D];
-    EIGEN_ALIGN_MAX Scalar b[C * D + kExpectedSlack];
+    EIGEN_ALIGN_MAX Scalar a[static_cast<std::size_t>(R * D)];
+    EIGEN_ALIGN_MAX Scalar b[static_cast<std::size_t>(C * D + kExpectedSlack)];
 #else
     EIGEN_ALIGN_MAX char a[R * D * sizeof(Scalar) + EIGEN_DEFAULT_ALIGN_BYTES - 1];
     EIGEN_ALIGN_MAX char b[(C * D + kExpectedSlack) * sizeof(Scalar) + EIGEN_DEFAULT_ALIGN_BYTES - 1];
@@ -388,6 +429,76 @@ void trmm_blocking_space_checks() {
   VERIFY_IS_EQUAL(zero_space.mc(), 0);
   VERIFY_IS_EQUAL(zero_space.nc(), 0);
   VERIFY_IS_EQUAL(zero_space.kc(), 0);
+}
+
+// The triangular kernels evaluate a row-major destination as (A B)^T = B^T A^T and move scalar factors across
+// coefficients, which a noncommutative scalar distinguishes.
+template <int Mode, int TriOrder, int OtherOrder, int DstOrder>
+void trmm_noncommutative(Index size, Index cols) {
+  using namespace noncommutative_product;
+  using TriMatrix = Matrix<Scalar, Dynamic, Dynamic, TriOrder>;
+  using Other = Matrix<Scalar, Dynamic, Dynamic, OtherOrder>;
+  using Dst = Matrix<Scalar, Dynamic, Dynamic, DstOrder>;
+  STATIC_CHECK((internal::needs_ordered_structured_product<TriMatrix, Other, Dst>::value));
+  STATIC_CHECK((!internal::needs_ordered_structured_product<MatrixXcd, MatrixXcd, MatrixXcd>::value));
+  const TriMatrix a = random_matrix<TriMatrix>(size, size), b = random_matrix<TriMatrix>(size, size);
+  const Other left = random_matrix<Other>(size, cols), right = random_matrix<Other>(cols, size);
+  const DenseQ tri = triangular<Mode>(a);
+  const Scalar s = random_scalar();
+  Dst onLeft(size, cols), onRight(cols, size);
+
+  verify_assignments(onLeft, a.template triangularView<Mode>() * left, product(tri, left));
+  verify_assignments(onRight, right * a.template triangularView<Mode>(), product(right, tri));
+  verify_assignments(onLeft, a.conjugate().template triangularView<Mode>() * left.conjugate(),
+                     product(tri.conjugate(), left.conjugate()));
+  verify_assignments(onLeft, s * (a.template triangularView<Mode>() * left), scale_left(s, product(tri, left)));
+  verify_assignments(onRight, s * (right * a.template triangularView<Mode>()), scale_left(s, product(right, tri)));
+  verify_assignments(onLeft, a.template triangularView<Mode>() * (s * left), product(tri, scale_left(s, left)));
+  verify_assignments(onRight, (right * s) * a.template triangularView<Mode>(), product(scale_right(right, s), tri));
+  const TriMatrix scaled = scale_left(s, a), scaledRight = scale_right(a, s);
+  verify_assignments(onLeft, (s * a).template triangularView<Mode>() * left, product(triangular<Mode>(scaled), left));
+  verify_assignments(onRight, right * (a * s).template triangularView<Mode>(),
+                     product(right, triangular<Mode>(scaledRight)));
+
+  // A zero factor reads no coefficient; a unit diagonal survives it.
+  const TriMatrix nan = TriMatrix::Constant(size, size, Scalar(NumTraits<double>::quiet_NaN()));
+  verify_assignments(onLeft, (Scalar(0) * nan).template triangularView<Mode>() * left,
+                     product(triangular<Mode>(DenseQ::Zero(size, size).eval()), left));
+
+  Dst square(size, size);
+  square = a.template triangularView<Mode>() * b.template triangularView<Upper>();
+  VERIFY(DenseQ(square) == product(tri, triangular<Upper>(b)));
+  // Two views of the same part, assigned to a dense matrix and to that part.
+  constexpr int Part = Mode & (Lower | Upper);
+  const DenseQ expected = product(tri, triangular<Part>(b));
+  verify_assignments(square, a.template triangularView<Mode>() * b.template triangularView<Part>(), expected);
+  square.setZero();
+  square.template triangularView<Part>() = a.template triangularView<Mode>() * b.template triangularView<Part>();
+  VERIFY(DenseQ(square) == expected);
+
+  // Compile-time vectors on either side.
+  using Column = Matrix<Scalar, Dynamic, 1>;
+  using Row = Matrix<Scalar, 1, Dynamic>;
+  const Column x = random_matrix<Column>(size, 1);
+  const Row y = random_matrix<Row>(1, size);
+  Column column(size);
+  Row row(size);
+  verify_assignments(column, a.template triangularView<Mode>() * x, product(tri, x));
+  verify_assignments(row, y * a.template triangularView<Mode>(), product(y, tri));
+  verify_assignments(column, s * (a.template triangularView<Mode>() * x), scale_left(s, product(tri, x)));
+  verify_assignments(row, (y * s) * a.template triangularView<Mode>(), product(scale_right(y, s), tri));
+}
+
+template <int Mode>
+void trmm_noncommutative_orders() {
+  // Below and above the size at which the kernels are used, and a single column or row.
+  for (Index size : {4, 40})
+    for (Index cols : {Index(1), size + 3}) {
+      trmm_noncommutative<Mode, ColMajor, ColMajor, ColMajor>(size, cols);
+      trmm_noncommutative<Mode, RowMajor, ColMajor, ColMajor>(size, cols);
+      trmm_noncommutative<Mode, ColMajor, RowMajor, RowMajor>(size, cols);
+      trmm_noncommutative<Mode, RowMajor, ColMajor, RowMajor>(size, cols);
+    }
 }
 
 EIGEN_DECLARE_TEST(product_trmm) {
@@ -413,6 +524,9 @@ EIGEN_DECLARE_TEST(product_trmm) {
   CALL_SUBTEST_22((trmm_wide_depth_blocks<double, UnitLower, ColMajor>()));
   CALL_SUBTEST_31((trmm_wide_depth_blocks<float, StrictlyLower, ColMajor>()));
   CALL_SUBTEST_32((trmm_wide_depth_blocks<double, StrictlyUpper, RowMajor>()));
+  CALL_SUBTEST_7(trmm_strided_vectors_modes<float>());
+  CALL_SUBTEST_7(trmm_strided_vectors_modes<double>());
+  CALL_SUBTEST_7(trmm_strided_vectors_modes<std::complex<double>>());
 #if defined(__linux__)
   CALL_SUBTEST_5(trmm_blocks_up_to_largest_index<signed char>());
 #endif
@@ -421,13 +535,21 @@ EIGEN_DECLARE_TEST(product_trmm) {
   CALL_SUBTEST_11((trmm<float, Lower, ColMajor, ColMajor, ColMajor>(6, 6, 6)));
   CALL_SUBTEST_14((trmm<std::complex<double>, Upper, RowMajor, ColMajor, RowMajor>(1, 1, 1)));
   CALL_SUBTEST_12((trmm<double, Upper, ColMajor, ColMajor, ColMajor>(EIGEN_TEST_MAX_SIZE, EIGEN_TEST_MAX_SIZE, 1)));
-  // Trapezoids spanning several depth blocks, with partial diagonal panels and packet tails.
-  CALL_SUBTEST_11((trmm<float, Lower, ColMajor, ColMajor, ColMajor>(513, 521, 517)));
-  CALL_SUBTEST_12((trmm<double, Upper, RowMajor, RowMajor, RowMajor>(521, 513, 517)));
-  CALL_SUBTEST_21((trmm<float, UnitLower, ColMajor, RowMajor, RowMajor>(521, 513, 517)));
-  CALL_SUBTEST_22((trmm<double, UnitUpper, RowMajor, ColMajor, ColMajor>(513, 521, 517)));
-  CALL_SUBTEST_31((trmm<float, StrictlyUpper, ColMajor, ColMajor, ColMajor>(521, 513, 517)));
-  CALL_SUBTEST_32((trmm<double, StrictlyLower, RowMajor, RowMajor, RowMajor>(513, 521, 517)));
+  // Trapezoids spanning several depth blocks, with partial diagonal panels and packet tails. AVX512 switches float
+  // and double to longer depth blocks once the result has 512 rows and columns. Elsewhere half that size still spans
+  // several depth blocks of the suite's reduced cache model.
+#ifdef EIGEN_VECTORIZE_AVX512
+  const int n = 512;
+#else
+  const int n = 256;
+#endif
+  TEST_SET_BUT_UNUSED_VARIABLE(n);
+  CALL_SUBTEST_11((trmm<float, Lower, ColMajor, ColMajor, ColMajor>(n + 1, n + 9, n + 5)));
+  CALL_SUBTEST_12((trmm<double, Upper, RowMajor, RowMajor, RowMajor>(n + 9, n + 1, n + 5)));
+  CALL_SUBTEST_21((trmm<float, UnitLower, ColMajor, RowMajor, RowMajor>(n + 9, n + 1, n + 5)));
+  CALL_SUBTEST_22((trmm<double, UnitUpper, RowMajor, ColMajor, ColMajor>(n + 1, n + 9, n + 5)));
+  CALL_SUBTEST_31((trmm<float, StrictlyUpper, ColMajor, ColMajor, ColMajor>(n + 9, n + 1, n + 5)));
+  CALL_SUBTEST_32((trmm<double, StrictlyLower, RowMajor, RowMajor, RowMajor>(n + 1, n + 9, n + 5)));
   CALL_SUBTEST_11((trmm_maps<Lower, Matrix<float, 24, 20>, Matrix<float, 20, 16>, Matrix<float, 24, 16>>(24, 20, 16)));
   // Upper trapezoids filling the inline blockB, with a packed triangle (depth^2 scalars) that ends off a packet
   // boundary, so the general panel after it is moved forward to realign. Large enough (rows + depth + cols >=
@@ -450,4 +572,10 @@ EIGEN_DECLARE_TEST(product_trmm) {
                  Matrix<double, Dynamic, Dynamic, RowMajor>, Matrix<double, Dynamic, Dynamic, RowMajor, 528, Dynamic>>(
           521, 513, 517)));
   CALL_SUBTEST_11(trmm_blocking_space_checks());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<Lower>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<Upper>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<UnitLower>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<UnitUpper>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<StrictlyLower>());
+  CALL_SUBTEST_6(trmm_noncommutative_orders<StrictlyUpper>());
 }

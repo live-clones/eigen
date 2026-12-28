@@ -419,7 +419,7 @@ EIGEN_DONT_INLINE Tensor<double, Rank - 1, Layout> runtime_axis_chip(const Tenso
 template <int Rank, int Layout, int Axis>
 void test_runtime_axis_block_chip() {
   DSizes<Index, Rank> dimensions;
-  for (int i = 0; i < Rank; ++i) dimensions[i] = 3 + i;
+  for (int i = 0; i < Rank; ++i) dimensions[static_cast<std::size_t>(i)] = 3 + i;
   Tensor<double, Rank, Layout> input(dimensions);
   for (Index i = 0; i < input.size(); ++i) input.data()[i] = double(i);
   for (Index offset : {Index(0), dimensions[Axis] - 1}) {
@@ -451,7 +451,7 @@ template <typename Scalar, int Layout>
 void test_chip_packet_boundary_for_stride(Index inner_dim) {
   const Index chip_axis = (Layout == ColMajor) ? 1 : 2;
   DSizes<Index, 4> dims;
-  if (Layout == ColMajor) {
+  EIGEN_IF_CONSTEXPR (Layout == ColMajor) {
     dims = DSizes<Index, 4>(inner_dim, 3, 5, 7);
   } else {
     dims = DSizes<Index, 4>(7, 5, 3, inner_dim);
@@ -459,7 +459,7 @@ void test_chip_packet_boundary_for_stride(Index inner_dim) {
 
   Tensor<Scalar, 4, Layout> tensor(dims);
   for (Index i = 0; i < tensor.size(); ++i) {
-    tensor.data()[i] = static_cast<Scalar>((i % 29) - 14);
+    tensor.data()[i] = Eigen::internal::scalar_from_index<Scalar>((i % 29) - 14);
   }
 
   DefaultDevice device;
@@ -503,7 +503,7 @@ void test_chip_packet_boundary_for_stride(Index inner_dim) {
 
       for (Index idx = start_phase; idx + packet_size <= total_size; idx += packet_size) {
         for (int lane = 0; lane < packet_size; ++lane) {
-          unpacked[lane] = static_cast<Scalar>(((idx + lane) % 19) + 3);
+          unpacked[lane] = Eigen::internal::scalar_from_index<Scalar>(((idx + lane) % 19) + 3);
           ref_eval.coeffRef(idx + lane) = unpacked[lane];
         }
         auto pkt =
@@ -628,7 +628,7 @@ struct PartialPacketVisitor {
   template <typename EvalT>
   void raw(const EvalT& eval) const {
     verify_partial_packets_for_eval<EvalT, Packet>(eval);
-    if (!std::is_same<HalfPacket, Packet>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<HalfPacket, Packet>::value) {
       verify_partial_packets_for_eval<EvalT, HalfPacket>(eval);
     }
   }
@@ -658,7 +658,7 @@ void test_chip_trivial_size_one_dim() {
   DefaultDevice device;
   for (int singleton_axis = 0; singleton_axis < 4; ++singleton_axis) {
     DSizes<Index, 4> dims(5, 3, 7, 4);
-    dims[singleton_axis] = 1;
+    dims[static_cast<std::size_t>(singleton_axis)] = 1;
     Tensor<float, 4, Layout> src(dims);
     for (Index i = 0; i < src.size(); ++i) {
       src.data()[i] = static_cast<float>(i + 1);
@@ -703,7 +703,8 @@ void verify_subpackets_for_eval(const EvalT& eval) {
   const Index total_size = eval.dimensions().TotalSize();
   if (total_size < kSubSize) return;
 
-  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<SubPacket>::alignment) Scalar unpacked[kSubSize];
+  EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<SubPacket>::alignment)
+  Scalar unpacked[static_cast<std::size_t>(kSubSize)];
   for (Index idx = 0; idx + kSubSize <= total_size; ++idx) {
     SubPacket pkt = eval.template packet<Unaligned, SubPacket>(idx);
     internal::pstore<Scalar>(unpacked, pkt);
@@ -722,16 +723,16 @@ struct SubpacketVisitor {
   template <typename EvalT>
   void raw(const EvalT& eval) const {
     verify_subpackets_for_eval<EvalT, Packet>(eval);
-    if (!std::is_same<HalfPacket, Packet>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<HalfPacket, Packet>::value) {
       verify_subpackets_for_eval<EvalT, HalfPacket>(eval);
     }
-    if (!std::is_same<QuarterPacket, HalfPacket>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<QuarterPacket, HalfPacket>::value) {
       verify_subpackets_for_eval<EvalT, QuarterPacket>(eval);
     }
   }
   template <typename EvalT>
   void expr(const EvalT& eval) const {
-    if (!std::is_same<HalfPacket, Packet>::value) {
+    EIGEN_IF_CONSTEXPR (!std::is_same<HalfPacket, Packet>::value) {
       verify_subpackets_for_eval<EvalT, HalfPacket>(eval);
     }
   }
@@ -754,6 +755,17 @@ void test_chip_subpackets_and_empty_for_type() {
 
 template <int Layout>
 void test_chip_subpackets_and_empty() {
+  // The stride product would overflow before reaching the zero extent.
+  const Index big = NumTraits<Index>::highest() / 2 + 1;
+  const bool colMajor = Layout == ColMajor;
+  const DSizes<Index, 4> shape = colMajor ? DSizes<Index, 4>(big, big, 0, 3) : DSizes<Index, 4>(3, 0, big, big);
+  TensorMap<Tensor<const float, 4, Layout>> input(nullptr, shape);
+  const Tensor<float, 3, Layout> chip = input.chip(1, colMajor ? 3 : 0);
+  VERIFY_IS_EQUAL(chip.size(), 0);
+  VERIFY_IS_EQUAL(chip.dimension(0), colMajor ? big : 0);
+  VERIFY_IS_EQUAL(chip.dimension(1), big);
+  VERIFY_IS_EQUAL(chip.dimension(2), colMajor ? 0 : big);
+
   test_chip_subpackets_and_empty_for_type<float, Layout>();
   test_chip_subpackets_and_empty_for_type<double, Layout>();
   test_chip_subpackets_and_empty_for_type<int, Layout>();
