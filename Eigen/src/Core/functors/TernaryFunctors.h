@@ -47,66 +47,40 @@ struct functor_traits<scalar_boolean_select_op<ThenScalar, ElseScalar, Condition
   };
 };
 
-// a * b + c for one coefficient, rounded as pmadd rounds a packet: the result must not depend on whether a packet or a
-// scalar loop computes the coefficient. pmadd<Scalar> alone does not ensure this, because EIGEN_VECTORIZE_FMA and
-// EIGEN_SCALAR_MADD_USE_FMA, which it follows, need not agree with the packet.
-template <typename Scalar, typename Packet>
-struct scalar_madd_is_fused : bool_constant<is_fused_madd<Packet>::value && (std::is_floating_point<Scalar>::value ||
-                                                                             std::is_same<Scalar, half>::value)> {};
+// Whether madd() rounds a coefficient once: as the packets of its type do or, without packets, where fma is an
+// instruction. The scalar pmadd need not agree with the packets: it follows EIGEN_SCALAR_MADD_USE_FMA.
+template <typename Scalar>
+struct madd_is_fused : bool_constant<is_fused_madd<typename packet_traits<Scalar>::type>::value ||
+                                     (has_fast_fma<Scalar>::value &&
+                                      !(packet_traits<Scalar>::Vectorizable && ActualPacketAccessBit != 0))> {};
 
-#if defined(EIGEN_GPU_COMPILE_PHASE)
-// Dense GPU evaluation is scalar (ActualPacketAccessBit is 0), so fuse float and double in hardware regardless of
-// EIGEN_USE_GPU and compiler contraction settings.
-template <typename Packet>
-struct scalar_madd_is_fused<float, Packet> : true_type {};
-template <typename Packet>
-struct scalar_madd_is_fused<double, Packet> : true_type {};
-#endif
-
-template <typename Scalar, typename Packet = typename packet_traits<Scalar>::type, typename EnableIf = void>
-struct scalar_madd_impl {
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
-    return internal::pmadd<Scalar>(a, b, c);
-  }
-};
-
-// half packets without is_fused_madd compute in float, as pmadd<half> does.
-template <typename Scalar, typename Packet>
-struct scalar_madd_impl<Scalar, Packet, std::enable_if_t<scalar_madd_is_fused<Scalar, Packet>::value>> {
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
-    return numext::fma(a, b, c);
-  }
-};
-
-// Match an unfused packet only when dense expressions can actually vectorize; otherwise (such as the host pass of a GPU
-// translation unit with EIGEN_USE_GPU) let pmadd<Scalar> honor EIGEN_SCALAR_MADD_USE_FMA.
-template <typename Scalar, typename Packet>
-struct scalar_madd_impl<
-    Scalar, Packet,
-    std::enable_if_t<!scalar_madd_is_fused<Scalar, Packet>::value && (ActualPacketAccessBit != 0u) &&
-                     packet_traits<Scalar>::Vectorizable && std::is_floating_point<Scalar>::value>> {
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
-    return padd(pmul(a, b), c);
-  }
-};
-
-// Packets of bfloat16 multiply and add in float.
-template <typename Packet>
-struct scalar_madd_impl<bfloat16, Packet, void> {
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bfloat16 run(const bfloat16& a, const bfloat16& b, const bfloat16& c) {
-    return bfloat16(scalar_madd_impl<float>::run(float(a), float(b), float(c)));
-  }
-};
+// One coefficient of madd().
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar scalar_madd(const Scalar& a, const Scalar& b, const Scalar& c) {
+  return internal::pmadd<Scalar>(a, b, c);
+}
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE float scalar_madd(const float& a, const float& b, const float& c) {
+  return madd_is_fused<float>::value ? numext::fma(a, b, c) : padd(pmul(a, b), c);
+}
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE double scalar_madd(const double& a, const double& b, const double& c) {
+  return madd_is_fused<double>::value ? numext::fma(a, b, c) : padd(pmul(a, b), c);
+}
+// Packets of bfloat16, and of half without native arithmetic, compute in float.
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE half scalar_madd(const half& a, const half& b, const half& c) {
+  return madd_is_fused<half>::value ? numext::fma(a, b, c) : half(scalar_madd(float(a), float(b), float(c)));
+}
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bfloat16 scalar_madd(const bfloat16& a, const bfloat16& b, const bfloat16& c) {
+  return bfloat16(scalar_madd(float(a), float(b), float(c)));
+}
 
 /** \internal
- * \brief Template functor to compute the multiply-add \c a * b + c.
+ * \brief Template functor to compute the multiply-add a * b + c, see ArrayBase::madd()
  */
 template <typename Scalar>
 struct scalar_madd_op {
-  using result_type = std::remove_const_t<Scalar>;
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type operator()(const Scalar& a, const Scalar& b,
-                                                               const Scalar& c) const {
-    return scalar_madd_impl<result_type>::run(a, b, c);
+  using result_type = Scalar;
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar operator()(const Scalar& a, const Scalar& b, const Scalar& c) const {
+    return internal::scalar_madd(a, b, c);
   }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b, const Packet& c) const {
@@ -116,9 +90,8 @@ struct scalar_madd_op {
 
 template <typename Scalar>
 struct functor_traits<scalar_madd_op<Scalar>> {
-  using Scalar_ = std::remove_const_t<Scalar>;
-  static constexpr int Cost = int(NumTraits<Scalar_>::MulCost) + int(NumTraits<Scalar_>::AddCost);
-  static constexpr bool PacketAccess = packet_traits<Scalar_>::HasMul && packet_traits<Scalar_>::HasAdd;
+  static constexpr int Cost = int(NumTraits<Scalar>::MulCost) + int(NumTraits<Scalar>::AddCost);
+  static constexpr bool PacketAccess = packet_traits<Scalar>::HasMul && packet_traits<Scalar>::HasAdd;
 };
 
 }  // end namespace internal

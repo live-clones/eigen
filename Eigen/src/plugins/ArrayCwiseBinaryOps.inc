@@ -364,53 +364,37 @@ zeta(const EIGEN_CURRENT_STORAGE_BASE_CLASS<DerivedQ> &q) const {
 
 /** \returns an expression of the coefficient-wise multiply-add <tt>*this * b + c</tt>.
  *
- * The three arrays must have the same scalar type. Use cast() on the operands to accumulate in a wider one.
+ * The three arrays must have the same scalar type. Use cast() to accumulate in a wider one.
  *
- * How often a real coefficient is rounded depends on the scalar type and on the target, and (except when scalar
- * arithmetic uses excess precision, as with x87 floating point) not on its position:
- *  - \c float and \c double: once where Eigen uses fused multiply-add instructions (as on AArch64, on x86-64 with FMA
- *    enabled, or in CUDA and HIP device code), or without vectorization when \c EIGEN_SCALAR_MADD_USE_FMA is enabled.
- *    Elsewhere the result is that of <tt>*this * b + c</tt>: two roundings, unless the compiler contracts it.
- *  - \c half: once where Eigen uses native \c half fused multiply-add instructions. Elsewhere the product is exact, and
- *    the sum is rounded to \c float and then to \c half.
- *  - \c bfloat16: computed in \c float as above, and then rounded to \c bfloat16.
- *  - <tt>long double</tt>: once only where it has a fused multiply-add instruction and \c EIGEN_SCALAR_MADD_USE_FMA is
- *    enabled, else twice (unless the compiler contracts it).
+ * A floating-point coefficient is rounded once where Eigen uses fused multiply-add instructions for its type: for
+ * \c float and \c double, on AArch64, on x86-64 with FMA enabled, and in CUDA and HIP device code. Elsewhere the result
+ * is that of <tt>*this * b + c</tt>, with two roundings unless the compiler fuses them. \c bfloat16, and \c half where
+ * it has no such instructions, are computed in \c float as above, and that result is rounded again.
  *
- * The rounding is unspecified, and may also depend on the position, for complex types and in SYCL device code.
- *
- * For \c float, \c double, and <tt>long double</tt>, <tt>a.madd(b, -p)</tt> is the rounding error of the product
- * <tt>p = a * b</tt> only where the result is rounded once. Outside SYCL device code, for \c half and \c bfloat16 it is
- * exact even where the result is rounded twice, because the product and residual are exact in \c float. Both assume
- * that nothing overflows or underflows.
+ * The rounding does not depend on the position of a coefficient, except for complex types and where the vector
+ * arithmetic of the target differs from its scalar arithmetic, as with x87, 32-bit ARM NEON, Hexagon HVX and SYCL.
  *
  * \sa Eigen::madd()
  */
-template <typename Arg2Derived, typename Arg3Derived,
-          std::enable_if_t<std::is_same<Scalar, typename Arg2Derived::Scalar>::value &&
-                               std::is_same<Scalar, typename Arg3Derived::Scalar>::value,
-                           int> = 0>
+template <typename Arg2Derived, typename Arg3Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const
     CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived, const Arg2Derived, const Arg3Derived>
     madd(const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg2Derived> &b,
          const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg3Derived> &c) const {
+  EIGEN_STATIC_ASSERT(
+      (std::is_same<Scalar, typename Arg2Derived::Scalar>::value &&
+       std::is_same<Scalar, typename Arg3Derived::Scalar>::value),
+      YOU_MIXED_DIFFERENT_NUMERIC_TYPES__YOU_NEED_TO_USE_THE_CAST_METHOD_OF_MATRIXBASE_TO_CAST_NUMERIC_TYPES_EXPLICITLY)
   return CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived, const Arg2Derived, const Arg3Derived>(
       derived(), b.derived(), c.derived());
 }
 
-/** \returns an expression of the coefficient-wise multiply-add <tt>*this * b + c</tt> for a scalar \a b.
- *
- * The two arrays must have the same scalar type, to which \a b is converted. The result is rounded as in the overload
- * that takes two arrays.
- *
- * \sa Eigen::madd()
- */
-template <typename Arg3Derived, std::enable_if_t<std::is_same<Scalar, typename Arg3Derived::Scalar>::value, int> = 0>
+/** \returns an expression of the coefficient-wise multiply-add <tt>*this * b + c</tt> for a scalar \a b. */
+template <typename Arg3Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const
     CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived,
                    const typename internal::plain_constant_type<Derived, Scalar>::type, const Arg3Derived>
     madd(const Scalar &b, const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg3Derived> &c) const {
   using ConstantExpr = typename internal::plain_constant_type<Derived, Scalar>::type;
-  return CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived, const ConstantExpr, const Arg3Derived>(
-      derived(), ConstantExpr(rows(), cols(), internal::scalar_constant_op<Scalar>(b)), c.derived());
+  return madd(ConstantExpr(rows(), cols(), internal::scalar_constant_op<Scalar>(b)), c);
 }

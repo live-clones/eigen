@@ -402,6 +402,8 @@ array1.pow(scalar)            pow(array1,scalar)
 array1.square()
 array1.cube()
 array1.inverse()
+array1.madd(array2, array3)   madd(array1,array2,array3)
+array1.madd(scalar, array3)   madd(array1,scalar,array3)
 
 array1.sin()                  sin(array1)
 array1.cos()                  cos(array1)

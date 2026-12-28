@@ -234,15 +234,7 @@ atan2(const Eigen::ArrayBase<LhsDerived>& x, const Eigen::ArrayBase<RhsDerived>&
       const RhsDerived>(x.derived(), exponents.derived());
 }
 
-/** \returns an expression of the coefficient-wise multiply-add <tt>a * b + c</tt>.
- *
- * The three arrays must have the same scalar type. Use cast() on the operands to accumulate in a wider one.
- *
- * A \c float or \c double result is rounded once where Eigen uses fused multiply-add instructions, or without
- * vectorization when \c EIGEN_SCALAR_MADD_USE_FMA is enabled. Elsewhere it is that of <tt>a * b + c</tt>: two
- * roundings, unless the compiler contracts it. ArrayBase::madd() documents the other types and platform caveats.
- *
- * \sa ArrayBase::madd()
+/** \returns an expression of the coefficient-wise multiply-add <tt>a * b + c</tt>, as ArrayBase::madd().
  *
  * \relates ArrayBase
  */
@@ -254,11 +246,6 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto madd(const Eigen::ArrayBase<Arg1Deriv
 }
 
 /** \returns an expression of the coefficient-wise multiply-add <tt>a * b + c</tt> for a scalar \a b.
- *
- * The two arrays must have the same scalar type, to which \a b is converted. The result is rounded as in the overload
- * that takes three arrays.
- *
- * \sa ArrayBase::madd()
  *
  * \relates ArrayBase
  */
