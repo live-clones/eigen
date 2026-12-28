@@ -1844,7 +1844,7 @@ struct unary_evaluator<Replicate<ArgType, RowFactor, ColFactor>>
     const Index inner_idx = (!IsSegment || inner >= 0) ? inner % inner_size : -1;
     if (inner_idx >= 0 && begin + count <= inner_size - inner_idx)
       return arg_packet<PacketType>(outer_idx, inner_idx, begin, count, bool_constant<IsSegment>());
-    Scalar buf[PacketSize];
+    Scalar buf[static_cast<std::size_t>(PacketSize)];
     EIGEN_IF_CONSTEXPR (IsSegment) {
       for (Index k = 0; k < PacketSize; ++k) buf[k] = Scalar(0);
     }

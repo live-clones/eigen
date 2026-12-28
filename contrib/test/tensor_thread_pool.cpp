@@ -1842,7 +1842,6 @@ Index non_raw_size(const Mapper&) {
 namespace Eigen {
 template <>
 struct NumTraits<DirectEvalScalar> : GenericNumTraits<DirectEvalScalar> {
-  static constexpr int IsSigned = 1;
   static constexpr int RequireInitialization = 0;
 };
 
