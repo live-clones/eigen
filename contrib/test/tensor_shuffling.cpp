@@ -456,6 +456,9 @@ static void check_2d_and_4d_raw() {
   for (int c = 2; c <= 5; ++c) {
     check_raw_shuffle<T, 4, DataLayout>(DSizes<Index, 4>(2, c, 9, 11), array<int, 4>{0, 2, 3, 1});
     check_raw_shuffle<T, 4, DataLayout>(DSizes<Index, 4>(2, 9, 11, c), array<int, 4>{0, 3, 1, 2});
+    // Groups of c elements that are not packed.
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(c, 5, 53), array<int, 3>{2, 1, 0});
+    check_raw_shuffle<T, 3, DataLayout>(DSizes<Index, 3>(53, 5, c), array<int, 3>{2, 1, 0});
   }
 }
 
@@ -564,8 +567,9 @@ static void test_shuffling_raw_fast_path() {
 
 template <typename T, int DataLayout>
 static void check_2d_tile_edges() {
-  // Whole 16-, 8- and 4-wide tiles with every kind of remainder, and shapes too narrow for a 16-wide tile.
-  const Index sizes[] = {1, 3, 4, 7, 8, 9, 13, 15, 16, 17, 21, 25, 31, 32, 33};
+  // Whole 16-, 8- and 4-wide tiles with every kind of remainder, and shapes too narrow for a 16-wide tile. Two to four
+  // rows or columns take the channel kernels or loops.
+  const Index sizes[] = {1, 2, 3, 4, 7, 8, 9, 13, 15, 16, 17, 21, 25, 31, 32, 33, 63};
   for (Index r : sizes) {
     for (Index c : sizes) {
       check_raw_shuffle<T, 2, DataLayout>(DSizes<Index, 2>(r, c), array<int, 2>{1, 0});
@@ -592,6 +596,7 @@ static void check_fused_words() {
 template <typename T, int DataLayout>
 static void check_not_bitwise_copied() {
   STATIC_CHECK((!internal::has_simd_transpose<T>::value));
+  STATIC_CHECK((!internal::has_channel_transpose<T, 4>::value));
   check_raw_shuffle<T, 2, DataLayout>(DSizes<Index, 2>(19, 23), array<int, 2>{1, 0});
   check_raw_shuffle<T, 4, DataLayout>(DSizes<Index, 4>(2, 19, 23, 2), array<int, 4>{0, 2, 1, 3});
 }
@@ -609,6 +614,19 @@ static void test_shuffling_simd_tiles() {
   STATIC_CHECK((internal::has_simd_transpose<uint64_t>::value));
 #endif
   STATIC_CHECK((!internal::has_simd_transpose<std::string>::value));
+
+  using internal::has_channel_transpose;
+#if defined(EIGEN_VECTORIZE_SSE2)
+  STATIC_CHECK((has_channel_transpose<uint8_t, 4>::value && has_channel_transpose<uint16_t, 4>::value));
+#endif
+#if defined(EIGEN_VECTORIZE_SSE4_1)
+  STATIC_CHECK((has_channel_transpose<uint8_t, 3>::value && has_channel_transpose<uint16_t, 3>::value));
+#endif
+#if defined(EIGEN_VECTORIZE_AVX2)
+  STATIC_CHECK((has_channel_transpose<float, 3>::value && has_channel_transpose<float, 4>::value));
+#endif
+  STATIC_CHECK((!has_channel_transpose<uint8_t, 2>::value && !has_channel_transpose<double, 4>::value));
+  STATIC_CHECK((!has_channel_transpose<NonDefaultTrivialScalar<3>, 4>::value));
 
   check_2d_tile_edges<uint8_t, DataLayout>();
   check_2d_tile_edges<uint16_t, DataLayout>();
@@ -643,6 +661,7 @@ static void test_shuffling_simd_tiles() {
 
   // A 32-bit index type narrower than the ptrdiff_t strides of the tiles.
   check_raw_shuffle<uint8_t, 2, DataLayout>(DSizes<int, 2>(41, 57), array<int, 2>{1, 0});
+  check_raw_shuffle<uint8_t, 2, DataLayout>(DSizes<int, 2>(4, 57), array<int, 2>{1, 0});
   check_raw_shuffle<float, 2, DataLayout>(DSizes<int, 2>(41, 57), array<int, 2>{1, 0});
   check_raw_shuffle<uint8_t, 4, DataLayout>(DSizes<int, 4>(4, 33, 27, 4), array<int, 4>{0, 2, 1, 3});
 }

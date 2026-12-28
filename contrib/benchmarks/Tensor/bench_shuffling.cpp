@@ -241,14 +241,11 @@ static void BM_ShuffleWrite(benchmark::State& state) {
   state.SetBytesProcessed(state.iterations() * D0 * D1 * D2 * sizeof(Scalar) * 2);
 }
 
-// --- Batched small-matrix transpose ---
+// --- Batched transposes of rows x cols matrices ---
 template <typename T>
-static void BM_ShuffleSmallMatrixBatch_Typed(benchmark::State& state) {
-  const int batch = static_cast<int>(state.range(0));
-  const int K = static_cast<int>(state.range(1));
-
-  Tensor<T, 3, RowMajor> A(batch, K, K);
-  Tensor<T, 3, RowMajor> B(batch, K, K);
+static void shuffle_matrix_batch(benchmark::State& state, int batch, int rows, int cols) {
+  Tensor<T, 3, RowMajor> A(batch, rows, cols);
+  Tensor<T, 3, RowMajor> B(batch, cols, rows);
   A.setRandom();
 
   Eigen::array<int, 3> perm = {0, 2, 1};
@@ -260,8 +257,8 @@ static void BM_ShuffleSmallMatrixBatch_Typed(benchmark::State& state) {
   }
 
   for (int i = 0; i < batch; ++i) {
-    for (int r = 0; r < K; ++r) {
-      for (int c = 0; c < K; ++c) {
+    for (int r = 0; r < rows; ++r) {
+      for (int c = 0; c < cols; ++c) {
         if (B(i, c, r) != A(i, r, c)) {
           state.SkipWithError("validation failed");
           return;
@@ -269,10 +266,23 @@ static void BM_ShuffleSmallMatrixBatch_Typed(benchmark::State& state) {
       }
     }
   }
-  state.SetBytesProcessed(static_cast<int64_t>(state.iterations()) * batch * K * K * sizeof(T) * 2);
+  state.SetBytesProcessed(static_cast<int64_t>(state.iterations()) * batch * rows * cols * sizeof(T) * 2);
+}
+
+template <typename T>
+static void BM_ShuffleSmallMatrixBatch_Typed(benchmark::State& state) {
+  const int K = static_cast<int>(state.range(1));
+  shuffle_matrix_batch<T>(state, static_cast<int>(state.range(0)), K, K);
 }
 
 static void BM_ShuffleSmallMatrixBatch(benchmark::State& state) { BM_ShuffleSmallMatrixBatch_Typed<Scalar>(state); }
+
+// Interleaves 2, 3 or 4 rows, or deinterleaves as many columns.
+template <typename T>
+static void BM_ShuffleChannels(benchmark::State& state) {
+  shuffle_matrix_batch<T>(state, static_cast<int>(state.range(0)), static_cast<int>(state.range(1)),
+                          static_cast<int>(state.range(2)));
+}
 
 // --- ThreadPool variants ---
 
@@ -428,6 +438,11 @@ static void BM_ShuffleBatch2D_ThreadPool(benchmark::State& state) {
 // {batch, K}: K x K matrices of one 8- or 16-wide tile, or with K mod 8 in {1, 2, 5, 7}, so that no tile divides K.
 #define SHUFFLE_SMALL_SIZES ->ArgsProduct({{16}, {5, 8, 9, 10, 13, 15, 16, 17, 18, 21, 33}})
 
+// {batch, rows, cols}: long channels in and out of cache, and batches of short ones.
+#define SHUFFLE_CHANNEL_SIZES \
+  ->ArgsProduct({{1}, {2, 3, 4}, {16384, 1000003}})->ArgsProduct({{1024}, {2, 3, 4}, {24, 60}}) \
+  ->ArgsProduct({{1}, {16384, 1000003}, {2, 3, 4}})->ArgsProduct({{1024}, {24, 60}, {2, 3, 4}})
+
 // {batch, height, width, channels}
 #define SHUFFLE_4D_WORD_SIZES ->ArgsProduct({{2}, {256}, {257}, {2, 4}})
 
@@ -480,6 +495,9 @@ BENCHMARK(BM_ShuffleSmallMatrixBatch)->ArgsProduct({{65536}, {2, 3, 4}}) SHUFFLE
 BENCHMARK_TEMPLATE(BM_ShuffleSmallMatrixBatch_Typed, uint8_t) SHUFFLE_SMALL_SIZES;
 BENCHMARK_TEMPLATE(BM_ShuffleSmallMatrixBatch_Typed, uint16_t) SHUFFLE_SMALL_SIZES;
 BENCHMARK_TEMPLATE(BM_ShuffleSmallMatrixBatch_Typed, std::complex<double>)->ArgsProduct({{16}, {5, 6, 7, 8, 9}});
+BENCHMARK_TEMPLATE(BM_ShuffleChannels, uint8_t) SHUFFLE_CHANNEL_SIZES;
+BENCHMARK_TEMPLATE(BM_ShuffleChannels, uint16_t) SHUFFLE_CHANNEL_SIZES;
+BENCHMARK_TEMPLATE(BM_ShuffleChannels, float) SHUFFLE_CHANNEL_SIZES;
 BENCHMARK(BM_Shuffle2D_ThreadPool) SHUFFLE_2D_THREADPOOL_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_Shuffle2D_ThreadPool_Typed, double) SHUFFLE_2D_THREADPOOL_SIZES->UseRealTime();
 BENCHMARK(BM_Shuffle4D_NCHW_to_NHWC_ThreadPool) SHUFFLE_4D_THREADPOOL_SIZES->UseRealTime();

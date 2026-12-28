@@ -289,15 +289,13 @@ EIGEN_DONT_INLINE void transpose_interleave_scalar(const Scalar* EIGEN_RESTRICT 
   }
 }
 
-// Small-channel deinterleave: dst[c * dst_row_stride + r] = src[r * src_row_stride + c]
-// for fixed small `K = src_cols` in {2, 3, 4}.
+// Small-channel deinterleave: d<c>[r] = src[r * src_row_stride + c] for fixed small `K = src_cols` in {2, 3, 4}.
+// Without EIGEN_RESTRICT on each row, vectorized loops need alias checks between the rows, which GCC rejects at -O2.
 template <int K, typename Scalar, typename Index>
-EIGEN_DONT_INLINE void transpose_deinterleave_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
-                                                     Scalar* EIGEN_RESTRICT dst, Index dst_row_stride, Index dst_cols) {
-  Scalar* d0 = dst;
-  Scalar* d1 = dst + dst_row_stride;
-  Scalar* d2 = (K >= 3) ? dst + 2 * dst_row_stride : nullptr;
-  Scalar* d3 = (K >= 4) ? dst + 3 * dst_row_stride : nullptr;
+EIGEN_ALWAYS_INLINE void transpose_deinterleave_rows(const Scalar* EIGEN_RESTRICT src, Index src_row_stride,
+                                                     Scalar* EIGEN_RESTRICT d0, Scalar* EIGEN_RESTRICT d1,
+                                                     Scalar* EIGEN_RESTRICT d2, Scalar* EIGEN_RESTRICT d3,
+                                                     Index dst_cols) {
   if (src_row_stride == K) {
     for (Index r = 0; r < dst_cols; ++r) {
       const Scalar* in = src + r * K;
@@ -315,6 +313,14 @@ EIGEN_DONT_INLINE void transpose_deinterleave_scalar(const Scalar* EIGEN_RESTRIC
       EIGEN_IF_CONSTEXPR (K >= 4) d3[r] = in[3];
     }
   }
+}
+
+template <int K, typename Scalar, typename Index>
+EIGEN_DONT_INLINE void transpose_deinterleave_scalar(const Scalar* src, Index src_row_stride, Scalar* dst,
+                                                     Index dst_row_stride, Index dst_cols) {
+  transpose_deinterleave_rows<K>(src, src_row_stride, dst, dst + dst_row_stride,
+                                 (K >= 3) ? dst + 2 * dst_row_stride : nullptr,
+                                 (K >= 4) ? dst + 3 * dst_row_stride : nullptr, dst_cols);
 }
 
 // Element of kBytes bytes that is moved as a unit, such as a fused word of consecutive scalars.
@@ -597,6 +603,16 @@ struct transpose_unpack<2> {
 #endif
 };
 
+template <>
+struct transpose_unpack<4> {
+  static EIGEN_STRONG_INLINE __m128i lo(__m128i a, __m128i b) { return _mm_unpacklo_epi32(a, b); }
+  static EIGEN_STRONG_INLINE __m128i hi(__m128i a, __m128i b) { return _mm_unpackhi_epi32(a, b); }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static EIGEN_STRONG_INLINE __m256i lo(__m256i a, __m256i b) { return _mm256_unpacklo_epi32(a, b); }
+  static EIGEN_STRONG_INLINE __m256i hi(__m256i a, __m256i b) { return _mm256_unpackhi_epi32(a, b); }
+#endif
+};
+
 // Loads and stores of the unpack tiles. Lane 1 of a 256-bit register holds the row lane_stride after the one in lane 0.
 struct TransposeUnpackIO {
   template <typename Scalar>
@@ -663,19 +679,23 @@ struct TransposeUnpackIO {
 };
 #endif
 
+// Per 128-bit lane, v holds 4 * N elements of kBytes bytes: moves element i to 2 * i modulo 4 * N - 1.
+template <size_t kBytes, typename Vec>
+EIGEN_STRONG_INLINE void transpose_unpack_round(Vec (&v)[4]) {
+  using Unpack = transpose_unpack<kBytes>;
+  const Vec a = v[0], b = v[1], c = v[2], d = v[3];
+  v[0] = Unpack::lo(a, c);
+  v[1] = Unpack::hi(a, c);
+  v[2] = Unpack::lo(b, d);
+  v[3] = Unpack::hi(b, d);
+}
+
 // Interleaves the kBytes-wide elements of four rows a, b, c, d per 128-bit lane: on return the lanes of v[0], ..., v[3]
 // hold consecutive 16-byte parts of a0 b0 c0 d0 a1 b1 c1 d1 ...
 template <size_t kBytes, typename Vec>
 EIGEN_STRONG_INLINE void transpose_unpack4(Vec (&v)[4]) {
-  using Unpack = transpose_unpack<kBytes>;
-  const Vec ac_lo = Unpack::lo(v[0], v[2]);
-  const Vec ac_hi = Unpack::hi(v[0], v[2]);
-  const Vec bd_lo = Unpack::lo(v[1], v[3]);
-  const Vec bd_hi = Unpack::hi(v[1], v[3]);
-  v[0] = Unpack::lo(ac_lo, bd_lo);
-  v[1] = Unpack::hi(ac_lo, bd_lo);
-  v[2] = Unpack::lo(ac_hi, bd_hi);
-  v[3] = Unpack::hi(ac_hi, bd_hi);
+  transpose_unpack_round<kBytes>(v);
+  transpose_unpack_round<kBytes>(v);
 }
 
 // Finishes eight destination rows. On entry v[i] holds row i of 2-byte elements, or rows i and i + 4 of 1-byte elements
@@ -960,6 +980,202 @@ void transpose_2d_blocked_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row
   }
 }
 
+// Whether the kernels below transpose K packed channels of a Scalar. They leave out what compilers do as well with the
+// scalar loops: K = 2, 8-byte elements, 4-byte elements in 128-bit registers, and all of NEON.
+template <typename Scalar, int K>
+struct has_channel_transpose {
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static constexpr int kMinChannels = 3, kMaxBytes = 4;
+#elif defined(EIGEN_VECTORIZE_SSE4_1)
+  static constexpr int kMinChannels = 3, kMaxBytes = 2;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+  static constexpr int kMinChannels = 4, kMaxBytes = 2;
+#else
+  static constexpr int kMinChannels = 4, kMaxBytes = 0;
+#endif
+  static constexpr bool value = std::is_trivially_copyable<Scalar>::value && K >= kMinChannels && K <= 4 &&
+                                sizeof(Scalar) <= kMaxBytes && sizeof(Scalar) != 3;
+};
+
+template <bool kInterleave, int K, typename Scalar, std::enable_if_t<!has_channel_transpose<Scalar, K>::value, int> = 0>
+EIGEN_STRONG_INLINE bool transpose_channels(const Scalar*, std::ptrdiff_t, Scalar*, std::ptrdiff_t, std::ptrdiff_t) {
+  return false;
+}
+
+#if defined(EIGEN_VECTORIZE_SSE2)
+
+// The packed side is a sequence of 16-byte chunks of N elements. A 256-bit register holds chunks j and j + K in its
+// lanes, so that the same steps within a lane serve both widths. transpose_chunks turns registers of the K rows into
+// chunks 0, ..., K - 1 (kInterleave) or back.
+#if defined(EIGEN_VECTORIZE_SSE4_1)
+EIGEN_STRONG_INLINE __m128i transpose_shuffle(__m128i v, __m128i indices) { return _mm_shuffle_epi8(v, indices); }
+#if defined(EIGEN_VECTORIZE_AVX2)
+EIGEN_STRONG_INLINE __m256i transpose_shuffle(__m256i v, __m128i indices) {
+  return _mm256_shuffle_epi8(v, _mm256_broadcastsi128_si256(indices));
+}
+#endif
+
+// Takes element p from b where p % 3 == r and from a elsewhere.
+template <int kBytes, int r>
+struct transpose3_blend {
+  static constexpr int kWordMask = ((kBytes == 4 ? 0xC3 : 0x49) << (r * kBytes / 2)) & 0xFF;
+
+  static EIGEN_STRONG_INLINE __m128i run(__m128i a, __m128i b) {
+    return kBytes == 1 ? _mm_blendv_epi8(a, b, mask(std::make_integer_sequence<int, 16>()))
+                       : _mm_blend_epi16(a, b, kWordMask);
+  }
+#if defined(EIGEN_VECTORIZE_AVX2)
+  static EIGEN_STRONG_INLINE __m256i run(__m256i a, __m256i b) {
+    return kBytes == 1
+               ? _mm256_blendv_epi8(a, b, _mm256_broadcastsi128_si256(mask(std::make_integer_sequence<int, 16>())))
+               : _mm256_blend_epi16(a, b, kWordMask);
+  }
+#endif
+
+ private:
+  template <int... p>
+  static EIGEN_STRONG_INLINE __m128i mask(std::integer_sequence<int, p...>) {
+    return _mm_setr_epi8((p % 3 == r ? -1 : 0)...);
+  }
+};
+
+// K = 3: element i of row k is element p = (3 * i + k) % N of its chunk. As 3 and N are coprime, the elements of a row
+// differ in p, so it takes one shuffle per row, i -> p or back (11 * 3 = 1 modulo N), and blends that keep p.
+template <bool kInterleave, int kBytes, int k, int... b>
+EIGEN_STRONG_INLINE __m128i transpose3_indices(std::integer_sequence<int, b...>) {
+  constexpr int N = 16 / kBytes;
+  return _mm_setr_epi8(
+      static_cast<char>((kInterleave ? 11 * (b / kBytes + N - k) : 3 * (b / kBytes) + k) % N * kBytes + b % kBytes)...);
+}
+
+template <bool kInterleave, int kBytes, typename Vec>
+EIGEN_STRONG_INLINE void transpose3_shuffle(Vec (&v)[3]) {
+  constexpr std::make_integer_sequence<int, 16> bytes{};
+  v[0] = transpose_shuffle(v[0], transpose3_indices<kInterleave, kBytes, 0>(bytes));
+  v[1] = transpose_shuffle(v[1], transpose3_indices<kInterleave, kBytes, 1>(bytes));
+  v[2] = transpose_shuffle(v[2], transpose3_indices<kInterleave, kBytes, 2>(bytes));
+}
+
+// Element p of chunk j belongs to row (N * j + p) % 3. Collects chunk j = to from the rows, or row to from the chunks.
+template <bool kInterleave, int kBytes, int to, typename Vec>
+EIGEN_STRONG_INLINE Vec transpose3_collect(const Vec (&v)[3]) {
+  constexpr int N = 16 / kBytes;
+  constexpr int r1 = (kInterleave ? 1 + 2 * N * to : to + 2 * N) % 3;
+  constexpr int r2 = (kInterleave ? 2 + 2 * N * to : to + N) % 3;
+  return transpose3_blend<kBytes, r2>::run(transpose3_blend<kBytes, r1>::run(v[0], v[1]), v[2]);
+}
+
+template <bool kInterleave, int kBytes, typename Vec>
+EIGEN_STRONG_INLINE void transpose_chunks(Vec (&v)[3]) {
+  EIGEN_IF_CONSTEXPR (kInterleave) transpose3_shuffle<true, kBytes>(v);
+  const Vec a = transpose3_collect<kInterleave, kBytes, 0>(v), b = transpose3_collect<kInterleave, kBytes, 1>(v);
+  v[2] = transpose3_collect<kInterleave, kBytes, 2>(v);
+  v[0] = a;
+  v[1] = b;
+  EIGEN_IF_CONSTEXPR (!kInterleave) transpose3_shuffle<false, kBytes>(v);
+}
+#endif  // EIGEN_VECTORIZE_SSE4_1
+
+// K = 4: two rounds interleave. As 4 * N = 1 modulo 4 * N - 1, log2(N) rounds are the inverse.
+template <bool kInterleave, int kBytes, typename Vec>
+EIGEN_STRONG_INLINE void transpose_chunks(Vec (&v)[4]) {
+#if defined(EIGEN_VECTORIZE_SSE4_1)
+  EIGEN_IF_CONSTEXPR (!kInterleave && kBytes == 1) {
+    // One shuffle that makes the four bytes of each row in a chunk one element replaces two of the four rounds.
+    const __m128i gather = _mm_setr_epi8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+    v[0] = transpose_shuffle(v[0], gather);
+    v[1] = transpose_shuffle(v[1], gather);
+    v[2] = transpose_shuffle(v[2], gather);
+    v[3] = transpose_shuffle(v[3], gather);
+    transpose_unpack4<4>(v);
+    return;
+  }
+#endif
+  transpose_unpack4<kBytes>(v);
+  EIGEN_IF_CONSTEXPR (!kInterleave && kBytes == 2) transpose_unpack_round<2>(v);
+  EIGEN_IF_CONSTEXPR (!kInterleave && kBytes == 1) transpose_unpack4<1>(v);
+}
+
+// Register k of the packed side in memory order. Storing each lane of v by itself instead alternates between cache
+// lines; with GCC that took up to 1.7 times as long as the scalar loops.
+template <int k, int K>
+EIGEN_STRONG_INLINE Packet4i transpose_packed_register(const Packet4i (&v)[K]) {
+  return v[k];
+}
+#if defined(EIGEN_VECTORIZE_AVX2)
+template <int k, int K>
+EIGEN_STRONG_INLINE Packet8i transpose_packed_register(const Packet8i (&v)[K]) {
+  constexpr int a = 2 * k, b = 2 * k + 1;  // Chunk j is in lane j / K of v[j % K].
+  return _mm256_permute2x128_si256(v[a % K], v[b % K], (a / K) | ((2 + b / K) << 4));
+}
+#endif
+
+// Transposes one register of each of the K rows, which are stride elements apart.
+template <bool kInterleave, typename Vec, typename Scalar, std::ptrdiff_t... k>
+EIGEN_STRONG_INLINE void transpose_channels_step(const Scalar* src, Scalar* dst, std::ptrdiff_t stride,
+                                                 std::integer_sequence<std::ptrdiff_t, k...>) {
+  using RowIO = TransposePacketIO<Vec>;
+  Vec v[sizeof...(k)];
+  EIGEN_IF_CONSTEXPR (kInterleave) {
+    int unused[] = {(v[k] = RowIO::load(src + k * stride), 0)...};
+    EIGEN_UNUSED_VARIABLE(unused);
+  } else {
+    constexpr std::ptrdiff_t N = 16 / sizeof(Scalar), K = sizeof...(k);
+    int unused[] = {(TransposeUnpackIO::load(src + k * N, K * N, v[k]), 0)...};
+    EIGEN_UNUSED_VARIABLE(unused);
+  }
+  transpose_chunks<kInterleave, sizeof(Scalar)>(v);
+  EIGEN_IF_CONSTEXPR (kInterleave) {
+    constexpr std::ptrdiff_t kStep = sizeof(Vec) / sizeof(Scalar);
+    int unused[] = {(RowIO::store(dst + k * kStep, transpose_packed_register<k>(v)), 0)...};
+    EIGEN_UNUSED_VARIABLE(unused);
+  } else {
+    int unused[] = {(RowIO::store(dst + k * stride, v[k]), 0)...};
+    EIGEN_UNUSED_VARIABLE(unused);
+  }
+}
+
+// Rows of n elements, at least one register. The last step may overlap the one before it.
+template <bool kInterleave, int K, typename Vec, typename Scalar>
+EIGEN_STRONG_INLINE void transpose_channels_loop(const Scalar* src, Scalar* dst, std::ptrdiff_t stride,
+                                                 std::ptrdiff_t n) {
+  constexpr std::ptrdiff_t kStep = sizeof(Vec) / sizeof(Scalar);
+  constexpr std::ptrdiff_t kSrc = kInterleave ? 1 : K, kDst = kInterleave ? K : 1;
+  constexpr std::make_integer_sequence<std::ptrdiff_t, K> rows{};
+  n -= kStep;
+  for (std::ptrdiff_t i = 0; i < n; i += kStep) {
+    transpose_channels_step<kInterleave, Vec>(src + kSrc * i, dst + kDst * i, stride, rows);
+  }
+  transpose_channels_step<kInterleave, Vec>(src + kSrc * n, dst + kDst * n, stride, rows);
+}
+
+template <bool kInterleave, int K, typename Scalar>
+EIGEN_DONT_INLINE void transpose_channels_run(const Scalar* src, Scalar* dst, std::ptrdiff_t stride, std::ptrdiff_t n) {
+#if defined(EIGEN_VECTORIZE_AVX2)
+  constexpr std::ptrdiff_t kStep = 32 / sizeof(Scalar);
+  if (n >= kStep) {
+    transpose_channels_loop<kInterleave, K, Packet8i>(src, dst, stride, n);
+    return;
+  }
+#endif
+  transpose_channels_loop<kInterleave, K, Packet4i>(src, dst, stride, n);
+}
+
+// Interleaves K rows of n elements or deinterleaves them; returns false if the scalar loops must do it.
+template <bool kInterleave, int K, typename Scalar, std::enable_if_t<has_channel_transpose<Scalar, K>::value, int> = 0>
+EIGEN_STRONG_INLINE bool transpose_channels(const Scalar* src, std::ptrdiff_t src_row_stride, Scalar* dst,
+                                            std::ptrdiff_t dst_row_stride, std::ptrdiff_t n) {
+  constexpr std::ptrdiff_t N = 16 / sizeof(Scalar);
+  if ((kInterleave ? dst_row_stride : src_row_stride) != K || n < N) return false;
+#if defined(EIGEN_VECTORIZE_AVX512)
+  // The compilers' 512-bit loops win once a row fills two registers.
+  if (n >= 8 * N) return false;
+#endif
+  transpose_channels_run<kInterleave, K>(src, dst, kInterleave ? src_row_stride : dst_row_stride, n);
+  return true;
+}
+#endif  // EIGEN_VECTORIZE_SSE2
+
 template <typename Scalar, typename Index>
 struct Transpose2DKernel {
   static void run(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
@@ -970,11 +1186,15 @@ struct Transpose2DKernel {
         return;
       }
       if (dst_cols == 3) {
-        transpose_interleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        if (!transpose_channels<true, 3>(src, src_row_stride, dst, dst_row_stride, src_cols)) {
+          transpose_interleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        }
         return;
       }
       if (dst_cols == 4) {
-        transpose_interleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        if (!transpose_channels<true, 4>(src, src_row_stride, dst, dst_row_stride, src_cols)) {
+          transpose_interleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        }
         return;
       }
     }
@@ -984,11 +1204,15 @@ struct Transpose2DKernel {
         return;
       }
       if (src_cols == 3) {
-        transpose_deinterleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        if (!transpose_channels<false, 3>(src, src_row_stride, dst, dst_row_stride, dst_cols)) {
+          transpose_deinterleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        }
         return;
       }
       if (src_cols == 4) {
-        transpose_deinterleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        if (!transpose_channels<false, 4>(src, src_row_stride, dst, dst_row_stride, dst_cols)) {
+          transpose_deinterleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        }
         return;
       }
     }
