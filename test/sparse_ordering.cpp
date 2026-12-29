@@ -10,7 +10,9 @@
 
 #include "sparse.h"
 #include "exception_test_helpers.h"
+#include <numeric>
 #include <Eigen/OrderingMethods>
+#include <Eigen/SparseCholesky>
 
 template <typename Idx>
 void verify_is_permutation(const PermutationMatrix<Dynamic, Dynamic, Idx>& perm) {
@@ -157,6 +159,70 @@ void test_amd_selfadjoint_unsorted() {
   verify_is_permutation(perm);
 }
 
+// Eliminating the leaves first factorizes the matrix of a forest without fill-in, and the leaves are the nodes of
+// minimum degree. AMD counted the diagonal entry in the initial degree of a node but not in an updated one, so that it
+// preferred an updated inner node of true degree 2 over the remaining leaves (#3444). Node j > 0 is adjacent to node
+// parent[j] < j, or is a root if parent[j] < 0; it is stored in row and column label[j].
+template <typename Idx>
+void check_amd_of_forest(const std::vector<int>& parent, const std::vector<int>& label) {
+  using SpMat = SparseMatrix<double, ColMajor, Idx>;
+  using Perm = PermutationMatrix<Dynamic, Dynamic, Idx>;
+  const Index n = static_cast<Index>(parent.size());
+  std::vector<Triplet<double, Idx>> triplets;
+  for (std::size_t j = 0; j < parent.size(); ++j) {
+    const Idx row = Idx(label[j]);
+    triplets.emplace_back(row, row, double(n));
+    if (parent[j] < 0) continue;
+    const Idx col = Idx(label[std::size_t(parent[j])]);
+    triplets.emplace_back(row, col, -1.0);
+    triplets.emplace_back(col, row, -1.0);
+  }
+  SpMat A(n, n);
+  A.setFromTriplets(triplets.begin(), triplets.end());
+  const Index nnz_lower = (A.nonZeros() + n) / 2;
+
+  AMDOrdering<Idx> ord;
+  Perm perm[3];
+  ord(A, perm[0]);
+  ord(A.template selfadjointView<Lower>(), perm[1]);
+  ord(A.template selfadjointView<Upper>(), perm[2]);
+  for (const Perm& p : perm) {
+    verify_is_permutation(p);
+    const Perm pinv = p.inverse();
+    SpMat permuted(n, n);
+    permuted.template selfadjointView<Lower>() = A.template selfadjointView<Lower>().twistedBy(pinv);
+    SimplicialLLT<SpMat, Lower, NaturalOrdering<Idx>> llt(permuted);
+    VERIFY_IS_EQUAL(llt.info(), Success);
+    VERIFY_IS_EQUAL(llt.matrixL().nestedExpression().nonZeros(), nnz_lower);
+  }
+}
+
+void test_amd_spider_has_no_fill_in() {
+  // Three paths of two nodes joined at node 0, in all numberings, so that the result does not hinge on how ties break.
+  const std::vector<int> spider = {-1, 0, 0, 0, 1, 2, 3};
+  std::vector<int> label(spider.size());
+  std::iota(label.begin(), label.end(), 0);
+  do {
+    check_amd_of_forest<int>(spider, label);
+  } while (std::next_permutation(label.begin(), label.end()));
+}
+
+void test_amd_forest_has_no_fill_in() {
+  // Random forests, which also have isolated nodes: their column holds only the diagonal entry.
+  for (int k = 0; k < 100; ++k) {
+    const int n = internal::random<int>(1, 100);
+    std::vector<int> parent(static_cast<std::size_t>(n));
+    std::vector<int> label(parent.size());
+    std::iota(label.begin(), label.end(), 0);
+    for (int j = 0; j < n; ++j) {
+      parent[std::size_t(j)] = internal::random<int>(0, 9) == 0 ? -1 : internal::random<int>(0, j) - 1;
+      std::swap(label[std::size_t(j)], label[std::size_t(internal::random<int>(0, j))]);
+    }
+    check_amd_of_forest<int>(parent, label);
+    check_amd_of_forest<std::int64_t>(parent, label);
+  }
+}
+
 // Node 0 is adjacent to the `degree` highest-numbered nodes, every other node only to itself.
 template <typename Idx>
 PermutationMatrix<Dynamic, Dynamic, Idx> amd_of_star(Idx n, Idx degree) {
@@ -175,9 +241,15 @@ PermutationMatrix<Dynamic, Dynamic, Idx> amd_of_star(Idx n, Idx degree) {
   return perm;
 }
 
+void test_amd_dense_threshold() {
+  // A node is dense when it has more than `dense` neighbors, not counting itself; dense = 200 for n = 400.
+  VERIFY_IS_EQUAL(amd_of_star<int>(400, 200).indices()(200), 0);
+  VERIFY_IS_EQUAL(amd_of_star<int>(400, 201).indices()(399), 0);
+}
+
 void test_amd_hash_overflow() {
-  // Node 0 stays below AMD's dense threshold 10*sqrt(n) (its column also holds the diagonal), and its supervariable
-  // hash, the sum of its neighbours' indices, exceeds INT_MAX. With a signed int hash this overflowed, h % n was
+  // Node 0 stays below AMD's dense threshold 10*sqrt(n), and its supervariable hash, the sum of its neighbours'
+  // indices, exceeds INT_MAX. With a signed int hash this overflowed, h % n was
   // negative and hhead[h] was written out of bounds. The ordering does not depend on the hash values, so the int and
   // the 64-bit orderings must agree.
   const int n = 400000;
@@ -335,11 +407,14 @@ EIGEN_DECLARE_TEST(sparse_ordering) {
     CALL_SUBTEST_2(test_colamd_uncompressed<std::complex<double> >());
     CALL_SUBTEST_3(test_amd_uncompressed<double>());
     CALL_SUBTEST_3(test_amd_selfadjoint_unsorted<double>());
+    CALL_SUBTEST_3(test_amd_forest_has_no_fill_in());
     CALL_SUBTEST_4(test_colamd_mixed_index_types());
   }
+  CALL_SUBTEST_3(test_amd_spider_has_no_fill_in());
   CALL_SUBTEST_4(test_colamd_row_major_narrow_index());
   CALL_SUBTEST_4(test_pattern_offsets_overflow());
   CALL_SUBTEST_4(test_colamd_workspace_exceeds_index());
+  CALL_SUBTEST_5(test_amd_dense_threshold());
   CALL_SUBTEST_5(test_amd_hash_overflow());
   CALL_SUBTEST_5(test_amd_index_range());
   CALL_SUBTEST_6((test_colamd_size_overflow<int, int>()));

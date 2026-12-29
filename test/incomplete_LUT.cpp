@@ -195,9 +195,9 @@ void test_pattern_value_separation() {
   VERIFY(ilut.info() == Eigen::Success);
 }
 
-// AMD orders a row with more than 10 * sqrt(n) entries last, which puts all of them in the lower part of the row.
-// factorize() searched the columns left in that part for each one it eliminated, size^2 / 2 = 1.2e9 steps for this
-// row. Whether ILUT keeps or drops the entries of 1e-10, the factorization is exact to the precision checked.
+// AMD orders a row with more than 10 * sqrt(n) off-diagonal entries last, which puts all of them in the lower part of
+// the row. factorize() searched the columns left in that part for each one it eliminated, size^2 / 2 = 1.2e9 steps for
+// this row. Whether ILUT keeps or drops the entries of 1e-10, the factorization is exact to the precision checked.
 template <typename T>
 void test_long_row() {
   using Vector = Matrix<T, Dynamic, 1>;
