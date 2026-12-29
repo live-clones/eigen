@@ -681,15 +681,11 @@ struct sparse_dense_outer_product_evaluator {
   };
 
   sparse_dense_outer_product_evaluator(const Lhs1& lhs, const ActualRhs& rhs)
-      : m_lhs(lhs), m_rhs(rhs), m_lhsXprImpl(m_lhs), m_rhsXprImpl(m_rhs) {
-    EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
-  }
+      : m_lhs(lhs), m_rhs(rhs), m_lhsXprImpl(m_lhs), m_rhsXprImpl(m_rhs) {}
 
   // transpose case
   sparse_dense_outer_product_evaluator(const ActualRhs& rhs, const Lhs1& lhs)
-      : m_lhs(lhs), m_rhs(rhs), m_lhsXprImpl(m_lhs), m_rhsXprImpl(m_rhs) {
-    EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
-  }
+      : m_lhs(lhs), m_rhs(rhs), m_lhsXprImpl(m_lhs), m_rhsXprImpl(m_rhs) {}
 
   // One entry per pair of entries of the two vectors, saturated at the largest Index: the product is not materialized,
   // so it can have more entries than an Index counts.

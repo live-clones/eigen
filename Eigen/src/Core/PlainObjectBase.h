@@ -70,11 +70,8 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Index checked_matrix_size(Index 
   }
   return size;
 #else
-  if (cols > 0 && rows > NumTraits<Index>::highest() / cols) {
-    throw_std_bad_alloc();
-    return Index(0);
-  }
-  return rows * cols;
+  // GCC 5 rejects a call to a non-constexpr function in the body of an if, but accepts it in an operand of ?:.
+  return cols > 0 && rows > NumTraits<Index>::highest() / cols ? (throw_std_bad_alloc(), Index(0)) : rows * cols;
 #endif
 }
 

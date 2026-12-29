@@ -2021,13 +2021,16 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
   // template instantiation of this generic lambda as a separate function,
   // adding call overhead that causes 10-17 % regressions in LLT/TRSM
   // for small-to-medium matrix sizes.
-  auto micro_panel = [&](auto mrp_tag, auto nrc_tag, auto& local_traits, Index i, Index j2) EIGEN_LAMBDA_ALWAYS_INLINE {
+  // GCC 5 to 7 crash on [&] here. MSVC rejects pk unless it is captured, so pass gebp_depth_unroll_factor instead.
+  auto micro_panel = [&res, &blockA, &blockB, &alpha, &depth, &strideA, &strideB, &offsetA, &offsetB,
+                      &prefetch_res_offset, &peeled_kc, &overwrite](auto mrp_tag, auto nrc_tag, auto& local_traits,
+                                                                    Index i, Index j2) EIGEN_LAMBDA_ALWAYS_INLINE {
     constexpr int MrP = decltype(mrp_tag)::value;
     constexpr int NrC = decltype(nrc_tag)::value;
     using LTraits = std::remove_reference_t<decltype(local_traits)>;
     gebp_micro_panel_impl<MrP, NrC, LTraits, LhsScalar, RhsScalar, ResScalar, Index, DataMapper, LinearMapper,
                           LhsPacket>(local_traits, res, blockA, blockB, alpha, i, j2, depth, strideA, strideB, offsetA,
-                                     offsetB, prefetch_res_offset, peeled_kc, pk, overwrite);
+                                     offsetB, prefetch_res_offset, peeled_kc, gebp_depth_unroll_factor, overwrite);
   };
 
   // Budget (in bytes) for co-residency of the RHS block and a strip of the
