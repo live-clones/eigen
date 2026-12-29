@@ -132,10 +132,13 @@ namespace internal {
 // Selects a loop over the copies of a replicated fixed-size vector, which saves computing index % size for each
 // coefficient. It pays only if the ordinary assignment is not unrolled, a copy has more than two coefficients, and
 // the destination has direct access (so per-copy blocks do not copy an index vector or proxy state on each iteration).
+// An argument without direct access is first evaluated into a fixed-size object, which must fit on the stack.
 template <typename Dst, typename Src, typename Functor>
 struct assign_copy_by_copy
     : bool_constant<Dst::IsVectorAtCompileTime && has_direct_access<Dst>::value &&
                     (Src::NestedExpression::SizeAtCompileTime > 2) &&
+                    (has_direct_access<typename evaluator<Src>::ArgTypeNestedCleaned>::value ||
+                     gemm_product_workspace<typename Src::NestedExpression>::Fits) &&
                     copy_using_evaluator_traits<evaluator<Dst>, evaluator<Src>, Functor>::Unrolling == NoUnrolling> {};
 
 template <typename Dst, typename ArgType, int RowFactor, int ColFactor, typename Functor>

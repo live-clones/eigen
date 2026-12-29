@@ -405,6 +405,23 @@ void replicate_fixed_vector_expressions() {
   for (int i = 0; i < 12; ++i) VERIFY_IS_EQUAL(reversed(11 - i), tile(i % 3));
 }
 
+// A tile without direct access can be too large for a copy on the stack, while a tile with direct access needs none.
+template <typename Scalar>
+void replicate_large_fixed_vector() {
+#if EIGEN_STACK_ALLOCATION_LIMIT
+  constexpr int Size = int(EIGEN_STACK_ALLOCATION_LIMIT / sizeof(Scalar)) + 1;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using Tile = Map<const Matrix<Scalar, Size, 1>>;
+  STATIC_CHECK((assigns_copy_by_copy<Vec, Tile, Dynamic, 1>()));
+  const Vec v = Vec::Random(Size);
+  const Tile tile(v.data());
+  const Vec copies = tile.replicate(2, 1);
+  verify_replicated(copies, v);
+  const Vec reversed = tile.reverse().replicate(2, 1);
+  verify_replicated(reversed, v.reverse());
+#endif
+}
+
 // Assigns copies of a vector of fixed size to vectors of run-time and of fixed size.
 template <typename Scalar, int Size>
 void replicate_fixed_vector() {
@@ -550,6 +567,7 @@ EIGEN_DECLARE_TEST(array_replicate) {
   CALL_SUBTEST_9(check_replicate_assignment_selection<std::complex<float>>());
   CALL_SUBTEST_9(replicate_fixed_vector_expressions<float>());
   CALL_SUBTEST_9(replicate_fixed_vector_expressions<double>());
+  CALL_SUBTEST_9(replicate_large_fixed_vector<float>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(replicate(Matrix<float, 1, 1>()));
     CALL_SUBTEST_2(replicate(Vector2f()));
