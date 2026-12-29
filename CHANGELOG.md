@@ -130,6 +130,7 @@ Deprecations:
 - The `Transform` conversions from and to Qt's `QMatrix` and `QTransform`, which `EIGEN_QT_SUPPORT` enables, in favor of copying the coefficients explicitly [!3413]
 
 Other changes:
+- The documentation now says that the indices of an indexed view that is written to, such as `y(idx) = b` or `y(idx) += b`, must be distinct, so that kernels can write in parallel. Otherwise the result is undefined, and Eigen does not check it. To add several values to one coefficient, write a loop. Reading through repeated indices stays valid [#3445]
 - `?syr2k` and `?her2k` in Eigen's BLAS library compute only the referenced triangle, without n-by-n temporaries, about twice as fast; unit-stride `?rot`, `csrot` and `zdrot` are vectorized [!3505]
 - CI tests Eigen's BLAS library against netlib's: the reference test drivers, refreshed to Reference-LAPACK 3.12.1, and `blas_reference` (`EIGEN_TEST_BLAS_REFERENCE`), which compares every routine with netlib's reference BLAS. `ctest -L blas` runs the BLAS tests [!3505]
 - The top-level `unsupported/` directory was renamed to `contrib/`. Existing

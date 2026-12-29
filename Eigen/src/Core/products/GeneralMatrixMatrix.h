@@ -1172,8 +1172,7 @@ struct gemm_product_impl<Lhs, Rhs, true>
   // instantiation.
 
   // The kernels write through a destination's data(), so without direct access they compute the product in a plain
-  // object. It is then assigned or added once, since dst can repeat an index: "=" keeps the last coefficient there, and
-  // "+=" every contribution. Never inlined: a stack buffer lives until the enclosing function returns.
+  // object, which is then assigned or added. Never inlined: a stack buffer lives until the enclosing function returns.
   template <typename Dest, std::enable_if_t<!has_direct_access<Dest>::value, bool> = true>
   static EIGEN_DONT_INLINE void scaleAndAddOrEvalTo(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha,
                                                     bool overwrite) {

@@ -179,6 +179,9 @@ ConstVectorIndexedViewType<Indices> operator()(const IndexType (&indices)[Size])
  * Otherwise a more general IndexedView<Derived,RowIndices',ColIndices'> object will be returned, after conversion of
  * the inputs to more suitable types \c RowIndices' and \c ColIndices'.
  *
+ * An index can repeat if the returned expression is only read. If it is written to, the row indices must be distinct,
+ * and so must the column indices. Otherwise the result is undefined, and Eigen does not check it.
+ *
  * For 1D vectors and arrays, it is better to use the operator()(const Indices&) overload, which behaves the same way
  * but takes a single parameter.
  *

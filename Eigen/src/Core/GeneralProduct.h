@@ -571,8 +571,6 @@ EIGEN_DONT_INLINE void gemv_run_buffered_dest(std::true_type, Index rows, Index 
   using ActualDest = std::conditional_t<Dest::IsVectorAtCompileTime, Dest, typename Dest::ColXpr>;
   plain_copy_buffer<ActualDest> static_dest;
   ei_declare_aligned_stack_constructed_variable(ResScalar, tempDestPtr, dest.size(), static_dest.data());
-  // dest can map several coefficients to one address (a repeated index, a zero inner stride). Adding a separate product
-  // keeps every contribution there; accumulating into a copy of dest would keep only the last one.
   gemv_mapped_destination<ResScalar> product = gemv_construct_mapped_destination(dest, tempDestPtr);
   product.setZero();
   Gemv::run(rows, cols, lhs_mapper, rhs_mapper, tempDestPtr, 1, alpha);

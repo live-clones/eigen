@@ -221,6 +221,14 @@ or expressions:
 
 When passing an object with a compile-time size such as `Array4i`, `std::array<int,N>`, or a static array, then the returned expression also exhibit compile-time dimensions.
 
+An index can repeat in an expression that is only read: `A(all, {0, 0, 1})` contains the first column of `A` twice.
+The indices of an expression that is written to must be distinct. Otherwise, the result is undefined, for `=` as well as for `+=` and the other compound assignments.
+Eigen does not check this.
+To add several values to the same coefficient, write a loop:
+\code
+for (Index i = 0; i < b.size(); ++i) y(idx[i]) += b(i);  // not y(idx) += b
+\endcode
+
 \section TutorialSlicingCustomArray Custom index list
 
 More generally, `operator()` can accept as inputs any object \c ind of type \c T compatible with:

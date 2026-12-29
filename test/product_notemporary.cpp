@@ -506,7 +506,7 @@ void gemv_dynamic_unit_stride_notemporary() {
     Vec dst_rev_small = Vec::Constant(small, sentinel);
     Vec dst_idx_small = Vec::Constant(small, sentinel);
     RowVec dst_row_rev_small = RowVec::Constant(small, sentinel);
-    const std::vector<Index> idx_small = {0, 2, 0, 1, 2, 2, 0, 1};
+    const std::vector<Index> idx_small = {6, 2, 0, 5, 7, 1, 3, 4};
     bool small_on_stack = false;
 #if defined(EIGEN_ALLOCA) && !defined(EIGEN_NO_ALLOCA)
     small_on_stack = std::size_t(small) * sizeof(Scalar) <= std::size_t(EIGEN_STACK_ALLOCATION_LIMIT);
@@ -526,10 +526,7 @@ void gemv_dynamic_unit_stride_notemporary() {
     if (small_on_stack) internal::set_is_malloc_allowed(true);
     VERIFY_IS_APPROX(dst_rev_small.reverse(), expected_small);
     VERIFY_IS_APPROX(dst_row_rev_small.reverse(), expected_row_small);
-    Vec expected_idx_small(3);
-    expected_idx_small << expected_small(6), expected_small(7), expected_small(5);
-    VERIFY_IS_APPROX(dst_idx_small.head(3), expected_idx_small);
-    for (Index i = 3; i < small; ++i) VERIFY_IS_EQUAL(dst_idx_small(i), sentinel);
+    for (Index i = 0; i < small; ++i) VERIFY_IS_APPROX(dst_idx_small(idx_small[std::size_t(i)]), expected_small(i));
 
     // 2D RowMajor cols == 1 destination (Bug 1166): unit outer stride is direct, stride 2 or block buffers.
     ColMat A_col1 = ColMat::Random(large, 1);
@@ -627,17 +624,16 @@ void gemv_dynamic_unit_stride_notemporary() {
   gemv_complex_by_real_notemporary<Scalar>(internal::bool_constant<NumTraits<Scalar>::IsComplex>(), large, small);
 }
 
-// A destination can map several coefficients to one address, through a repeated index or a zero inner stride. An
-// accumulation keeps every contribution to that address, as it does without noalias(); an assignment to a repeated
-// index keeps the last one. All values are small integers, so the results are exact.
+// Products into scattered coefficients of y, which has no direct access. Coefficients that are not indexed must keep
+// their value. All values are small integers, so the results are exact.
 template <typename Scalar, int StorageOrder>
-void gemv_repeated_destination_coefficients(const Scalar& alpha) {
+void gemv_indexed_destination(const Scalar& alpha) {
   using RealScalar = typename NumTraits<Scalar>::Real;
   using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   using RealVec = Matrix<RealScalar, Dynamic, 1>;
 
-  const std::vector<Index> idx{0, 2, 0, 1, 2, 2, 0, 1, 0};
+  const std::vector<Index> idx{0, 2, 10, 1, 7, 12, 4, 9, 6};
   const Index rows = static_cast<Index>(idx.size());
   const Index cols_list[] = {1, 5};
   for (Index cols : cols_list) {
@@ -646,19 +642,20 @@ void gemv_repeated_destination_coefficients(const Scalar& alpha) {
     const RealVec xr =
         RealVec::NullaryExpr(cols, [](Index j) { return static_cast<RealScalar>(j % 2 == 0 ? j + 2 : -j); });
     const Vec& x = xr.template cast<Scalar>();
-    const Vec y0 = Vec::Constant(3, Scalar(100));
+    const Vec y0 = Vec::Constant(13, Scalar(100));
     const Vec b = Vec::NullaryExpr(rows, [](Index i) { return Scalar(static_cast<RealScalar>(2 * i - 5)); });
-    Vec sum = Vec::Zero(3), last = Vec::Zero(3), last_add = Vec::Zero(3), last_sub = Vec::Zero(3);
+    Vec y_add = y0, y_sub = y0, y_set = y0, y_set_twice = y0, y_set_sum = y0, y_set_diff = y0;
     for (Index i = 0; i < rows; ++i) {
+      const Index k = idx[std::size_t(i)];
       Scalar p(0);
       for (Index j = 0; j < cols; ++j) p += A(i, j) * x(j);
-      sum(idx[std::size_t(i)]) += p;
-      last(idx[std::size_t(i)]) = p;
-      last_add(idx[std::size_t(i)]) = b(i) + p;
-      last_sub(idx[std::size_t(i)]) = b(i) - alpha * p;
+      y_add(k) += p;
+      y_sub(k) -= alpha * p;
+      y_set(k) = p;
+      y_set_twice(k) = p + p;
+      y_set_sum(k) = b(i) + p;
+      y_set_diff(k) = b(i) - alpha * p;
     }
-    const Vec y_add = y0 + sum;
-    const Vec y_sub = y0 - alpha * sum;
 
     Vec y = y0;
     y(idx).noalias() += A * x;
@@ -674,19 +671,19 @@ void gemv_repeated_destination_coefficients(const Scalar& alpha) {
     VERIFY_IS_CWISE_EQUAL(y, y_add);
     y = y0;
     y(idx).noalias() = A * x;
-    VERIFY_IS_CWISE_EQUAL(y, last);
+    VERIFY_IS_CWISE_EQUAL(y, y_set);
     y = y0;
     y(idx).noalias() = (A + A) * x;
-    VERIFY_IS_CWISE_EQUAL(y, last + last);
+    VERIFY_IS_CWISE_EQUAL(y, y_set_twice);
     y = y0;
     y(idx).noalias() = b + A * x;
-    VERIFY_IS_CWISE_EQUAL(y, last_add);
+    VERIFY_IS_CWISE_EQUAL(y, y_set_sum);
     y = y0;
     y(idx).noalias() = b - alpha * A * x;
-    VERIFY_IS_CWISE_EQUAL(y, last_sub);
+    VERIFY_IS_CWISE_EQUAL(y, y_set_diff);
     y = y0;
     y(idx).transpose().noalias() = b.transpose() + x.transpose() * A.transpose();
-    VERIFY_IS_CWISE_EQUAL(y, last_add);
+    VERIFY_IS_CWISE_EQUAL(y, y_set_sum);
 
     // An Array destination does not accept a matrix expression through its operators.
     Array<Scalar, Dynamic, 1> a = y0.array();
@@ -695,51 +692,43 @@ void gemv_repeated_destination_coefficients(const Scalar& alpha) {
     VERIFY_IS_CWISE_EQUAL(a.matrix(), y_add);
     a = y0.array();
     internal::call_assignment_no_alias(a_idx, A * x);
-    VERIFY_IS_CWISE_EQUAL(a.matrix(), last);
-
-    Scalar v = y0(0);
-    Map<Vec, 0, InnerStride<>> v_repeated(&v, rows, InnerStride<>(0));
-    v_repeated.noalias() += A * x;
-    VERIFY_IS_EQUAL(v, y0(0) + sum.sum());
-    v = y0(0);
-    v_repeated.noalias() -= alpha * A * xr;
-    VERIFY_IS_EQUAL(v, y0(0) - alpha * sum.sum());
+    VERIFY_IS_CWISE_EQUAL(a.matrix(), y_set);
   }
 }
 
 // The same for matrix products, with sizes above the threshold of the coefficient-based path. With cols == 1, the
 // result is a vector at run time only.
 template <typename Scalar, int StorageOrder>
-void gemm_repeated_destination_coefficients(Index cols) {
+void gemm_indexed_destination(Index cols) {
   using RealScalar = typename NumTraits<Scalar>::Real;
   using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
-  const Index size = 24, rows = 5;
+  const Index size = 24, rows = 29;
   const auto value = [](Index i, Index j) { return Scalar(static_cast<RealScalar>((3 * i + 5 * j) % 7)); };
   const Mat A = Mat::NullaryExpr(size, size, value), B = Mat::NullaryExpr(size, cols, value);
   const Mat C = Mat::NullaryExpr(size, cols, value), product = A.lazyProduct(B);
   const Mat y0 = Mat::Constant(rows, cols, Scalar(100));
   std::vector<Index> idx;
-  Mat sum = Mat::Zero(rows, cols), last(rows, cols), last_sub(rows, cols);
+  Mat y_add = y0, y_set = y0, y_set_diff = y0;
   for (Index i = 0; i < size; ++i) {
-    const Index row = i % rows;
+    const Index row = (7 * i) % rows;
     idx.push_back(row);
-    sum.row(row) += product.row(i);
-    last.row(row) = product.row(i);
-    last_sub.row(row) = C.row(i) - product.row(i);
+    y_add.row(row) += product.row(i);
+    y_set.row(row) = product.row(i);
+    y_set_diff.row(row) = C.row(i) - product.row(i);
   }
   Mat y = y0, z = y0.transpose();
   y(idx, placeholders::all).noalias() += A * B;
-  VERIFY_IS_CWISE_EQUAL(y, y0 + sum);
+  VERIFY_IS_CWISE_EQUAL(y, y_add);
   y(idx, placeholders::all).noalias() -= A * B;
   VERIFY_IS_CWISE_EQUAL(y, y0);
   y(idx, placeholders::all).noalias() = A * B;
-  VERIFY_IS_CWISE_EQUAL(y, last);
+  VERIFY_IS_CWISE_EQUAL(y, y_set);
   y(idx, placeholders::all).noalias() = C - A * B;
-  VERIFY_IS_CWISE_EQUAL(y, last_sub);
+  VERIFY_IS_CWISE_EQUAL(y, y_set_diff);
   z(placeholders::all, idx).noalias() += B.transpose() * A.transpose();
-  VERIFY_IS_CWISE_EQUAL(z, (y0 + sum).transpose());
+  VERIFY_IS_CWISE_EQUAL(z, y_add.transpose());
   z(placeholders::all, idx).noalias() = B.transpose() * A.transpose();
-  VERIFY_IS_CWISE_EQUAL(z, last.transpose());
+  VERIFY_IS_CWISE_EQUAL(z, y_set.transpose());
 }
 
 EIGEN_DECLARE_TEST(product_notemporary) {
@@ -749,20 +738,18 @@ EIGEN_DECLARE_TEST(product_notemporary) {
   CALL_SUBTEST_6(gemv_dynamic_unit_stride_notemporary<double>());
   CALL_SUBTEST_7(gemv_dynamic_unit_stride_notemporary<std::complex<float>>());
   CALL_SUBTEST_8(gemv_dynamic_unit_stride_notemporary<std::complex<double>>());
-  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<int, ColMajor>(3)));
-  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<float, RowMajor>(3.0f)));
-  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<double, ColMajor>(3.0)));
-  CALL_SUBTEST_9((gemv_repeated_destination_coefficients<double, RowMajor>(3.0)));
-  CALL_SUBTEST_9(
-      (gemv_repeated_destination_coefficients<std::complex<float>, ColMajor>(std::complex<float>(2.0f, 3.0f))));
-  CALL_SUBTEST_9(
-      (gemv_repeated_destination_coefficients<std::complex<double>, RowMajor>(std::complex<double>(2.0, 3.0))));
-  CALL_SUBTEST_9((gemm_repeated_destination_coefficients<double, ColMajor>(1)));
-  CALL_SUBTEST_9((gemm_repeated_destination_coefficients<double, RowMajor>(1)));
-  CALL_SUBTEST_9((gemm_repeated_destination_coefficients<std::complex<float>, ColMajor>(1)));
-  CALL_SUBTEST_9((gemm_repeated_destination_coefficients<double, ColMajor>(20)));
-  CALL_SUBTEST_9((gemm_repeated_destination_coefficients<double, RowMajor>(20)));
-  CALL_SUBTEST_9((gemm_repeated_destination_coefficients<std::complex<float>, ColMajor>(20)));
+  CALL_SUBTEST_9((gemv_indexed_destination<int, ColMajor>(3)));
+  CALL_SUBTEST_9((gemv_indexed_destination<float, RowMajor>(3.0f)));
+  CALL_SUBTEST_9((gemv_indexed_destination<double, ColMajor>(3.0)));
+  CALL_SUBTEST_9((gemv_indexed_destination<double, RowMajor>(3.0)));
+  CALL_SUBTEST_9((gemv_indexed_destination<std::complex<float>, ColMajor>(std::complex<float>(2.0f, 3.0f))));
+  CALL_SUBTEST_9((gemv_indexed_destination<std::complex<double>, RowMajor>(std::complex<double>(2.0, 3.0))));
+  CALL_SUBTEST_9((gemm_indexed_destination<double, ColMajor>(1)));
+  CALL_SUBTEST_9((gemm_indexed_destination<double, RowMajor>(1)));
+  CALL_SUBTEST_9((gemm_indexed_destination<std::complex<float>, ColMajor>(1)));
+  CALL_SUBTEST_9((gemm_indexed_destination<double, ColMajor>(20)));
+  CALL_SUBTEST_9((gemm_indexed_destination<double, RowMajor>(20)));
+  CALL_SUBTEST_9((gemm_indexed_destination<std::complex<float>, ColMajor>(20)));
 
   int s;
   for (int i = 0; i < g_repeat; i++) {

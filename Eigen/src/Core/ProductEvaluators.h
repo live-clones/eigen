@@ -297,34 +297,9 @@ template <typename DstXprType, typename OtherXpr, typename ProductType, typename
 struct assignment_from_xpr_op_product {
   template <typename SrcXprType, typename InitialFunc>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(DstXprType& dst, const SrcXprType& src,
-                                                        const InitialFunc& func) {
-    run(dst, src, func, std::true_type());
-  }
-
-  template <typename SrcXprType, typename T1, typename T2>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(DstXprType& dst, const SrcXprType& src,
-                                                        const assign_op<T1, T2>& func) {
-    run(dst, src, func, bool_constant<has_direct_access<DstXprType>::value>());
-  }
-
- private:
-  template <typename SrcXprType, typename InitialFunc>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(DstXprType& dst, const SrcXprType& src,
-                                                        const InitialFunc& /*func*/, std::true_type) {
+                                                        const InitialFunc& /*func*/) {
     call_assignment_no_alias(dst, src.lhs(), Func1());
     call_assignment_no_alias(dst, src.rhs(), Func2());
-  }
-
-  // Accumulating the product into dst would sum the contributions to a repeated index, where an assignment keeps the
-  // last one. Never inlined: a stack buffer lives until the enclosing function returns.
-  template <typename SrcXprType, typename InitialFunc>
-  static EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void run(DstXprType& dst, const SrcXprType& src, const InitialFunc& func,
-                                                      std::false_type) {
-    plain_copy_buffer<DstXprType> static_plain;
-    ei_declare_aligned_stack_constructed_variable(typename DstXprType::Scalar, buffer, dst.size(), static_plain.data());
-    Map<typename DstXprType::PlainObject> plain(buffer, dst.rows(), dst.cols());
-    call_assignment_no_alias(plain, src, func);
-    call_assignment_no_alias(dst, plain);
   }
 };
 
@@ -608,7 +583,7 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
 
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
-    evalTo(dst, lhs, rhs, bool_constant<has_direct_access<Dest>::value>(), OverwritesDest<Dest>());
+    evalTo(dst, lhs, rhs, OverwritesDest<Dest>());
   }
 
   template <typename Dest>
@@ -619,43 +594,19 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
 
  private:
   template <typename Dest>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type,
-                                                           std::false_type) {
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::false_type) {
     dst.setZero();
     scaleAndAddTo(dst, lhs, rhs, Scalar(1));
   }
 
   template <typename Dest>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type,
-                                                           std::true_type) {
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type) {
     // The pass over dst that this saves pays for a call from about 40 packets of rows, and not next to many columns.
     if (lhs.rows() < 64 * packet_traits<Scalar>::size || lhs.cols() > 16)
-      return evalTo(dst, lhs, rhs, std::true_type(), std::false_type());
+      return evalTo(dst, lhs, rhs, std::false_type());
     LhsNested actual_lhs(lhs);
     RhsNested actual_rhs(rhs);
     gemv_dense_selector<OnTheRight, ColMajor, true>::run(actual_lhs, actual_rhs, dst, Scalar(1), std::true_type());
-  }
-
-  // Zeroing dst and adding the product would sum the contributions to a repeated index, where an assignment keeps the
-  // last one. Never inlined: a stack buffer lives until the enclosing function returns.
-  template <typename Dest>
-  static EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::false_type,
-                                                         std::false_type) {
-    if (dst.size() == 0) return;
-    if (lhs.cols() == 0) {
-      dst.setZero();
-      return;
-    }
-    using Plain = typename Product<Lhs, Rhs>::PlainObject;
-    constexpr int MaxSize = min_size_prefer_fixed(
-        int(Plain::MaxSizeAtCompileTime), OnRight ? int(Dest::MaxRowsAtCompileTime) : int(Dest::MaxColsAtCompileTime));
-    // A dynamic size, since MaxSize can be less than the fixed size of one side.
-    plain_copy_buffer<Matrix<Scalar, Dynamic, 1, 0, MaxSize, 1>> static_product;
-    ei_declare_aligned_stack_constructed_variable(Scalar, buffer, dst.size(), static_product.data());
-    gemv_construct_mapped_destination(dst, buffer).setZero();
-    Map<Plain> product(buffer, dst.rows(), dst.cols());
-    scaleAndAddTo(product, lhs, rhs, Scalar(1));
-    call_assignment_no_alias(dst, product);
   }
 
   template <typename Dest>
