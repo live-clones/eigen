@@ -309,8 +309,9 @@ static void test_parallel_for_on_worker_with_full_queue(int depth) {
   std::atomic<int> visits[kNumTasks]{};
   std::atomic<Index> first(-1);
   Barrier barrier(1);
+  std::function<void(int)> run_at_depth;  // Declared before the pool, whose worker can still be inside it after Wait().
   ThreadPool tp(1);
-  std::function<void(int)> run_at_depth = [&](int d) {
+  run_at_depth = [&](int d) {
     if (d > 0) {
       tp.Schedule([&, d]() { run_at_depth(d - 1); });
       return;
@@ -357,8 +358,6 @@ static void test_waiter_helps_inside_claimed_half(Index size, Index heavy_start)
             heavy_threads.insert(std::this_thread::get_id());
           }
           heavy_started = true;
-          // A bounded wait: a claimer past kMaxOutstandingForks offers only at the forks it makes once a thread
-          // waits for it, hence after this iteration.
           wait_until(std::chrono::milliseconds(50), [&]() {
             std::lock_guard<std::mutex> lock(mutex);
             return heavy_threads.size() >= 2;
@@ -396,6 +395,38 @@ static void test_waiter_helps_outside_claimed_half() {
   VERIFY_IS_EQUAL(max_heavy.load(), 3);
 }
 
+// Three workers and [0, 1024), which splits at 576, 828 and 938. Iteration 0 waits until 938 has started, and both 576
+// and 938 until one after 938 has, so three threads run [0, 576), [576, 828) and [828, 1024). The third forks 109 times
+// in [828, 938), more than the offers it may leave in its queue. When it is at 938, the first waits for the second, and
+// no thread for the third: the first must find an offer that the third made before anyone waited.
+static void test_waiter_helps_worker_past_queue_limit() {
+  std::atomic<bool> heavy_started(false), helped(false), helped_in_time(false);
+  auto wait_for = [](const std::atomic<bool>& flag) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!flag && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    return flag.load();
+  };
+  ThreadPool tp(3);
+  ForkJoinScheduler::ParallelFor(
+      0, 1024, /*granularity=*/1,
+      [&](Index i, Index j) {
+        for (Index k = i; k < j; ++k) {
+          if (k == 0) {
+            wait_for(heavy_started);
+          } else if (k == 576) {
+            wait_for(helped);
+          } else if (k == 938) {
+            heavy_started = true;
+            helped_in_time = wait_for(helped);
+          } else if (k > 938) {
+            helped = true;
+          }
+        }
+      },
+      &tp);
+  VERIFY(helped_in_time.load());
+}
+
 EIGEN_DECLARE_TEST(fork_join) {
   // A granularity below 1 is treated as 1.
   CALL_SUBTEST(test_parallel_for(0));
@@ -417,6 +448,7 @@ EIGEN_DECLARE_TEST(fork_join) {
   // it reaches the heavy part, which is more than the offers it may leave in its queue.
   CALL_SUBTEST(test_waiter_helps_inside_claimed_half(512, 414));
   CALL_SUBTEST(test_waiter_helps_outside_claimed_half());
+  CALL_SUBTEST(test_waiter_helps_worker_past_queue_limit());
   // In-place runs nest at most 128 deep on a thread.
   for (int depth : {0, 100, 126, 127, 128}) CALL_SUBTEST(test_parallel_for_on_worker_with_full_queue(depth));
 }

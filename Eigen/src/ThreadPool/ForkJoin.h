@@ -127,8 +127,9 @@ class ForkJoinScheduler {
   // start(F) < claim(S) < start(F'), so such waits cannot form a cycle.
   //
   // A worker whose queue holds kMaxOutstandingForks offers that have not started schedules no more, so no-op
-  // offers cannot fill the queue and make later Schedule() calls run in place. It then runs both halves itself, unless
-  // a thread is waiting for a half that it runs: that thread finds the offer on the worker's stack, without a task. A
+  // offers cannot fill the queue and make later Schedule() calls run in place. It then makes an offer on its stack
+  // only, and only if other workers exist and it finds fewer than kMinOpenOffers unclaimed offers of the loop there.
+  // Any thread of the loop can find those whenever it waits. The worker runs both halves of other forks itself. A
   // scheduled task can outlive this call in a queue, so it names a pool-owned record and a generation, and touches this
   // frame only after winning the claim.
   template <typename LeftType, typename RightType, typename ThreadPoolEnv>
@@ -137,7 +138,7 @@ class ForkJoinScheduler {
     using Pool = ThreadPoolTempl<ThreadPoolEnv>;
     typename Pool::ForkStack* stack = nullptr;
     bool schedule = false;
-    typename Pool::ForkRecord* record = thread_pool->EnterFork(&stack, &schedule);
+    typename Pool::ForkRecord* record = thread_pool->EnterFork(&stack, loop, &schedule);
     if (record == nullptr) {
       // EnterFork() lists the cases. A non-worker gets here only when a full queue ran the enclosing task in place.
       std::forward<LeftType>(left_thunk)();
@@ -167,9 +168,7 @@ class ForkJoinScheduler {
                                               std::memory_order_relaxed)) {
       std::forward<RightType>(right_thunk)();
     } else {
-      typename Pool::ForkStack* watched = nullptr;
       for (int spins = 0; !right.done.load(std::memory_order_acquire);) {
-        if (watched == nullptr) watched = Pool::WatchClaimer(record);
         typename Pool::ForkRecord* offer = Pool::ClaimOfferInside(record, right.done);
         // Scanning every worker's stack costs their forks cache misses, so do it only when the wait is not short.
         if (offer == nullptr && spins == kSpinsBeforeYield) offer = thread_pool->ClaimOfferOfLoop(stack, loop);
@@ -182,7 +181,6 @@ class ForkJoinScheduler {
           EIGEN_THREAD_YIELD();
         }
       }
-      if (watched != nullptr) Pool::UnwatchClaimer(watched);
     }
     thread_pool->ExitFork(stack);
   }

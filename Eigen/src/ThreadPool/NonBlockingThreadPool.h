@@ -525,27 +525,61 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     }
     ThreadPoolTempl* pool = nullptr;
     ForkRecord records[kMaxDepth];
-    // Records in use. Written only by the owner, which also writes `outstanding` at every fork. The alignment puts
-    // both, and `watchers`, on a cache line apart from `pool` and the records, which other threads read, and from the
+    // Records in use. Written only by the owner, which also writes `outstanding` when it schedules an offer. The
+    // alignment puts both on a cache line apart from `pool` and the records, which other threads read, and from the
     // next worker's stack.
     EIGEN_ALIGN_TO_AVOID_FALSE_SHARING std::atomic<size_t> depth{0};
     // Offers scheduled from this worker whose task has not started yet, claimed or not. A worker that forks faster
     // than it pops leaves claimed offers in its own queue as no-ops. Unbounded, they fill the queue, and every later
     // Schedule() from the worker, a user's included, then runs its task in place.
     std::atomic<int> outstanding{0};
-    // Threads that wait for a right half this worker claimed, and scan this stack for offers meanwhile.
-    std::atomic<int> watchers{0};
+    // The newest and the oldest of the offers that the last scan in HasOpenOffers() counted, used by the owner only.
+    // `newest_open` is kMaxDepth before the first scan and after one that found too few.
+    size_t newest_open = kMaxDepth;
+    size_t oldest_open = 0;
   };
 
-  // Bound on ForkStack::outstanding, well below the queue capacity. See EnterFork() for a fork past it.
+  // Bound on ForkStack::outstanding, well below the queue capacity. A fork past it makes at most a stack-only offer.
   static constexpr int kMaxOutstandingForks = 64;
+  // Past that bound, a worker makes no new offer while its stack holds this many unclaimed ones of the same loop: they
+  // are older, so larger, and a thread that claims one makes offers of its own inside it. A larger half can hold less
+  // work, though, and one that is not offered stays hidden until the worker reaches it. So with a lower value, threads
+  // wait longer for a few slow iterations; with a higher one, loops of nearly empty iterations get slower.
+  static constexpr int kMinOpenOffers = 4;
+
+  // Whether the `depth` records in use on the calling worker's stack `st` hold kMinOpenOffers unclaimed offers of the
+  // innermost loop, `loop`. Those of a loop around it lie below and do not count: a thread waiting in `loop` does not
+  // take them. A scan on every fork slows down loops of nearly empty iterations, and the offers that the last scan
+  // counted are mostly still there, so this scans again only if the newest or the oldest of them is gone. It does not
+  // notice claims between those two, and can return true with only two offers left, but waiting threads mostly take the
+  // oldest first.
+  static bool HasOpenOffers(ForkStack* st, size_t depth, const void* loop) {
+    auto is_unclaimed = [st](size_t d) { return (st->records[d].state.load(std::memory_order_relaxed) & 1) == 0; };
+    auto is_in_loop = [st, loop](size_t d) { return st->records[d].loop.load(std::memory_order_relaxed) == loop; };
+    auto is_open = [&](size_t d) { return is_unclaimed(d) && is_in_loop(d); };
+    if (st->newest_open < depth && is_open(st->newest_open) && is_open(st->oldest_open)) return true;
+    st->newest_open = ForkStack::kMaxDepth;
+    size_t newest = 0;
+    int open = 0;
+    for (size_t d = depth; d > 0 && is_in_loop(d - 1); --d) {
+      if (!is_unclaimed(d - 1)) continue;
+      if (++open == 1) newest = d - 1;
+      if (open == kMinOpenOffers) {
+        st->newest_open = newest;
+        st->oldest_open = d - 1;
+        return true;
+      }
+    }
+    return false;
+  }
 
   // Returns the next free record of the calling worker's stack, or null if the caller should not offer the right half
-  // of a fork: it is not a worker of this pool, its stack is full, or it already has kMaxOutstandingForks offers that
-  // have not started and no thread is scanning its stack. Each non-null result must be paired with ExitFork() on the
-  // same thread. If `*schedule` is true, it must also be paired with one task that calls StartForkTask() when it
-  // starts. Otherwise the offer stays on the stack, where only the threads scanning it find it.
-  ForkRecord* EnterFork(ForkStack** stack, bool* schedule) {
+  // of a fork of `loop`. That is so if the caller is not a worker of this pool, if its stack is full, or if it has
+  // kMaxOutstandingForks offers that have not started and an offer on the stack only is of no use: HasOpenOffers() is
+  // true, or the pool has no other worker to claim it. Each non-null result must be paired with ExitFork() on the same
+  // thread. If `*schedule` is true, it must also be paired with one task that calls StartForkTask() when it starts.
+  // Otherwise the offer stays on the stack, where only waiting threads find it.
+  ForkRecord* EnterFork(ForkStack** stack, const void* loop, bool* schedule) {
     PerThread* pt = GetPerThread();
     if (pt->pool != this) return nullptr;
     ForkStack* st = &fork_stacks_[static_cast<std::size_t>(pt->thread_id)];
@@ -554,7 +588,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     *schedule = st->outstanding.load(std::memory_order_relaxed) < kMaxOutstandingForks;
     if (*schedule) {
       st->outstanding.fetch_add(1, std::memory_order_relaxed);
-    } else if (st->watchers.load(std::memory_order_relaxed) == 0) {
+    } else if (num_threads_ == 1 || HasOpenOffers(st, depth, loop)) {
       return nullptr;
     }
     st->depth.store(depth + 1, std::memory_order_relaxed);
@@ -585,17 +619,6 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     }
     return true;
   }
-
-  // For the forker of `record`, waiting for its claimed right half: returns the claimer's stack once the claimer has
-  // published it, after registering the caller as a thread that scans it, and null before. The caller must pass a
-  // non-null result to UnwatchClaimer() when it stops waiting.
-  static ForkStack* WatchClaimer(ForkRecord* record) {
-    ForkStack* st = record->claimer.load(std::memory_order_acquire);
-    if (st != nullptr) st->watchers.fetch_add(1, std::memory_order_relaxed);
-    return st;
-  }
-
-  static void UnwatchClaimer(ForkStack* stack) { stack->watchers.fetch_sub(1, std::memory_order_relaxed); }
 
   // For the forker of `record`, waiting for its claimed right half: claims an unclaimed offer on the claimer's stack
   // above the depth at which the claimer took the half, which the caller must run, or returns null. Until the half
