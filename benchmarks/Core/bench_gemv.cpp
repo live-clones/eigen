@@ -53,9 +53,9 @@ double gemvFlops(Index m, Index n) {
   return (NumTraits<Scalar>::IsComplex ? 8.0 : 2.0) * m * n;
 }
 
-// ---------- y += A * x  (ColMajor GEMV kernel, no conjugation) ----------
+// ---------- y += A * x, or y = A * x if Assign  (ColMajor GEMV kernel, no conjugation) ----------
 
-template <typename Scalar>
+template <typename Scalar, bool Assign = false>
 static void BM_Gemv(benchmark::State& state) {
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
@@ -64,11 +64,17 @@ static void BM_Gemv(benchmark::State& state) {
   Mat A = Mat::Random(m, n);
   Vec x = Vec::Random(n);
   Vec y = Vec::Random(m);
+  const auto product = [&](Vec& res) {
+    if (Assign)
+      res.noalias() = A * x;
+    else
+      res.noalias() += A * x;
+  };
   Vec actual = y;
-  actual.noalias() += A * x;
+  product(actual);
   using WideScalar = std::conditional_t<NumTraits<Scalar>::IsComplex, std::complex<long double>, long double>;
   for (Index i = 0; i < m; ++i) {
-    WideScalar expected(y[i]);
+    WideScalar expected(Assign ? Scalar(0) : y[i]);
     long double magnitude = numext::abs(expected);
     for (Index j = 0; j < n; ++j) {
       const WideScalar term = WideScalar(A(i, j)) * WideScalar(x[j]);
@@ -82,7 +88,7 @@ static void BM_Gemv(benchmark::State& state) {
     }
   }
   for (auto _ : state) {
-    y.noalias() += A * x;
+    product(y);
     benchmark::DoNotOptimize(y.data());
     benchmark::ClobberMemory();
   }
@@ -195,6 +201,11 @@ static void BM_GemvDynamicUnitStride(benchmark::State& state) {
 // Conjugation is a no-op for real scalars.
 BENCHMARK(BM_Gemv<float>) GEMV_SIZES ->Name("Gemv_float");
 BENCHMARK(BM_Gemv<double>) GEMV_SIZES ->Name("Gemv_double");
+// An assignment to a dynamic vector does not zero it first, which counts for few columns.
+#define GEMV_ASSIGN_SIZES ->Args({8, 8})->Args({32, 32})->ArgsProduct({{100, 1000, 10000, 1000000}, {1, 4, 16}})
+BENCHMARK_TEMPLATE(BM_Gemv, float, true) GEMV_ASSIGN_SIZES ->Name("GemvAssign_float");
+BENCHMARK_TEMPLATE(BM_Gemv, double, true) GEMV_ASSIGN_SIZES ->Name("GemvAssign_double");
+#undef GEMV_ASSIGN_SIZES
 BENCHMARK(BM_GemvTrans<float>) GEMV_SIZES ->Name("GemvTrans_float");
 BENCHMARK(BM_GemvTrans<double>) GEMV_SIZES ->Name("GemvTrans_double");
 

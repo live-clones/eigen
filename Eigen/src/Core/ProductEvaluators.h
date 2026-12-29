@@ -595,9 +595,20 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   static constexpr bool OnRight = int(Side) == int(OnTheRight);
   using MatrixType = internal::remove_all_t<std::conditional_t<int(Side) == OnTheRight, LhsNested, RhsNested>>;
 
+  // Whether evalTo() can overwrite dst instead of zeroing it and accumulating: with the column-major kernel, for a
+  // contiguous vector. Zeroing a vector of fixed size takes a few inline stores.
+  template <typename Dest>
+  using OverwritesDest =
+      bool_constant<OnRight && !(MatrixType::Flags & RowMajorBit) && blas_traits<MatrixType>::HasUsableDirectAccess &&
+                    (std::is_same<Scalar, float>::value || std::is_same<Scalar, double>::value) &&
+                    std::is_same<typename Lhs::Scalar, typename Rhs::Scalar>::value &&
+                    std::is_same<Scalar, typename Dest::Scalar>::value && has_direct_access<Dest>::value &&
+                    Dest::IsVectorAtCompileTime && Dest::SizeAtCompileTime == Dynamic &&
+                    Dest::InnerStrideAtCompileTime == 1>;
+
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
-    evalTo(dst, lhs, rhs, bool_constant<has_direct_access<Dest>::value>());
+    evalTo(dst, lhs, rhs, bool_constant<has_direct_access<Dest>::value>(), OverwritesDest<Dest>());
   }
 
   template <typename Dest>
@@ -608,15 +619,28 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
 
  private:
   template <typename Dest>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type) {
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type,
+                                                           std::false_type) {
     dst.setZero();
     scaleAndAddTo(dst, lhs, rhs, Scalar(1));
+  }
+
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::true_type,
+                                                           std::true_type) {
+    // The pass over dst that this saves pays for a call from about 40 packets of rows, and not next to many columns.
+    if (lhs.rows() < 64 * packet_traits<Scalar>::size || lhs.cols() > 16)
+      return evalTo(dst, lhs, rhs, std::true_type(), std::false_type());
+    LhsNested actual_lhs(lhs);
+    RhsNested actual_rhs(rhs);
+    gemv_dense_selector<OnTheRight, ColMajor, true>::run(actual_lhs, actual_rhs, dst, Scalar(1), std::true_type());
   }
 
   // Zeroing dst and adding the product would sum the contributions to a repeated index, where an assignment keeps the
   // last one. Never inlined: a stack buffer lives until the enclosing function returns.
   template <typename Dest>
-  static EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::false_type) {
+  static EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, std::false_type,
+                                                         std::false_type) {
     if (dst.size() == 0) return;
     if (lhs.cols() == 0) {
       dst.setZero();

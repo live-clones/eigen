@@ -189,6 +189,10 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, Conj
   EIGEN_DEVICE_FUNC inline static void run(Index rows, Index cols, const LhsMapper& lhs, const RhsMapper& rhs,
                                            ResScalar* res, Index resIncr, RhsScalar alpha);
 
+  // Writes leading rows of res = alpha * lhs * rhs without reading res, and returns their number. For few columns: they
+  // are not split into blocks. The mappers are taken by value so that the loops need not reload them.
+  static Index overwrite_rows(Index rows, Index cols, LhsMapper lhs, RhsMapper rhs, ResScalar* res, RhsScalar alpha);
+
   // Processes N full packets of rows starting at row i and, if Segment, the next count < ResPacketSize rows as one
   // masked packet, all in a single pass over the columns [j2, jend).
   template <int N, bool Segment = false>
@@ -473,6 +477,35 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
       }
     }
   }
+}
+
+template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,
+          typename RhsMapper, bool ConjugateRhs, int Version>
+EIGEN_DONT_INLINE Index
+general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLhs, RhsScalar, RhsMapper, ConjugateRhs,
+                              Version>::overwrite_rows(Index rows, Index cols, LhsMapper lhs, RhsMapper rhs,
+                                                       ResScalar* res, RhsScalar alpha) {
+  enum : std::size_t { N = kGemvColMajorSixteenPackets ? 16 : 8, PacketSize = Traits::ResPacketSize };
+  using Unroller = gemv_colmajor_unroller<int(N)>;
+  // No column gives 0, not alpha * 0, and a zero alpha hides the operands.
+  if (cols == 0 || is_identically_zero(alpha)) return 0;
+  // x + 0 is +0 for x = -0, as when accumulating onto zeros. MSVC folds the sum if zero is pzero().
+  static const ResScalar zeros[PacketSize] = {};
+  const ResPacket zero = ploadu<ResPacket>(zeros), palpha = pset1<ResPacket>(alpha);
+  conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs> pcj;
+  Index i = 0;
+  // Leave two packets of rows or more to run(): the latency of a multiply-add bounds its pass over a single one.
+  for (; rows - i >= Index((N + 2) * PacketSize); i += Index(N * PacketSize)) {
+    ResPacket c[N];
+    Unroller::init_zero(c);
+    for (Index j = 0; j < cols; ++j) {
+      const RhsPacket b0 = pset1<RhsPacket>(rhs(j, 0));
+      Unroller::template madd<LhsPacket, Traits::LhsPacketSize, Unaligned>(c, lhs, i, j, b0, pcj);
+    }
+    EIGEN_UNROLL_LOOP
+    for (std::size_t k = 0; k < N; ++k) pstoreu(res + i + k * PacketSize, pmadd(c[k], palpha, zero));
+  }
+  return i;
 }
 
 /* Optimized row-major matrix * vector product:
