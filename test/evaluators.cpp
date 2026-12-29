@@ -256,6 +256,46 @@ void test_large_fixed_size_costs() {
   VERIFY_IS_EQUAL(x.unaryExpr(Functor()).count(), Index(2 * Rows));
 }
 
+// An expression that is cheaper to evaluate once is still nested if its temporary exceeds EIGEN_STACK_ALLOCATION_LIMIT.
+void test_nested_eval_stack_limit() {
+#if EIGEN_STACK_ALLOCATION_LIMIT
+  constexpr int MaxFit = int(EIGEN_STACK_ALLOCATION_LIMIT / sizeof(float));
+  constexpr int Size = MaxFit + 1;
+  using Column = Matrix<float, Size, 1>;
+  using LinSpaced = std::decay_t<decltype(Column::LinSpaced(0.f, 1.f))>;
+  using LinSpacedFit = std::decay_t<decltype(Matrix<float, MaxFit, 1>::LinSpaced(0.f, 1.f))>;
+  using LinSpacedArray = std::decay_t<decltype(Array<float, 1, Size>::LinSpaced(0.f, 1.f))>;
+  using LinSpacedBounded = std::decay_t<decltype(Matrix<float, Dynamic, 1, 0, Size, 1>::LinSpaced(3, 0.f, 1.f))>;
+  using LinSpacedDynamic = std::decay_t<decltype(VectorXf::LinSpaced(3, 0.f, 1.f))>;
+  using Random = std::decay_t<decltype(Column::Random())>;
+  STATIC_CHECK((internal::nested_eval<LinSpacedFit, Dynamic>::Evaluate));
+  STATIC_CHECK((internal::nested_eval<LinSpacedDynamic, Dynamic>::Evaluate));
+  STATIC_CHECK((!internal::nested_eval<LinSpaced, Dynamic>::Evaluate));
+  STATIC_CHECK((!internal::nested_eval<LinSpacedArray, Dynamic>::Evaluate));
+  STATIC_CHECK((!internal::nested_eval<LinSpacedBounded, Dynamic>::Evaluate));
+  // Reading a random expression twice gives different coefficients, so it has to be evaluated.
+  STATIC_CHECK((internal::nested_eval<Random, 1>::Evaluate));
+
+  const LinSpaced x = Column::LinSpaced(0.f, 1.f);
+  const VectorXf ref = VectorXf::LinSpaced(Size, 0.f, 1.f);
+  const RowVector2f factors(2.f, -3.f);
+  MatrixXf expected(Size, 2);
+  expected << 2.f * ref, -3.f * ref;
+
+  VERIFY(x.isApprox(ref));
+  VERIFY(ref.isApprox(x));
+  VERIFY_IS_APPROX(x.stableNorm(), ref.norm());
+  VERIFY_IS_APPROX(MatrixXf(x * factors), expected);
+  VERIFY_IS_APPROX(MatrixXf(x.lazyProduct(factors)), expected);
+  MatrixXf shifted = expected;
+  shifted.colwise() += x;
+  shifted.colwise() -= 2.f * Map<const Column>(ref.data());
+  VERIFY_IS_APPROX(shifted, expected - ref.replicate(1, 2));
+  VectorXf copies = x.replicate(2, 1);
+  VERIFY_IS_APPROX(copies, ref.replicate(2, 1));
+#endif
+}
+
 using namespace std;
 
 #define VERIFY_IS_APPROX_EVALUATOR(DEST, EXPR) VERIFY_IS_APPROX(copy_using_evaluator(DEST, (EXPR)), (EXPR).eval());
@@ -691,6 +731,7 @@ EIGEN_DECLARE_TEST(evaluators) {
   test_expensive_source_is_not_peeled_in_slices<float, 17, 2>();
   test_expensive_source_is_not_peeled_in_slices<double, 9, 2>();
   test_large_fixed_size_costs();
+  test_nested_eval_stack_limit();
 
   // regression test for PR 544 and bug 1622 (introduced in #71609c4)
   {

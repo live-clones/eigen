@@ -606,6 +606,19 @@ struct ref_selector {
   using non_const_type = std::conditional_t<bool(traits<T>::Flags& NestByRefBit), T&, T>;
 };
 
+// Whether DenseStorage accepts a local variable of type PlainObject. Only a Matrix or an Array with a compile-time
+// bound on its size stores its coefficients inline, where they count against EIGEN_STACK_ALLOCATION_LIMIT.
+template <typename PlainObject>
+struct fits_stack : std::true_type {};
+template <typename Scalar, int Rows, int Cols, int Options, int MaxRows, int MaxCols>
+struct fits_stack<Matrix<Scalar, Rows, Cols, Options, MaxRows, MaxCols>>
+    : bool_constant<MaxRows == Dynamic || MaxCols == Dynamic || EIGEN_STACK_ALLOCATION_LIMIT == 0 ||
+                    (std::uint64_t(MaxRows) * std::uint64_t(MaxCols) <=
+                     EIGEN_STACK_ALLOCATION_LIMIT / sizeof(Scalar))> {};
+template <typename Scalar, int Rows, int Cols, int Options, int MaxRows, int MaxCols>
+struct fits_stack<Array<Scalar, Rows, Cols, Options, MaxRows, MaxCols>>
+    : fits_stack<Matrix<Scalar, Rows, Cols, Options, MaxRows, MaxCols>> {};
+
 // However, we still need a mechanism to detect whether an expression which is evaluated multiple time
 // has to be evaluated into a temporary.
 // That's the purpose of this new nested_eval helper:
@@ -633,8 +646,9 @@ struct nested_eval {
                                       //      solution could be to count the number of temps?
     NAsInteger = n == Dynamic ? HugeCost : n,
     CostEval = (NAsInteger + 1) * ScalarReadCost + CoeffReadCost,
+    // An evaluation that only saves work is skipped if the temporary does not fit on the stack.
     Evaluate = (int(evaluator<T>::Flags) & EvalBeforeNestingBit) ||
-               (int(CostEval) < numext::int64_t(NAsInteger) * int(CoeffReadCost))
+               (fits_stack<PlainObject>::value && int(CostEval) < numext::int64_t(NAsInteger) * int(CoeffReadCost))
   };
 
   using type = std::conditional_t<Evaluate, PlainObject, typename ref_selector<T>::type>;
