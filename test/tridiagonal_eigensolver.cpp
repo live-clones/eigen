@@ -873,6 +873,83 @@ void verify_no_overflow_or_invalid(const Func& f) {
 #endif
 }
 
+// Eigenvalues at +-highest() are finite, although bisection converges to within a tolerance of them, and those beyond
+// are infinite. The eigenvectors are accurate in both cases, for every range of eigenvalues.
+template <typename Scalar>
+void tridiagonal_eigensolver_eigenvalues_at_highest() {
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  const Scalar highest = NumTraits<Scalar>::highest();
+  const double eps = double(NumTraits<Scalar>::epsilon());
+  TridiagonalEigenSolver<Scalar> es;
+  // highest() * T has the diagonal d and the sub-diagonal e; w = eigenvalues of T, in non-decreasing order.
+  const auto check = [&](const VectorXd& d, const VectorXd& e, const VectorXd& w) {
+    const Index n = d.size();
+    const VectorType diag = highest * d.cast<Scalar>(), subdiag = highest * e.cast<Scalar>();
+    const MatrixXd T = dense_symmetric_tridiag(d, e);
+    for (Index first = 0; first < n; ++first) {
+      for (Index last = first + 1; last <= n; ++last) {
+        const Index m = last - first;
+        const VectorXd expected = w.segment(first, m);
+        const bool overflow = expected.cwiseAbs().maxCoeff() > 1;
+        const auto check_result = [&]() {
+          VERIFY_IS_EQUAL(es.info(), overflow ? NumericalIssue : Success);
+          for (Index j = 0; j < m; ++j) {
+            const Scalar computed = es.eigenvalues()(j);
+            if (numext::abs(expected(j)) > 1)
+              VERIFY_IS_EQUAL(computed, Scalar(expected(j) > 0 ? 1 : -1) * std::numeric_limits<Scalar>::infinity());
+            else
+              VERIFY(numext::abs(double(computed / highest) - expected(j)) <= 8 * eps);
+          }
+          const MatrixXd V = es.eigenvectors().template cast<double>();
+          VERIFY((V.transpose() * V - MatrixXd::Identity(m, m)).cwiseAbs().maxCoeff() <= 16 * double(n) * eps);
+          VERIFY((T * V - V * expected.asDiagonal()).cwiseAbs().maxCoeff() <= 16 * double(n) * eps);
+        };
+        const auto compute = [&] {
+          es.compute(diag, subdiag, ComputeEigenvectors, EigenvalueRange::indices(first, last));
+        };
+        if (overflow)
+          compute();
+        else
+          verify_no_overflow_or_invalid(compute);
+        check_result();
+        if (overflow) continue;
+        const VectorType supplied = es.eigenvalues();
+        verify_no_overflow_or_invalid([&] { es.computeEigenvectors(diag, subdiag, supplied); });
+        check_result();
+      }
+    }
+  };
+  for (double sign : {1.0, -1.0}) {
+    for (Index n : {Index(1), Index(9)})
+      check(VectorXd::Constant(n, sign), VectorXd::Zero(n - 1), VectorXd::Constant(n, sign));
+    // [1 1/2; 1/2 1] has the eigenvalues 1/2 and 3/2. The latter must not be taken for the 1 of the 1x1 block.
+    const Vector3d w = sign > 0 ? Vector3d(0.5, 1, 1.5) : Vector3d(-1.5, -1, -0.5);
+    check(Vector3d::Constant(sign), Vector2d(0.5, 0), w);
+    check(Vector3d::Constant(sign), Vector2d(0, 0.5), w);
+  }
+  check(Vector3d(1, 0, -1), Vector2d(0, 0), Vector3d(-1, 0, 1));
+  check(Vector2d(1, 0), VectorXd::Constant(1, eps), Vector2d(0, 1));
+  // Couplings of order 1, where the Sturm counts round.
+  check(Vector2d(0, 0), VectorXd::Constant(1, 1.0), Vector2d(-1, 1));
+  check(Vector2d(0.5, 0.5), VectorXd::Constant(1, 0.5), Vector2d(0, 1));
+  // Beyond highest() by more than the tolerance.
+  check(Vector2d(1, 1), VectorXd::Constant(1, 8 * eps), Vector2d(1 - 8 * eps, 1 + 8 * eps));
+  // 0, and 1 + 2 cos(k pi / 5) for k = 1..4: two eigenvalues overflow.
+  const double phi = (1 + numext::sqrt(5.0)) / 2;
+  VectorXd d5 = VectorXd::Ones(5), e4 = VectorXd::Ones(4), w5(5);
+  d5(0) = e4(0) = 0;
+  w5 << 1 - phi, 0, 2 - phi, phi, 1 + phi;
+  check(d5, e4, w5);
+
+  // A range of values, with an endpoint at -highest().
+  VectorType d(3);
+  d << highest, Scalar(0), -highest;
+  es.computeEigenvalues(d, VectorType::Zero(2), EigenvalueRange::values(-double(highest), double(highest) / 2));
+  VERIFY_IS_EQUAL(es.info(), Success);
+  VERIFY_IS_EQUAL(es.eigenvalues().size(), 2);
+  VERIFY(es.eigenvalues().allFinite());
+}
+
 // The gate deciding whether to re-bisect a block's shifts compares their error bound with the block's gap without
 // forming the ratio of the two, which finite input can make overflow when cubed, or 0/0. FE_DIVBYZERO is not checked:
 // an exact shift's vanishing LU pivot has an infinite reciprocal by design.
@@ -1045,7 +1122,7 @@ void tridiagonal_eigensolver_block_assignment_overflow() {
   // A's shifts in units of a block at sqrt(min) overflow.
   ad << highest / Scalar(4);
   check(ad, ae, numext::sqrt((std::numeric_limits<Scalar>::min)()));
-  // The largest shift plus its tolerance overflows.
+  // The largest shift plus its tolerance exceeds highest.
   ad << highest;
   check(ad, ae, Scalar(1));
   // The same in A's own refinement check, which needs na > 1: with c = highest eps, A's largest eigenvalue is about
@@ -1057,8 +1134,8 @@ void tridiagonal_eigensolver_block_assignment_overflow() {
   ae << c;
   check(ad, ae, Scalar(1));
 
-  // Two distinct requests for two eigenvalues at -highest: sorting the eigenvalues must not bisect them, since the
-  // result can round to -inf.
+  // Two distinct requests for two eigenvalues at -highest, which have to be sorted. 1x1 blocks are sorted by their
+  // exact diagonal entries.
   const VectorType d2 = VectorType::Constant(2, -highest), e2 = VectorType::Zero(1);
   VectorType w2(2);
   w2 << -highest, -highest / Scalar(2);
@@ -1070,16 +1147,20 @@ void tridiagonal_eigensolver_block_assignment_overflow() {
 
 // The Rayleigh-Ritz refinement symmetrizes the projection of T onto a cluster, whose entries reach the cluster's
 // eigenvalues: beyond highest / 2, adding it to its transpose before halving overflowed, and the refinement used the
-// eigenvectors of the helper eigensolver that had rejected the infinite sum. Couplings of a few eps ||T|| put the whole
-// spectrum into one cluster that inverse iteration leaves above the refinement threshold. The copy scaled by 1/4, which
-// the vectors are checked against, takes the same path below highest / 2.
+// eigenvectors of the helper eigensolver that had rejected the infinite sum. T consists of blocks highest / 4
+// [1 1 0; 1 1 1; 0 1 1], the largest entries that the solver does not scale down; their largest eigenvalue is
+// 0.6 highest. Couplings of 64 eps max |T_ij| between them give clusters that inverse iteration leaves above the
+// refinement threshold. The copy scaled by 1/4, which the vectors are checked against, takes the same path below
+// highest / 2.
 template <typename Scalar>
 void tridiagonal_eigensolver_refinement_overflow() {
   using VectorType = Matrix<Scalar, Dynamic, 1>;
-  const Scalar big = Scalar(0.75) * NumTraits<Scalar>::highest();
-  const Scalar coupling = Scalar(8) * NumTraits<Scalar>::epsilon() * big;
-  for (Index n : {Index(8), Index(16), Index(40)}) {
-    const VectorType d = VectorType::Constant(n, big), e = VectorType::Constant(n - 1, coupling);
+  const Scalar big = NumTraits<Scalar>::highest() / Scalar(4);
+  const Scalar coupling = Scalar(64) * NumTraits<Scalar>::epsilon() * big;
+  for (Index n : {Index(48), Index(96)}) {
+    const VectorType d = VectorType::Constant(n, big);
+    VectorType e = VectorType::Constant(n - 1, big);
+    for (Index i = 2; i < n - 1; i += 3) e(i) = coupling;
     tridiagonal_check_scaled_pair(d, e, -2);
   }
 }
@@ -1095,6 +1176,10 @@ EIGEN_DECLARE_TEST(tridiagonal_eigensolver) {
   CALL_SUBTEST_2(tridiagonal_eigensolver_power_of_two_scaling<>());
   CALL_SUBTEST_2(tridiagonal_eigensolver_scaling_units<float>());
   CALL_SUBTEST_1(tridiagonal_eigensolver_scaling_units<double>());
+  CALL_SUBTEST_1(tridiagonal_eigensolver_eigenvalues_at_highest<double>());
+  CALL_SUBTEST_2(tridiagonal_eigensolver_eigenvalues_at_highest<float>());
+  CALL_SUBTEST_5(tridiagonal_eigensolver_eigenvalues_at_highest<Eigen::half>());
+  CALL_SUBTEST_6(tridiagonal_eigensolver_eigenvalues_at_highest<Eigen::bfloat16>());
   for (Index n : {Index(1), Index(2), Index(9)}) {
     EIGEN_UNUSED_VARIABLE(n);  // parts 3-6 compile no subtest that takes n
     CALL_SUBTEST_1(tridiagonal_eigensolver_flushed_subnormal<double>(n));

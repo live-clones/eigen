@@ -117,8 +117,7 @@ class TridiagonalEigenSolver {
    * \returns Reference to \c *this
    *
    * Equivalent to computeEigenvalues(\a diag, \a subdiag, \a range), followed -- when \a options
-   * is #ComputeEigenvectors and the eigenvalues were computed successfully -- by
-   * computeEigenvectors().
+   * is #ComputeEigenvectors and the input is finite -- by computeEigenvectors().
    */
   template <typename DiagType, typename SubdiagType>
   TridiagonalEigenSolver& compute(const MatrixBase<DiagType>& diag, const MatrixBase<SubdiagType>& subdiag,
@@ -126,7 +125,7 @@ class TridiagonalEigenSolver {
                                   const EigenvalueRange& range = EigenvalueRange::all()) {
     eigen_assert((options & ~EigVecMask) == 0 && (options & EigVecMask) != EigVecMask && "invalid option parameter");
     computeEigenvalues(diag, subdiag, range);
-    if (m_info == Success && (options & ComputeEigenvectors) == ComputeEigenvectors) computeEigenvectors();
+    if (m_info != NoConvergence && (options & ComputeEigenvectors) == ComputeEigenvectors) computeEigenvectors();
     return *this;
   }
 
@@ -139,10 +138,10 @@ class TridiagonalEigenSolver {
    * \returns Reference to \c *this
    *
    * After the call, eigenvalues() returns the selected eigenvalues in non-decreasing order (one
-   * entry per selected eigenvalue), and info() reports \c Success, or \c NoConvergence if the
-   * input contains a non-finite entry. The tridiagonal is retained, so the eigenvectors can be
-   * obtained afterwards with computeEigenvectors() -- and need never be computed if they turn out
-   * not to be required.
+   * entry per selected eigenvalue), and info() reports \c Success, \c NoConvergence if the input
+   * contains a non-finite entry, or \c NumericalIssue if a selected eigenvalue overflows (see
+   * info()). The tridiagonal is retained, so the eigenvectors can be obtained afterwards with
+   * computeEigenvectors() -- and need never be computed if they turn out not to be required.
    */
   template <typename DiagType, typename SubdiagType>
   TridiagonalEigenSolver& computeEigenvalues(const MatrixBase<DiagType>& diag, const MatrixBase<SubdiagType>& subdiag,
@@ -164,11 +163,12 @@ class TridiagonalEigenSolver {
    * practice, float blocks a few dozen times smaller than \f$ \|T\| \f$). eigenvalues() is
    * unchanged.
    *
-   * \pre A successful computeEigenvalues() (or compute()) call.
+   * \pre A computeEigenvalues() (or compute()) call whose info() is not \c NoConvergence.
    */
   TridiagonalEigenSolver& computeEigenvectors() {
     eigen_assert(m_isInitialized && "TridiagonalEigenSolver is not initialized.");
-    eigen_assert(m_info == Success && "computeEigenvectors() requires a preceding successful eigenvalue computation");
+    eigen_assert(m_info != NoConvergence &&
+                 "computeEigenvectors() requires a preceding eigenvalue computation of a finite matrix");
     computeEigenvectorsImpl();
     return *this;
   }
@@ -248,7 +248,12 @@ class TridiagonalEigenSolver {
 
   /** \brief Reports whether the computation was successful.
    *
-   * \returns \c Success if the computation was successful, \c NoConvergence otherwise.
+   * \returns
+   * - \c Success if the computation was successful;
+   * - \c NoConvergence if the input has a non-finite entry, or an eigenvector did not converge;
+   * - \c NumericalIssue if a selected eigenvalue of the finite input exceeds the largest finite value by more than its
+   *   error bound, about \f$ eps \|T\| \f$. eigenvalues() then holds an infinity; the finite eigenvalues and all
+   *   eigenvectors are as accurate as with \c Success.
    */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "TridiagonalEigenSolver is not initialized.");
@@ -262,6 +267,33 @@ class TridiagonalEigenSolver {
   // identity would report an eigenvalue of "5.19"), and intermediates such as the coincident-shift
   // perturbation quantize away. Results are rounded back to Scalar on output.
   using ComputeScalar = std::conditional_t<(NumTraits<Scalar>::digits() < NumTraits<float>::digits()), float, Scalar>;
+  using ComputeVectorType = Matrix<ComputeScalar, Dynamic, 1>;
+  using ComputeMatrixType = Matrix<ComputeScalar, Dynamic, Dynamic>;
+
+  // The solver works on m_scale * T. Eigenvalues, row sums and shifts are at most about 3 max |T_ij|, so they can
+  // overflow only for max |T_ij| > highest / 4. m_scale is then 1/4 (exact for entries of at least 4 min()), and 1
+  // otherwise.
+  void setScale() {
+    const ComputeScalar threshold = NumTraits<ComputeScalar>::highest() / ComputeScalar(4);
+    const bool large = (m_diag.template cast<ComputeScalar>().array().abs() > threshold).any() ||
+                       (m_subdiag.template cast<ComputeScalar>().array().abs() > threshold).any();
+    m_scale = large ? ComputeScalar(0.25) : ComputeScalar(1);
+  }
+
+  // m_scale * v. There is no multiplication by 1, which would flush subnormal entries under FTZ/DAZ.
+  ComputeVectorType scaled(const VectorType& v) const {
+    ComputeVectorType result = v.template cast<ComputeScalar>();
+    if (m_scale != ComputeScalar(1)) result *= m_scale;
+    return result;
+  }
+
+  // The matrix to compute the eigenvectors in: eivec itself, or workspace if Scalar is narrower than ComputeScalar.
+  static ComputeMatrixType& computeMatrix(ComputeMatrixType& eivec, ComputeMatrixType&) { return eivec; }
+  template <typename NarrowMatrixType>
+  static ComputeMatrixType& computeMatrix(NarrowMatrixType& eivec, ComputeMatrixType& workspace) {
+    workspace.resize(eivec.rows(), eivec.cols());
+    return workspace;
+  }
 
   void computeEigenvectorsImpl();
 
@@ -271,15 +303,14 @@ class TridiagonalEigenSolver {
   // re-form T - lambda*I without the caller having to keep diag/subdiag alive.
   VectorType m_diag;
   VectorType m_subdiag;
-  // Narrow scalars only: the unrounded float eigenvalues of the last computeEigenvalues(), kept so
-  // the staged eigenvector pass shifts by them rather than by the Scalar-rounded m_eivalues --
-  // shifts quantized to Scalar collapse neighbouring eigenvalues and yield near-parallel vectors.
-  // Empty whenever m_eivalues did not come from this solver's own bisection.
-  Matrix<ComputeScalar, Dynamic, 1> m_eivaluesc;
-  // Absolute error bound of the eigenvalues of the last computeEigenvalues(), as the staged eigenvector
-  // pass receives them: the bisection tolerance, about eps * ||T||. Zero for caller-supplied eigenvalues,
-  // whose error is unknown. A disconnected block far below ||T|| may need its shifts re-bisected at its
-  // own scale (see internal::tridiagonal_inverse_iteration()).
+  // The eigenvalues of m_scale * T. The eigenvector pass shifts by them rather than by m_eivalues, which can be
+  // infinite or rounded to a narrow Scalar. Rounded shifts collapse neighbouring eigenvalues and yield near-parallel
+  // vectors.
+  ComputeVectorType m_eivaluesc;
+  ComputeScalar m_scale = ComputeScalar(1);
+  // Absolute error bound of m_eivaluesc: the bisection tolerance, about eps * m_scale * ||T||. Zero for
+  // caller-supplied eigenvalues, whose error is unknown. A disconnected block far below ||T|| may need its
+  // shifts re-bisected at its own scale (see internal::tridiagonal_inverse_iteration()).
   ComputeScalar m_shiftTol = ComputeScalar(0);
   ComputationInfo m_info = InvalidInput;
   bool m_isInitialized = false;
@@ -314,20 +345,31 @@ TridiagonalEigenSolver<Scalar_>& TridiagonalEigenSolver<Scalar_>::computeEigenva
     return *this;
   }
 
-  EIGEN_IF_CONSTEXPR (internal::is_same<Scalar, ComputeScalar>::value) {
-    RealScalar shift_tol(0);
-    internal::tridiagonal_bisection(m_diag, m_subdiag, range, RealScalar(0), m_eivalues, &shift_tol);
-    m_shiftTol = ComputeScalar(shift_tol);
-    m_eivaluesc.resize(0);
-  } else {
-    // Narrow scalar: bisect in float and round the eigenvalues back (see ComputeScalar). The
-    // unrounded values are retained for the staged eigenvector pass (see m_eivaluesc).
-    const Matrix<ComputeScalar, Dynamic, 1> cdiag = m_diag.template cast<ComputeScalar>();
-    const Matrix<ComputeScalar, Dynamic, 1> csubdiag = m_subdiag.template cast<ComputeScalar>();
-    internal::tridiagonal_bisection(cdiag, csubdiag, range, ComputeScalar(0), m_eivaluesc, &m_shiftTol);
-    m_eivalues = m_eivaluesc.template cast<Scalar>();
+  setScale();
+  EigenvalueRange scaled_range = range;
+  if (m_scale != ComputeScalar(1)) {
+    scaled_range.vl /= 4;
+    scaled_range.vu /= 4;
   }
-  m_info = Success;
+  internal::tridiagonal_bisection(scaled(m_diag), scaled(m_subdiag), scaled_range, ComputeScalar(0), m_eivaluesc,
+                                  &m_shiftTol);
+  if (m_scale == ComputeScalar(1)) {
+    m_eivalues = m_eivaluesc.template cast<Scalar>();
+  } else {
+    // For |lambda| <= highest(), the computed w = m_scale * lambda can lie beyond m_scale * highest(), by half of
+    // m_shiftTol plus the count error O(eps m_scale ||T||). Return w up to m_shiftTol beyond as highest(); farther out
+    // it overflows.
+    const ComputeScalar highest = NumTraits<ComputeScalar>::highest();
+    ComputeScalar scaled_highest = m_scale * highest;
+    const ComputeScalar limit = scaled_highest + m_shiftTol;
+    // The product is exact for a radix of 2; otherwise it can round up.
+    if (scaled_highest / m_scale > highest) scaled_highest *= ComputeScalar(1) - NumTraits<ComputeScalar>::epsilon();
+    const auto w = m_eivaluesc.array();
+    m_eivalues = ((w.abs() <= limit).select(w.cwiseMin(scaled_highest).cwiseMax(-scaled_highest), w) / m_scale)
+                     .template cast<Scalar>();
+  }
+  // The input is finite: an infinite eigenvalue exceeds highest().
+  m_info = m_eivalues.allFinite() ? Success : NumericalIssue;
   m_isInitialized = true;
   return *this;
 }
@@ -349,13 +391,13 @@ TridiagonalEigenSolver<Scalar_>& TridiagonalEigenSolver<Scalar_>::computeEigenve
   m_diag = diag;
   m_subdiag = subdiag;
   m_eivalues = eigenvalues;
-  m_eivaluesc.resize(0);  // the caller's Scalar eigenvalues are authoritative here
   m_shiftTol = ComputeScalar(0);
 
   // Reject non-finite input up front, mirroring computeEigenvalues(): inverse iteration on NaN/Inf
   // data (or NaN shifts) would return NaN vectors with info() == Success.
   if (!(m_diag.allFinite() && m_subdiag.allFinite() && m_eivalues.allFinite())) {
     m_eivalues.resize(0);
+    m_eivaluesc.resize(0);
     m_eivec.resize(m_diag.size(), 0);
     m_info = NoConvergence;
     m_isInitialized = true;
@@ -363,6 +405,8 @@ TridiagonalEigenSolver<Scalar_>& TridiagonalEigenSolver<Scalar_>::computeEigenve
     return *this;
   }
 
+  setScale();
+  m_eivaluesc = scaled(m_eivalues);
   computeEigenvectorsImpl();
   return *this;
 }
@@ -372,29 +416,21 @@ void TridiagonalEigenSolver<Scalar_>::computeEigenvectorsImpl() {
   const Index n = m_diag.size();
   const Index m = m_eivalues.size();
   m_eivec.resize(n, m);
-  Index nonconv;
-  EIGEN_IF_CONSTEXPR (internal::is_same<Scalar, ComputeScalar>::value) {
-    nonconv = internal::tridiagonal_inverse_iteration(m_diag, m_subdiag, m_eivalues, m_eivec, RealScalar(m_shiftTol));
-    // Refine the eigenvectors of any genuinely degenerate cluster (Rayleigh-Ritz). The eigenvalues
-    // are left unchanged, and a non-degenerate spectrum is untouched.
-    internal::tridiagonal_rayleigh_ritz_refine(m_diag, m_subdiag, m_eivalues, m_eivec);
-  } else {
-    // Narrow scalar: iterate and refine in float, then round the vectors back (see ComputeScalar).
-    // Shift by the retained unrounded eigenvalues when they exist (the staged path): shifts rounded
-    // to Scalar collapse neighbouring eigenvalues and produce near-parallel vectors.
-    const Matrix<ComputeScalar, Dynamic, 1> cdiag = m_diag.template cast<ComputeScalar>();
-    const Matrix<ComputeScalar, Dynamic, 1> csubdiag = m_subdiag.template cast<ComputeScalar>();
-    const Matrix<ComputeScalar, Dynamic, 1> cw =
-        (m_eivaluesc.size() == m) ? m_eivaluesc : m_eivalues.template cast<ComputeScalar>();
-    Matrix<ComputeScalar, Dynamic, Dynamic> cvec(n, m);
-    nonconv = internal::tridiagonal_inverse_iteration(cdiag, csubdiag, cw, cvec, m_shiftTol);
-    internal::tridiagonal_rayleigh_ritz_refine(cdiag, csubdiag, cw, cvec);
-    m_eivec = cvec.template cast<Scalar>();
-  }
+  const ComputeVectorType diag = scaled(m_diag), subdiag = scaled(m_subdiag);
+  ComputeMatrixType workspace;
+  ComputeMatrixType& eivec = computeMatrix(m_eivec, workspace);
+  const Index nonconv = internal::tridiagonal_inverse_iteration(diag, subdiag, m_eivaluesc, eivec, m_shiftTol);
+  // Refine the eigenvectors of any genuinely degenerate cluster (Rayleigh-Ritz). The eigenvalues
+  // are left unchanged, and a non-degenerate spectrum is untouched.
+  internal::tridiagonal_rayleigh_ritz_refine(diag, subdiag, m_eivaluesc, eivec);
+  EIGEN_IF_CONSTEXPR (!internal::is_same<Scalar, ComputeScalar>::value) m_eivec = workspace.template cast<Scalar>();
 
   // Like LAPACK xSTEIN, report NoConvergence if any eigenvector failed the inverse-iteration growth
   // test (the columns are still returned, best effort, so eigenvectors() remains usable).
-  m_info = (nonconv == 0) ? Success : NoConvergence;
+  if (nonconv != 0)
+    m_info = NoConvergence;
+  else
+    m_info = m_eivalues.allFinite() ? Success : NumericalIssue;
   m_isInitialized = true;
   m_eigenvectorsOk = true;
 }
