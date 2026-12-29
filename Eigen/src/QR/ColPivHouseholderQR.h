@@ -26,6 +26,9 @@ struct traits<ColPivHouseholderQR<MatrixType_, PermutationIndex_>> : traits<Matr
   enum { Flags = 0 };
 };
 
+template <typename MatrixType, typename PermutationIndex>
+struct use_colpiv_qr_lapacke : std::false_type {};
+
 }  // end namespace internal
 
 /** \ingroup QR_Module
@@ -86,14 +89,21 @@ class ColPivHouseholderQR : public SolverBase<ColPivHouseholderQR<MatrixType_, P
   using PlainObject = typename MatrixType::PlainObject;
 
  private:
+  using UseLapacke = internal::use_colpiv_qr_lapacke<MatrixType, PermutationIndex>;
+  bool tryLapacke(std::false_type) { return false; }
+  template <typename QRMatrix = MatrixType>
+  bool tryLapacke(std::true_type);
+
   void init(Index rows, Index cols) {
     Index diag = numext::mini(rows, cols);
     m_hCoeffs.resize(diag);
     m_colsPermutation.resize(cols);
-    m_colsTranspositions.resize(cols);
-    m_temp.resize(cols);
-    m_colNormsUpdated.resize(cols);
-    m_colNormsDirect.resize(cols);
+    EIGEN_IF_CONSTEXPR (!UseLapacke::value) {
+      m_colsTranspositions.resize(cols);
+      m_temp.resize(cols);
+      m_colNormsUpdated.resize(cols);
+      m_colNormsDirect.resize(cols);
+    }
     m_isInitialized = false;
   }
 
@@ -382,7 +392,7 @@ ColPivHouseholderQR<MatrixType, PermutationIndex>& ColPivHouseholderQR<MatrixTyp
 
 template <typename MatrixType, typename PermutationIndex>
 void ColPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
-  computeInPlaceNative();
+  if (!tryLapacke(UseLapacke{})) computeInPlaceNative();
 }
 
 template <typename MatrixType, typename PermutationIndex>

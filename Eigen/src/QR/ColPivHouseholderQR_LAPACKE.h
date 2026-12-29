@@ -114,38 +114,23 @@ struct ColPivHouseholderQR_LAPACKE_impl {
     isInitialized = true;
     return true;
   }
-
-  static void init(Index rows, Index cols, HCoeffsType& hCoeffs, PermutationType& colsPermutation,
-                   bool& usePrescribedThreshold, bool& isInitialized) {
-    Index diag = numext::mini(rows, cols);
-    hCoeffs.resize(diag);
-    colsPermutation.resize(cols);
-    usePrescribedThreshold = false;
-    isInitialized = false;
-  }
 };
 
-#define COLPIVQR_LAPACKE_COMPUTEINPLACE(EIGTYPE)                                                                 \
-  template <>                                                                                                    \
-  inline void ColPivHouseholderQR<EIGTYPE, lapack_int>::computeInPlace() {                                       \
-    if (!ColPivHouseholderQR_LAPACKE_impl<MatrixType>::run(m_qr, m_hCoeffs, m_colsPermutation, m_nonzero_pivots, \
-                                                           m_maxpivot, m_usePrescribedThreshold,                 \
-                                                           m_prescribedThreshold, m_det_p, m_isInitialized))     \
-      computeInPlaceNative();                                                                                    \
-  }
+template <typename MatrixType, typename PermutationIndex>
+template <typename QRMatrix>
+bool ColPivHouseholderQR<MatrixType, PermutationIndex>::tryLapacke(std::true_type) {
+  return ColPivHouseholderQR_LAPACKE_impl<QRMatrix>::run(m_qr, m_hCoeffs, m_colsPermutation, this->m_nonzero_pivots,
+                                                         this->m_maxpivot, this->m_usePrescribedThreshold,
+                                                         this->m_prescribedThreshold, m_det_p, m_isInitialized);
+}
 
-#define COLPIVQR_LAPACKE_INIT(EIGTYPE)                                                                            \
-  template <>                                                                                                     \
-  inline void ColPivHouseholderQR<EIGTYPE, lapack_int>::init(Index rows, Index cols) {                            \
-    ColPivHouseholderQR_LAPACKE_impl<MatrixType>::init(rows, cols, m_hCoeffs, m_colsPermutation, m_isInitialized, \
-                                                       m_usePrescribedThreshold);                                 \
-  }
-
-#define COLPIVQR_LAPACKE(EIGTYPE)               \
-  COLPIVQR_LAPACKE_COMPUTEINPLACE(EIGTYPE)      \
-  COLPIVQR_LAPACKE_INIT(EIGTYPE)                \
-  COLPIVQR_LAPACKE_COMPUTEINPLACE(Ref<EIGTYPE>) \
-  COLPIVQR_LAPACKE_INIT(Ref<EIGTYPE>)
+// Only opt in the plain dynamic matrices and their default writable Refs. Keep the
+// factorization dependent so including Eigen/QR does not instantiate every backend.
+#define COLPIVQR_LAPACKE(EIGTYPE)                                        \
+  template <>                                                            \
+  struct use_colpiv_qr_lapacke<EIGTYPE, lapack_int> : std::true_type {}; \
+  template <>                                                            \
+  struct use_colpiv_qr_lapacke<Ref<EIGTYPE>, lapack_int> : std::true_type {};
 
 using MatrixXfC = Matrix<float, Dynamic, Dynamic, ColMajor>;
 using MatrixXdC = Matrix<double, Dynamic, Dynamic, ColMajor>;
@@ -156,6 +141,8 @@ using MatrixXdR = Matrix<double, Dynamic, Dynamic, RowMajor>;
 using MatrixXcfR = Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor>;
 using MatrixXcdR = Matrix<std::complex<double>, Dynamic, Dynamic, RowMajor>;
 
+// GCC before 7 rejects a specialization written outside the namespace of its template.
+namespace internal {
 COLPIVQR_LAPACKE(MatrixXfC)
 COLPIVQR_LAPACKE(MatrixXdC)
 COLPIVQR_LAPACKE(MatrixXcfC)
@@ -164,10 +151,9 @@ COLPIVQR_LAPACKE(MatrixXfR)
 COLPIVQR_LAPACKE(MatrixXdR)
 COLPIVQR_LAPACKE(MatrixXcfR)
 COLPIVQR_LAPACKE(MatrixXcdR)
+}  // end namespace internal
 
 #undef COLPIVQR_LAPACKE
-#undef COLPIVQR_LAPACKE_INIT
-#undef COLPIVQR_LAPACKE_COMPUTEINPLACE
 
 #endif
 }  // end namespace Eigen

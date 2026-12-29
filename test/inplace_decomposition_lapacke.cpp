@@ -122,6 +122,12 @@ EIGEN_PIVOTED_QR_PROBES(z, lapack_complex_double)
 #undef EIGEN_QR_PROBES
 #undef EIGEN_PIVOTED_QR_PROBES
 
+// The types that dispatch to LAPACKE are checked in check_qr_lapacke_empty(). These must keep Eigen's own algorithm:
+// geqp3 takes no inner stride, and writes the permutation as lapack_int.
+STATIC_CHECK((!internal::use_colpiv_qr_lapacke<Matrix3d, lapack_int>::value));
+STATIC_CHECK((!internal::use_colpiv_qr_lapacke<Ref<MatrixXd, 0, Stride<Dynamic, Dynamic>>, lapack_int>::value));
+STATIC_CHECK((!internal::use_colpiv_qr_lapacke<MatrixXd, short>::value));
+
 template <int>
 void colpiv_qr_lapacke_rejected_input() {
   const MatrixXd A = MatrixXd::Random(6, 4);
@@ -133,6 +139,13 @@ void colpiv_qr_lapacke_rejected_input() {
   const MatrixXd R = qr.matrixR().triangularView<Upper>();
   VERIFY_IS_APPROX(qr.householderQ() * R, A * qr.colsPermutation());
   VERIFY_IS_APPROX(A * qr.solve(b), b);
+
+  MatrixXd storage = A;
+  Ref<MatrixXd> ref(storage);
+  ColPivHouseholderQR<Ref<MatrixXd>> inplaceQr(ref);
+  VERIFY_IS_EQUAL(geqp3_calls, geqp3Before + 2);
+  VERIFY_IS_EQUAL(inplaceQr.matrixQR().data(), storage.data());
+  VERIFY_IS_APPROX(A * inplaceQr.solve(b), b);
 }
 
 // LAPACK addresses a matrix by its leading dimension only, so an in-place factorization of a Ref with an inner stride
@@ -303,6 +316,8 @@ void schur_lapacke_tiny_input() {
 // written. The QR bindings must not call it, and must return the native path's rank-0 decomposition.
 template <typename MatrixType>
 void check_qr_lapacke_empty(Index rows, Index cols) {
+  STATIC_CHECK((internal::use_colpiv_qr_lapacke<MatrixType, lapack_int>::value));
+  STATIC_CHECK((internal::use_colpiv_qr_lapacke<Ref<MatrixType>, lapack_int>::value));
   using VectorType = Matrix<typename MatrixType::Scalar, Dynamic, 1>;
   const MatrixType m(rows, cols);
   const int callsBefore = qr_calls, geqp3Before = geqp3_calls;
@@ -367,13 +382,13 @@ EIGEN_DECLARE_TEST(inplace_decomposition_lapacke) {
   CALL_SUBTEST_1(selfadjoint_lapacke_overflow<0>());
   CALL_SUBTEST_2(inplace_plain_lapacke_dispatch<ColMajor>());
   CALL_SUBTEST_3(inplace_plain_lapacke_dispatch<RowMajor>());
-  CALL_SUBTEST_4(empty_lapacke_input<ColMajor>());
-  CALL_SUBTEST_12(empty_lapacke_input<RowMajor>());
+  CALL_SUBTEST_2(empty_lapacke_input<ColMajor>());
+  CALL_SUBTEST_3(empty_lapacke_input<RowMajor>());
   CALL_SUBTEST_1(colpiv_qr_lapacke_rejected_input<0>());
-  CALL_SUBTEST_5(schur_lapacke_rejected_input<ColMajor>());
-  CALL_SUBTEST_5(schur_lapacke_tiny_input<ColMajor>());
-  CALL_SUBTEST_11(schur_lapacke_rejected_input<RowMajor>());
-  CALL_SUBTEST_11(schur_lapacke_tiny_input<RowMajor>());
+  CALL_SUBTEST_2(schur_lapacke_rejected_input<ColMajor>());
+  CALL_SUBTEST_2(schur_lapacke_tiny_input<ColMajor>());
+  CALL_SUBTEST_3(schur_lapacke_rejected_input<RowMajor>());
+  CALL_SUBTEST_3(schur_lapacke_tiny_input<RowMajor>());
   CALL_SUBTEST_6(qr_lapacke_empty<float>());
   CALL_SUBTEST_8(qr_lapacke_empty<double>());
   CALL_SUBTEST_9(qr_lapacke_empty<std::complex<float>>());
