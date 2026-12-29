@@ -148,10 +148,22 @@ submatrix, which general (indefinite, nonsymmetric) Toeplitz matrices often have
 up to $`p_{\max} - 1`$ consecutive ill-conditioned leading submatrices with a block step, and remains weakly stable
 when there are no longer runs.
 
+Weak stability is not enough for a small residual: the recursion alone can lose about half of the digits of a `double`
+on a well-conditioned $`T`$. Each solve therefore ends with iterative refinement [15], which repeats
+$`x \leftarrow x + T^{-1}(b - Tx)`$ with the same factorization until the normwise backward error
+$`\|b - Tx\|_2 / (\|T\|_F \|x\|_2 + \|b\|_2)`$ is at most $`\varepsilon`$, a step fails to halve it, or five
+steps are done; a step that does not reduce the error is undone. Each test of that error costs a product with $`T`$, and
+each refinement step another pass over the factorization. A solve typically takes one step, and none where the recursion
+is accurate by itself, as it is for a diagonally dominant $`T`$.
+
+The same loss leaves no correct digit in single precision, so for `float` and `std::complex<float>` the factorization
+and the solves run in double precision. Only the solution is rounded, and a solve rarely takes a step. The factorization
+stores about $`n^2`$ double-precision scalars.
+
 | Member | Meaning |
 |---|---|
 | `setMaxBlockSize(p)` | $`p_{\max}`$, default 4; call before `compute()` |
-| `info()` | `Success`, or `NumericalIssue` when `conditionEstimate()` reaches $`1/\varepsilon`$; a run of ill-conditioned leading submatrices longer than the look-ahead is reported only through that estimate; if the recursion cannot proceed at all (non-finite generators, or an overflow that leaves no acceptable candidate block) the estimate is infinite and every solve returns NaN; a finite generator whose overflow still leaves an accepted block, possible with `setMaxBlockSize(p)`, `p >= 2`, is also reported as `NumericalIssue`, but its solutions are unspecified and may be only partly NaN |
+| `info()` | `Success`, or `NumericalIssue` when `conditionEstimate()` reaches $`1/\varepsilon`$; a run of ill-conditioned leading submatrices longer than the look-ahead is reported only through that estimate; if the recursion cannot proceed at all (non-finite generators, or an overflow that leaves no acceptable candidate block) the estimate is infinite and every solve returns NaN; a finite generator whose overflow still leaves an accepted block is also reported as `NumericalIssue`, but its solutions are unspecified and may be only partly NaN |
 | `conditionEstimate()` | estimate of $`\kappa_2(T)`$, the "algorithm condition number" of [1] |
 | `transpose().solve(b)`, `adjoint().solve(b)` | reuse the factorization through the persymmetry $`T^T = E T E`$ ($`E`$ the exchange matrix) |
 

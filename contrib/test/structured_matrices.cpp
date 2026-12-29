@@ -480,10 +480,19 @@ void test_hankel_solve(Index n) {
   VERIFY_IS_APPROX(X, dense.fullPivLu().solve(B).eval());
 }
 
+// Whether x solves A x = b with a normwise backward error of at most tol. Without the first test, an infinite x could
+// pass as inf <= inf.
+template <typename Scalar>
+bool structured_backward_stable(const Matrix<Scalar, Dynamic, Dynamic>& A, const Matrix<Scalar, Dynamic, 1>& x,
+                                const Matrix<Scalar, Dynamic, 1>& b, typename NumTraits<Scalar>::Real tol) {
+  return x.allFinite() && (A * x - b).norm() <= tol * (A.norm() * x.norm() + b.norm());
+}
+
 // A zero constant anti-diagonal makes the Toeplitz equivalent's diagonal zero, so
 // its 1x1 leading minor is singular and the solve must go through the look-ahead
-// init/block-step machinery. Verified through the residual (the look-ahead
-// Levinson algorithm is weakly stable).
+// init/block-step machinery. The recursion alone is only weakly stable and leaves
+// backward errors above 1e6 eps here; the bound holds through the refinement in
+// the solve (issue #3446).
 template <typename Scalar>
 void test_hankel_solve_lookahead(Index n) {
   using RealScalar = typename NumTraits<Scalar>::Real;
@@ -495,34 +504,61 @@ void test_hankel_solve_lookahead(Index n) {
   Hankel<Scalar> H(h.head(n), h.tail(n));
   Mat dense = reference_hankel<Scalar>(h, n, n);
 
+  // Normwise backward error. The solver refines until its own value is at most eps; recomputed here from the
+  // dense matrix, the worst of 3e6 draws with n from 15 to 1000 was 1.2 eps.
+  const RealScalar tol = RealScalar(8) * NumTraits<RealScalar>::epsilon();
+  auto backward_stable = [&](const Vec& x, const Vec& b) {
+    return structured_backward_stable<Scalar>(dense, x, b, tol);
+  };
+
   Vec b = dense * Vec::Ones(n);
-  Vec x = H.solve(b);
-  const RealScalar tol = RealScalar(5e6) * NumTraits<RealScalar>::epsilon();  // ~1e-9 in double
-  VERIFY((dense * x - b).norm() <= tol * b.norm());
+  VERIFY(backward_stable(H.solve(b), b));
+
+  // Every right-hand side is refined at its own scale, and a zero one stays zero.
+  Mat B = Mat::Random(n, 4);
+  B.col(1) *= RealScalar(1e-12);
+  B.col(2) *= RealScalar(1e12);
+  B.col(3).setZero();
+  Mat X = H.solve(B);
+  for (Index j = 0; j < 3; ++j) VERIFY(backward_stable(X.col(j), B.col(j)));
+  VERIFY((X.col(3).array() == Scalar(0)).all());
+
+  // The accuracy does not depend on the scale of H or b, even where the squares or the sums of their entries overflow
+  // or underflow. Scaling by a power of two is exact, so the solution is checked in the original scale.
+  const int e = std::numeric_limits<RealScalar>::max_exponent * 3 / 5;
+  const int top = std::numeric_limits<RealScalar>::max_exponent - 8;  // |b| <= n < 2^8
+  const int exponents[][2] = {{e, 0}, {-e, 0}, {0, e}, {0, -e}, {top, top}};
+  for (const auto& s : exponents) {
+    const Vec hs = h * numext::ldexp(RealScalar(1), s[0]);
+    const Vec bs = b * numext::ldexp(RealScalar(1), s[1]);
+    const Vec xs = Hankel<Scalar>(hs.head(n), hs.tail(n)).solve(bs);
+    VERIFY(backward_stable(xs * numext::ldexp(RealScalar(1), s[0] - s[1]), b));
+  }
 }
 
 // The Hilbert matrix is the canonical ill-conditioned Hankel matrix: H(i,j) =
 // 1/(i+j+1), i.e. h[k] = 1/(k+1). Deterministic, so the tolerances below are
-// calibrated with a ~100x margin against measured values. The look-ahead Levinson
-// solver is weakly stable: the forward error grows like eps * cond, but the
-// residual stays small far beyond the point where the solution itself is lost.
+// calibrated against measured values. The forward error grows like eps * cond, but
+// the normwise backward error stays small far beyond the point where the solution
+// itself is lost.
 template <typename = void>
 void test_hankel_hilbert() {
   using Vec = Matrix<double, Dynamic, 1>;
   using Mat = Matrix<double, Dynamic, Dynamic>;
 
-  auto residual = [](Index n) {
+  auto backward_error = [](Index n) {
     Vec h(2 * n - 1);
     for (Index k = 0; k < 2 * n - 1; ++k) h[k] = 1.0 / double(k + 1);
     Hankel<double> H(h.head(n), h.tail(n));
     Mat dense = reference_hankel<double>(h, n, n);
     Vec b = dense * Vec::Ones(n);
     Vec x = H.solve(b);
-    return (dense * x - b).norm() / b.norm();
+    return (dense * x - b).norm() / (dense.norm() * x.norm() + b.norm());
   };
   const double eps = NumTraits<double>::epsilon();
-  VERIFY(residual(8) <= 5e6 * eps);    // ~1e-9;  cond ~ 1.5e10, measured residual ~ 1.4e-11
-  VERIFY(residual(12) <= 5e10 * eps);  // ~1e-5; cond ~ 1.7e16, measured residual ~ 1.1e-7
+  VERIFY(backward_error(8) <= 8 * eps);  // cond ~ 1.5e10, measured 0.3 eps
+  // cond ~ 1.7e16: refinement does not converge, which leaves the error of the recursion, measured 5e3 eps.
+  VERIFY(backward_error(12) <= 1e6 * eps);
 
   // The condition estimate of the Toeplitz equivalent must see the
   // ill-conditioning (measured ~ 2.7e15 at n = 12).
@@ -1371,16 +1407,15 @@ void test_levinson_wellcond(Index n) {
   VERIFY_IS_APPROX(Xt, dense.transpose().fullPivLu().solve(B).eval());
 }
 
-// Indefinite / ill-conditioned matrices that force look-ahead block steps. The
+// Indefinite matrices that force look-ahead block steps. The
 // generators and required block sizes are from Chan & Hansen's test set; the true
 // solution is the all-ones vector.
 template <typename = void>
 void test_levinson_lookahead() {
   using Vec = Matrix<double, Dynamic, 1>;
-  // Loose bound for these deliberately ill-conditioned look-ahead cases (~1e-9);
-  // the look-ahead Levinson recursion is weakly stable, so the forward error is a
-  // large but bounded multiple of epsilon.
-  const double tol = 5e6 * NumTraits<double>::epsilon();
+  // Forward error <= 2 ||T||_F ||T^{-1}||_2 w for a normwise backward error w <= eps; the product of the norms is
+  // below 400 for each matrix here.
+  const double tol = 1000 * NumTraits<double>::epsilon();
   auto check = [tol](const Vec& c, const Vec& r, Index pmax) {
     Toeplitz<double> T(c, r);
     Vec xt = Vec::Ones(c.size());
@@ -1421,6 +1456,94 @@ void test_levinson_lookahead() {
     for (Index i = 1; i < n; ++i) c[i] = r[i] = std::pow(0.5, double(i - 1));
     check(c, r, 3);
   }
+}
+
+// The imaginary unit for a complex Scalar, 1 for a real one.
+template <typename Scalar>
+Scalar levinson_unit_phase(std::true_type) {
+  return Scalar(0, 1);
+}
+template <typename Scalar>
+Scalar levinson_unit_phase(std::false_type) {
+  return Scalar(1);
+}
+
+// Integer Toeplitz matrices on which the look-ahead runs twice in a row: a block step ends at an order whose
+// single step is rejected too, so the next block needs T_k^{-1} e_k and T_k^{-T} e_k. The formula formerly used
+// for them divides by a scalar that is zero here in exact arithmetic, although each matrix has a condition number
+// below 50 and at most 2 consecutive singular leading principal submatrices: the solver reported NumericalIssue
+// for the first three and returned a wrong solution with Success for the others (issue #3446).
+template <typename Scalar>
+void test_levinson_repeated_lookahead() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  // Normwise backward error, as in test_hankel_solve_lookahead.
+  const RealScalar tol = RealScalar(8) * NumTraits<RealScalar>::epsilon();
+  auto check = [tol](std::initializer_list<int> col, std::initializer_list<int> row) {
+    const Index n = Index(col.size());
+    // A complex Scalar tests D T D^{-1} with D = diag(i^k). It is the Toeplitz matrix with generators i^k c_k and
+    // i^{-k} r_k, and its leading blocks have the singular values of those of T.
+    const Scalar unit = levinson_unit_phase<Scalar>(internal::bool_constant<bool(NumTraits<Scalar>::IsComplex)>());
+    Scalar phase(1);
+    Vec c(n), r(n), xt(n);
+    for (Index k = 0; k < n; ++k) {
+      c[k] = phase * RealScalar(col.begin()[k]);
+      r[k] = numext::conj(phase) * RealScalar(row.begin()[k]);
+      xt[k] = Scalar(RealScalar(k + 1));
+      phase *= unit;
+    }
+    Toeplitz<Scalar> T(c, r);
+    const Mat dense = T;
+    LookAheadLevinson<Scalar> lev(T);
+    VERIFY(lev.info() == Success);
+
+    Vec b = dense * xt;
+    VERIFY(structured_backward_stable<Scalar>(dense, lev.solve(b), b, tol));
+    b = dense.transpose() * xt;
+    VERIFY(structured_backward_stable<Scalar>(dense.transpose(), lev.transpose().solve(b), b, tol));
+    b = dense.adjoint() * xt;
+    VERIFY(structured_backward_stable<Scalar>(dense.adjoint(), lev.adjoint().solve(b), b, tol));
+  };
+
+  check({0, -1, 0, -1, 1, -1}, {0, -1, 0, 1, 1, 0});
+  check({-1, -1, 1, 1, 0, -1}, {-1, -1, 1, 1, 1, 1});
+  check({0, -1, 0, 0, -2, 2}, {0, 0, 2, 0, 0, 1});
+  check({1, 0, 2, -1, 2, -1, 0, 0}, {1, -1, -1, -2, 2, -1, 2, -2});
+  check({-1, 0, 2, -1, 0, -1, -1, 0}, {-1, -1, 2, 0, -1, 1, 1, -1});
+  check({1, -1, 0, 0, 0, -1, 1, 0, 1, 0, 0, 0}, {1, 1, 0, -1, 1, 0, -1, 0, -1, 0, -1, 1});
+}
+
+// A refinement step that does not reduce the backward error is undone. Without look-ahead, the pivot 2^-70 loses the
+// solution of this well-conditioned system: the recursion leaves a backward error of 0.19, and a step raises it to 1.
+template <typename = void>
+void test_levinson_undone_step() {
+  using Vec = Matrix<double, Dynamic, 1>;
+  Vec c = Vec::Ones(3), r = Vec::Ones(3);
+  c[0] = numext::ldexp(1.0, -70);
+  r[0] = NumTraits<double>::quiet_NaN();  // ignored: the diagonal comes from the column
+  Toeplitz<double> T(c, r);
+  LookAheadLevinson<double> lev;
+  lev.setMaxBlockSize(1).compute(T);
+  const Vec b = Vec::Unit(3, 0);
+  VERIFY(structured_backward_stable<double>(T, lev.solve(b), b, 0.25));
+}
+
+// info() compares the condition estimate with the epsilon of Scalar, also for float, whose factorization runs in
+// double. The Toeplitz equivalent of the 8 x 8 Hilbert matrix is numerically singular in float only.
+template <typename = void>
+void test_levinson_float_info() {
+  using Vec = Matrix<double, Dynamic, 1>;
+  const Index n = 8;
+  Vec c(n), r(n);
+  for (Index k = 0; k < n; ++k) {
+    c[k] = 1.0 / double(n + k);
+    r[k] = 1.0 / double(n - k);
+  }
+  VERIFY(LookAheadLevinson<double>(Toeplitz<double>(c, r)).info() == Success);
+  LookAheadLevinson<float> lev(Toeplitz<float>(c.cast<float>(), r.cast<float>()));
+  VERIFY(lev.info() == NumericalIssue);
+  VERIFY(lev.conditionEstimate() < float(1 / NumTraits<double>::epsilon()));
 }
 
 // Fixed-size Toeplitz operators also feed the solver.
@@ -1512,10 +1635,11 @@ void test_levinson_breakdown_solves(const Matrix<Scalar, Dynamic, 1>& c, const M
   VERIFY(structured_all_nan(Vec(lev.transpose().solve(b))));
   VERIFY(structured_all_nan(Mat(lev.adjoint().solve(B))));
 
-  // A Hankel system is the column-reversed Toeplitz system.
+  // A Hankel system is the column-reversed Toeplitz system, solved with the default block size. Only a non-finite
+  // entry is a breakdown for every block size.
   Hankel<Scalar> H(r.reverse().eval(), c);  // H.toToeplitz() == T
   VERIFY_IS_EQUAL(Vec(H.solve(b)).size(), n);
-  VERIFY(structured_all_nan(Vec(H.solve(b))));
+  if (!(c.allFinite() && r.allFinite())) VERIFY(structured_all_nan(Vec(H.solve(b))));
 }
 
 // A non-finite generator entry, anywhere and for any block size, is a breakdown: info() is NumericalIssue and every
@@ -1549,9 +1673,9 @@ void test_levinson_breakdown() {
 }
 
 // A finite generator whose breakdown is certain on every platform. With the maximum block size 1 the factorization
-// starts from the 1 x 1 block [c_0] and y = -r_1 / c_0 = -2 highest overflows to -inf by one division (or by the
-// reciprocal 1 / c_0 = 4 times r_1; either overflows, whatever the contraction). Then muY = inf, and the candidate's
-// psi = |c_0 + c_1 y| / max(1, muY, ...) is inf / inf = NaN, so no step can be taken.
+// starts from the 1 x 1 block [c_0], and y = -r_1 / c_0 = -2 highest overflows to -inf however T is scaled. Then
+// muY = inf, and the candidate's psi = |c_0 + c_1 y| / max(1, muY, ...) is inf / inf = NaN, so no step can be taken.
+// Not for float, whose factorization runs in double and does not overflow here.
 template <typename Scalar>
 void test_levinson_finite_overflow() {
   using Real = typename NumTraits<Scalar>::Real;
@@ -1561,6 +1685,8 @@ void test_levinson_finite_overflow() {
   r[1] = Scalar(NumTraits<Real>::highest() / Real(2));
   VERIFY(c.allFinite() && r.allFinite());
   test_levinson_breakdown_solves<Scalar>(c, r, 1);
+  // A larger block steps over c_0 and reports the condition number instead.
+  VERIFY(LookAheadLevinson<Scalar>(Toeplitz<Scalar>(c, r)).info() == NumericalIssue);
 }
 
 // An ill-conditioned matrix that does not break down (generator 1.5^i, n = 100): the condition estimate is about
@@ -1856,20 +1982,28 @@ EIGEN_DECLARE_TEST(structured_matrices) {
     CALL_SUBTEST_5((test_levinson_wellcond<double>(20)));
     CALL_SUBTEST_5((test_levinson_wellcond<double>(60)));
     CALL_SUBTEST_11((test_levinson_wellcond<float>(40)));
+    CALL_SUBTEST_11(test_levinson_repeated_lookahead<float>());
+    CALL_SUBTEST_11(test_levinson_float_info<>());
+    CALL_SUBTEST_11(test_levinson_breakdown<float>());
+    CALL_SUBTEST_11((test_hankel_solve_lookahead<float>(20)));
+    CALL_SUBTEST_11((test_hankel_solve_lookahead<float>(200)));
     CALL_SUBTEST_12((test_levinson_wellcond<std::complex<double>>(30)));
     CALL_SUBTEST_12((test_levinson_solve_in_expression<std::complex<double>>(16)));
+    CALL_SUBTEST_12(test_levinson_repeated_lookahead<std::complex<double>>());
     CALL_SUBTEST_13(test_levinson_lookahead<>());
+    CALL_SUBTEST_13(test_levinson_repeated_lookahead<double>());
+    CALL_SUBTEST_13(test_levinson_undone_step<>());
     CALL_SUBTEST_13(test_levinson_fixed<>());
     CALL_SUBTEST_13(test_levinson_singular<>());
     CALL_SUBTEST_24(test_levinson_breakdown<double>());
     CALL_SUBTEST_24(test_levinson_breakdown<std::complex<double>>());
     CALL_SUBTEST_26(test_levinson_finite_overflow<double>());
-    CALL_SUBTEST_26(test_levinson_finite_overflow<float>());
     CALL_SUBTEST_27(test_levinson_finite_overflow<std::complex<double>>());
     CALL_SUBTEST_25(test_levinson_ill_conditioned<>());
     CALL_SUBTEST_25((test_levinson_solve_in_expression<double>(1)));
     CALL_SUBTEST_25((test_levinson_solve_in_expression<double>(24)));
     CALL_SUBTEST_14((test_levinson_wellcond<std::complex<float>>(24)));
+    CALL_SUBTEST_14((test_hankel_solve_lookahead<std::complex<float>>(20)));
 
     // Hankel: products across dispatch tiers, transposition family (validating the
     // phase-multiplication symbol reuse on rectangular FFT-tier operators), the
@@ -1909,7 +2043,9 @@ EIGEN_DECLARE_TEST(structured_matrices) {
     CALL_SUBTEST_23((test_hankel_solve<std::complex<double>>(24)));
     CALL_SUBTEST_23((test_hankel_solve<float>(16)));
     CALL_SUBTEST_21((test_hankel_solve_lookahead<double>(20)));
+    CALL_SUBTEST_21((test_hankel_solve_lookahead<double>(200)));
     CALL_SUBTEST_21((test_hankel_solve_lookahead<std::complex<double>>(15)));
+    CALL_SUBTEST_21((test_hankel_solve_lookahead<std::complex<double>>(48)));
     CALL_SUBTEST_21(test_hankel_hilbert<>());
     CALL_SUBTEST_22((test_hankel_least_squares<double>(60, 40)));
     CALL_SUBTEST_22((test_hankel_least_squares<std::complex<double>>(48, 32)));
