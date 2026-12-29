@@ -48,7 +48,7 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Lower, RowMajor> {
           other.coeffRef(i, col) = tmp;
         else {
           eigen_assert(lastIndex == i);
-          other.coeffRef(i, col) = tmp / lastVal;
+          other.coeffRef(i, col) = diagonal_quotient(tmp, lastVal);
         }
       }
     }
@@ -82,7 +82,7 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Upper, RowMajor> {
         EIGEN_IF_CONSTEXPR (Mode & UnitDiag)
           other.coeffRef(i, col) = tmp;
         else
-          other.coeffRef(i, col) = tmp / l_ii;
+          other.coeffRef(i, col) = diagonal_quotient(tmp, l_ii);
       }
     }
   }
@@ -105,7 +105,7 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Lower, ColMajor> {
           while (it && it.index() < i) ++it;
           EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) {
             eigen_assert(it && it.index() == i);
-            tmp /= it.value();
+            divide_by_diagonal(tmp, it.value());
           }
           if (it && it.index() == i) ++it;
           for (; it; ++it) {
@@ -136,7 +136,7 @@ struct sparse_solve_triangular_selector<Lhs, Rhs, Mode, Upper, ColMajor> {
             LhsIterator it(lhsEval, i);
             while (it && it.index() != i) ++it;
             eigen_assert(it && it.index() == i);
-            other.coeffRef(i, col) /= it.value();
+            divide_by_diagonal(tmp, it.value());
           }
           LhsIterator it(lhsEval, i);
           for (; it && it.index() < i; ++it) {

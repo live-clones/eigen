@@ -811,44 +811,25 @@ Matrix<typename Tri::Scalar, Dynamic, Dynamic> trsolve_single_row_rhs(const Tri&
   return all;
 }
 
-// Under x86 FTZ without DAZ, min - |Im a| and |Re a| + |Im a| flush to 0 for a = i |Im a| with |Im a| subnormal. The
-// reciprocal check must still reject a, so that every solver divides by it, as std::complex does. The right-hand side
-// b = i min stays normal: FTZ would flush a subnormal one as soon as the solvers add 0 to it.
+// Keep the RHS normal under FTZ and construct the subnormal diagonals before enabling it.
 template <typename Real, int StorageOrder>
 void trsolve_subnormal_diagonal_flush_to_zero() {
   using Scalar = std::complex<Real>;
-  using Tri = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  const ScopedFlushToZero gradual(FlushToZeroMode::None);
+  const Real smallest = (std::numeric_limits<Real>::min)();
+  volatile Real half_min = smallest / Real(2);
+  volatile Real quarter_min = smallest / Real(4);
   const ScopedFlushToZero flush(FlushToZeroMode::Results);
   if (!flush.isSupported() || flush.mode() != FlushToZeroMode::Results) {
     std::cout << "SKIP: trsolve_subnormal_diagonal_flush_to_zero needs flush-to-zero of results alone (x86 FTZ)."
               << std::endl;
     return;
   }
-  const Real smallest = (std::numeric_limits<Real>::min)();
-  for (const Real im : {smallest / Real(2), (std::numeric_limits<Real>::denorm_min)()}) {
-    volatile Real opaque = im;
-    const Scalar a(Real(0), Real(opaque));
-    const Scalar b(Real(0), smallest);
-    // min / |Im a| is 2 or 2^(digits - 1), exact.
-    const Scalar expected(smallest / im, Real(0));
-    volatile Real quotient = numext::real(b / a);
-    if (!(Real(quotient) == numext::real(expected))) {
-      std::cout << "SKIP: std::complex division by i |Im a| is inexact under FTZ." << std::endl;
-      continue;
-    }
-    for (Index n : {1, 9}) {
-      for (Index k : {Index(0), n / 2, n - 1}) {
-        Tri tri = Tri::Identity(n, n);
-        tri(k, k) = a;
-        for (bool upper : {false, true}) {
-          const Matrix<Scalar, Dynamic, Dynamic> x = trsolve_single_row_rhs(tri, upper, k, b, 16);
-          Matrix<Scalar, Dynamic, Dynamic> solution = Matrix<Scalar, Dynamic, Dynamic>::Zero(n, x.cols());
-          solution.row(k).setConstant(expected);
-          VERIFY_IS_EQUAL(x, solution);
-        }
-      }
-    }
+  for (const Real im : {Real(half_min), (std::numeric_limits<Real>::denorm_min)()}) {
+    trsolve_check_diagonal_quotient<Scalar, StorageOrder>(Scalar(0, im), Scalar(0, smallest), Scalar(smallest / im, 0));
   }
+  trsolve_check_diagonal_quotient<Scalar, StorageOrder>(Scalar(Real(half_min), Real(quarter_min)),
+                                                        Scalar(smallest, Real(3) * smallest), Scalar(4, 4));
 }
 
 // 1 / (2 norm1(a)) is subnormal for norm1(a) in (1 / (2 min), 1 / min], which the reciprocal check accepts: flushed to

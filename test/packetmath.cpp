@@ -3657,6 +3657,17 @@ void exp_complex_test(Scalar* data1, Scalar* data2, Scalar* ref, int size) {
   exp_complex_test_impl<Scalar, Packet>::run(data1, data2, ref, size);
 }
 
+// Computes q = pdiv(x, y) for the packets x and y stored in operands, and returns the FE_DIVBYZERO, FE_INVALID and
+// FE_OVERFLOW flags it raised.
+template <typename Packet, typename Scalar>
+int pdiv_packet_exceptions(const Scalar* operands, Scalar* q) {
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+  return raised_exceptions<2 * PacketSize, PacketSize>(operands, q, [](const Scalar* in, Scalar* out) {
+    internal::pstoreu(out, internal::pdiv(internal::ploadu<Packet>(in),
+                                          internal::ploadu<Packet>(in + internal::unpacket_traits<Packet>::size)));
+  });
+}
+
 // Computes pdiv(x, y) in every element, checks that the elements agree, stores their value in quotient, and returns the
 // FE_DIVBYZERO, FE_INVALID and FE_OVERFLOW flags it raised.
 template <typename Scalar, typename Packet>
@@ -3667,10 +3678,7 @@ int pdiv_complex_exceptions(const Scalar& x, const Scalar& y, Scalar& quotient) 
     operands[i] = x;
     operands[PacketSize + i] = y;
   }
-  const int raised = raised_exceptions<2 * PacketSize, PacketSize>(operands, q, [](const Scalar* in, Scalar* out) {
-    internal::pstoreu(out, internal::pdiv(internal::ploadu<Packet>(in),
-                                          internal::ploadu<Packet>(in + internal::unpacket_traits<Packet>::size)));
-  });
+  const int raised = pdiv_packet_exceptions<Packet>(operands, q);
   quotient = q[0];
   for (int i = 1; i < PacketSize; ++i) {
     VERIFY_IS_EQUAL(numext::real(q[i]), numext::real(quotient));
@@ -3913,6 +3921,30 @@ void packetmath_complex() {
       VERIFY_IS_EQUAL(
           (pdiv_complex_exceptions<Scalar, Packet>(Scalar(three, four), denominator, quotient)) & ~FE_DIVBYZERO, 0);
       VERIFY((numext::isinf)(numext::real(quotient)) && (numext::isinf)(numext::imag(quotient)));
+    }
+
+    // Nor does it beside a tiny divisor, for which pdiv divides the packet's elements one by one.
+    EIGEN_IF_CONSTEXPR (PacketSize > 1) {
+      const RealScalar near_min = RealScalar(4) * (std::numeric_limits<RealScalar>::min)();
+      Scalar operands[static_cast<std::size_t>(2 * PacketSize)], q[static_cast<std::size_t>(PacketSize)];
+      for (int i = 0; i < PacketSize; ++i) {
+        operands[i] = Scalar(three, four);
+        operands[PacketSize + i] = i == 0 ? Scalar(near_min, zero) : Scalar(zero, zero);
+      }
+      VERIFY_IS_EQUAL(pdiv_packet_exceptions<Packet>(operands, q) & ~FE_DIVBYZERO, 0);
+      VERIFY_IS_EQUAL(numext::real(q[0]), three / near_min);
+      VERIFY_IS_EQUAL(numext::imag(q[0]), four / near_min);
+      for (int i = 1; i < PacketSize; ++i) {
+        VERIFY((numext::isinf)(numext::real(q[i])) && (numext::isinf)(numext::imag(q[i])));
+      }
+
+      // Setting the exponent bit of tiny_divisor_cutoff in this magnitude gives a NaN. The test that tells a zero
+      // divisor from a tiny one must not compare that NaN, which would raise FE_INVALID.
+      const RealScalar large = numext::ldexp(
+          RealScalar(1.5), std::numeric_limits<RealScalar>::max_exponent - int(sizeof(RealScalar) * CHAR_BIT));
+      operands[0] = operands[PacketSize] = Scalar(large, zero);
+      VERIFY_IS_EQUAL(pdiv_packet_exceptions<Packet>(operands, q) & ~FE_DIVBYZERO, 0);
+      VERIFY_IS_EQUAL(q[0], Scalar(one, zero));
     }
 
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.

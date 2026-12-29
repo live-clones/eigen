@@ -44,6 +44,16 @@ EIGEN_STRONG_INLINE bool has_safe_reciprocal(const Scalar& a) {
   return has_safe_reciprocal(a, bool_constant<numeric_limits_is_iec559<typename NumTraits<Scalar>::Real>::value>());
 }
 
+template <typename RhsScalar, typename LhsScalar>
+EIGEN_STRONG_INLINE void divide_by_diagonal(RhsScalar& x, const LhsScalar& d) {
+  x /= d;
+}
+
+template <typename T, std::enable_if_t<has_iec559_binary_encoding<T>::value, int> = 0>
+EIGEN_STRONG_INLINE void divide_by_diagonal(std::complex<T>& x, const std::complex<T>& d) {
+  x = diagonal_quotient(x, d);
+}
+
 // Divides by a diagonal coefficient a with a safe reciprocal (see has_safe_reciprocal) through factors computed once:
 // x / a = x (1 / a). Rounded twice, x (1 / a) can overflow where x / a rounds to max. packets<Packet>() divides packets
 // of Scalar the same way.
@@ -433,7 +443,7 @@ EIGEN_STRONG_INLINE void trsmKernelL<Scalar, Index, Mode, Conjugate, TriStorageO
     inverse.set(divide ? Scalar(1) : d);
     EIGEN_IF_CONSTEXPR (TriStorageOrder != RowMajor) {
       if (divide) {
-        for (Index j = 0; j < otherSize; ++j) other(i, j) /= d;
+        for (Index j = 0; j < otherSize; ++j) divide_by_diagonal(other(i, j), d);
       }
     }
     for (Index j = 0; j < otherSize; ++j) {
@@ -456,7 +466,7 @@ EIGEN_STRONG_INLINE void trsmKernelL<Scalar, Index, Mode, Conjugate, TriStorageO
     }
     EIGEN_IF_CONSTEXPR (TriStorageOrder == RowMajor) {
       if (divide) {
-        for (Index j = 0; j < otherSize; ++j) other(i, j) /= d;
+        for (Index j = 0; j < otherSize; ++j) divide_by_diagonal(other(i, j), d);
       }
     }
   }
@@ -538,7 +548,7 @@ EIGEN_STRONG_INLINE void trsmKernelR<Scalar, Index, Mode, Conjugate, TriStorageO
           }
           for (; i < otherSize; ++i) r(i) = inverse.divide(r(i));
         } else {
-          for (Index i = 0; i < otherSize; ++i) r(i) /= rjj;
+          for (Index i = 0; i < otherSize; ++i) divide_by_diagonal(r(i), rjj);
         }
       }
     } else {
@@ -554,7 +564,7 @@ EIGEN_STRONG_INLINE void trsmKernelR<Scalar, Index, Mode, Conjugate, TriStorageO
           inverse.set(rjj);
           for (Index i = 0; i < otherSize; ++i) r(i) = inverse.divide(r(i));
         } else {
-          for (Index i = 0; i < otherSize; ++i) r(i) /= rjj;
+          for (Index i = 0; i < otherSize; ++i) divide_by_diagonal(r(i), rjj);
         }
       }
     }

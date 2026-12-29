@@ -10,6 +10,7 @@
 
 #include "sparse.h"
 #include "exception_test_helpers.h"
+#include "fp_control.h"
 
 template <typename Scalar>
 void initSPD(double density, Matrix<Scalar, Dynamic, Dynamic>& refMat, SparseMatrix<Scalar>& sparseMat) {
@@ -433,7 +434,35 @@ void sparse_triangular_solve_fill_in(Index n) {
   VERIFY_IS_APPROX(B.toDense(), DenseMatrix(refX.template triangularView<Upper>()));
 }
 
+void sparse_tiny_diagonal() {
+  using C = std::complex<double>;
+  ScopedFlushToZero gradual(FlushToZeroMode::None);
+  if (!gradual.isSupported()) return;
+  const double m = (std::numeric_limits<double>::min)();
+  SparseMatrix<C> a(1, 1);
+  a.insert(0, 0) = C(m / 2, m / 4);
+  a.makeCompressed();
+  const SparseMatrix<C, RowMajor> row_major = a;
+  forEachFlushToZeroMode([&](FlushToZeroMode mode) {
+    if (flushToZeroModeIncludes(mode, FlushToZeroMode::Inputs)) return;
+    const auto check = [&](const auto& lhs, auto& rhs) {
+      rhs.coeffRef(0, 0) = C(m, 3 * m);
+      lhs.template triangularView<Lower>().solveInPlace(rhs);
+      VERIFY_IS_APPROX(rhs.coeff(0, 0), C(4, 4));
+      rhs.coeffRef(0, 0) = C(m, 3 * m);
+      lhs.template triangularView<Upper>().solveInPlace(rhs);
+      VERIFY_IS_APPROX(rhs.coeff(0, 0), C(4, 4));
+    };
+    VectorXcd x(1);
+    check(a, x);
+    check(row_major, x);
+    SparseMatrix<C> rhs(1, 1);
+    check(a, rhs);
+  });
+}
+
 EIGEN_DECLARE_TEST(sparse_solvers) {
+  CALL_SUBTEST_2(sparse_tiny_diagonal());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1((sparse_triangular_solve_rhs_order<double, ColMajor>()));
     CALL_SUBTEST_1((sparse_triangular_solve_rhs_order<double, RowMajor>()));

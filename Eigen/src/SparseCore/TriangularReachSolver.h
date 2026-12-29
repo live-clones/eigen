@@ -133,7 +133,7 @@ void triangular_solve_over_reach(const StorageIndex* outerIndexPtr, const Storag
         eigen_assert(hasDiag && "sparse triangular solve: missing diagonal");
         // Missing diagonal is out of contract; divide by 0 for a deterministic inf/NaN,
         // rather than reading valuePtr[e-1] out of bounds.
-        x[j] /= hasDiag ? valuePtr[e - 1] : LhsScalar(0);
+        divide_by_diagonal(x[j], hasDiag ? valuePtr[e - 1] : LhsScalar(0));
       }
     } else {
       // s = first in-triangle entry (index >= j)
@@ -145,7 +145,7 @@ void triangular_solve_over_reach(const StorageIndex* outerIndexPtr, const Storag
       offEnd = colEnd;
       EIGEN_IF_CONSTEXPR (!UnitDiag) {
         eigen_assert(hasDiag && "sparse triangular solve: missing diagonal");
-        x[j] /= hasDiag ? valuePtr[s] : LhsScalar(0);  // missing diagonal -> inf/NaN, not an OOB read
+        divide_by_diagonal(x[j], hasDiag ? valuePtr[s] : LhsScalar(0));  // missing diagonal -> inf/NaN, not an OOB read
       }
     }
     xj = x[j];
@@ -251,7 +251,8 @@ void triangular_solve_over_reach_iter(const Eval& mat, const StorageIndex* xi, I
           }
         eigen_assert(hasDiag && "sparse triangular solve: missing diagonal");
         EIGEN_UNUSED_VARIABLE(hasDiag);
-        x[j] /= d;  // d == 0 when the diagonal is missing -> inf/NaN, consistent with the pointer path
+        // A missing diagonal gives d == 0, consistent with the pointer path.
+        divide_by_diagonal(x[j], d);
       }
       Scalar xj = x[j];
       for (typename Eval::InnerIterator it(mat, j); it && StorageIndex(it.index()) < j; ++it)
@@ -263,7 +264,7 @@ void triangular_solve_over_reach_iter(const Eval& mat, const StorageIndex* xi, I
       EIGEN_IF_CONSTEXPR (!UnitDiag) {
         eigen_assert(hasDiag && "sparse triangular solve: missing diagonal");
         // Missing diagonal -> inf/NaN, not it.value() on an ended/wrong iterator (see pointer path).
-        x[j] /= hasDiag ? it.value() : Scalar(0);
+        divide_by_diagonal(x[j], hasDiag ? it.value() : Scalar(0));
       }
       if (hasDiag) ++it;  // step past the stored diagonal (the divisor above, or a unit entry)
       Scalar xj = x[j];

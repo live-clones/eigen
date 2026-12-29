@@ -30,6 +30,19 @@ template <typename Scalar, typename Index, int Side, int Mode, bool Conjugate, i
           int OtherStorageOrder, int OtherInnerStride>
 struct triangular_solve_matrix;
 
+template <typename RhsScalar, typename LhsScalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto diagonal_quotient(const RhsScalar& x, const LhsScalar& d)
+    -> decltype(x / d) {
+  return x / d;
+}
+
+template <typename T, std::enable_if_t<has_iec559_binary_encoding<T>::value, int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::complex<T> diagonal_quotient(const std::complex<T>& x,
+                                                                        const std::complex<T>& d) {
+  if (EIGEN_PREDICT_FALSE(has_tiny_divisor(d))) return complex_divide_tiny(x, d);
+  return x / d;
+}
+
 // small helper struct extracting some traits on the underlying solver operation
 template <typename Lhs, typename Rhs, int Side>
 class trsolve_traits {
@@ -73,7 +86,7 @@ struct triangular_solver_selector<Lhs, Rhs, Side, Mode, NoUnrolling, RhsVectors,
         // No compound assignment: in device code, MSVC rejects it for std::complex. See arch/GPU/Complex.h.
         for (Index k = Forward ? 0 : i + 1; k < end; ++k)
           x = x - (OnLeft ? triangle.coeff(i, k) * rhs.coeff(k, j) : rhs.coeff(j, k) * triangle.coeff(k, i));
-        EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) x = x / triangle.coeff(i, i);
+        EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) x = diagonal_quotient(x, triangle.coeff(i, i));
         (OnLeft ? rhs.coeffRef(i, j) : rhs.coeffRef(j, i)) = x;
       }
     }
@@ -187,7 +200,7 @@ struct triangular_solver_unroller<Lhs, Rhs, Mode, LoopIndex, Size, false> {
     }
 
     EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag))
-      rhs.coeffRef(DiagIndex) = rhs.coeff(DiagIndex) / lhs.coeff(DiagIndex, DiagIndex);
+      rhs.coeffRef(DiagIndex) = diagonal_quotient(rhs.coeff(DiagIndex), lhs.coeff(DiagIndex, DiagIndex));
 
     triangular_solver_unroller<Lhs, Rhs, Mode, LoopIndex + 1, Size>::run(lhs, rhs);
   }

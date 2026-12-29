@@ -30,7 +30,7 @@ template <typename RealScalar>
 RealScalar generalized_eigen_split_pair_diagonal(const RealScalar& a, const RealScalar& b, RealScalar& aScaled,
                                                  RealScalar& bScaled, true_type) {
   int e = 0;
-  const RealScalar maxT = max_preserving_subnormals(abs_preserving_subnormals(a), abs_preserving_subnormals(b));
+  const RealScalar maxT = max_preserving_subnormals(numext::abs(a), numext::abs(b));
   if (numext::equal_strict(frexp_preserving_subnormals(maxT, e), RealScalar(0.5))) --e;
   aScaled = ldexp_preserving_subnormals(a, -e);
   bScaled = ldexp_preserving_subnormals(b, -e);

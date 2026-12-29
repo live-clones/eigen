@@ -15,6 +15,7 @@
 #define TEST_ENABLE_TEMPORARY_TRACKING
 
 #include "main.h"
+#include "fp_control.h"
 
 template <typename ViewType, typename = void>
 struct has_left_scalar_multiply : std::false_type {};
@@ -1055,6 +1056,37 @@ void triangular_solve_nonzero_rhs_zero_quotient_mode(const Tri& tri, Index diag_
 }
 #endif
 
+template <typename T, int Size>
+void triangular_solve_complex_diagonal() {
+  using C = std::complex<T>;
+  Matrix<C, Size, Size> a(1, 1);
+  Matrix<C, Size, 1> x;
+  x.resize(1);
+  volatile T real = T(7);
+  const C d(T(real), 13);
+  const C rhs = d * std::ldexp(T(1), 100);
+  a(0, 0) = d;
+  x(0) = rhs;
+  a.template triangularView<Lower>().solveInPlace(x);
+  EIGEN_IF_CONSTEXPR (Size == Dynamic) {
+    // The dynamic panel kernel can multiply by a rounded reciprocal.
+    VERIFY_IS_APPROX(x(0) / std::ldexp(T(1), 100), C(1, 0));
+  } else {
+    VERIFY_IS_EQUAL(x(0), rhs / d);
+  }
+
+  ScopedFlushToZero gradual(FlushToZeroMode::None);
+  if (!gradual.isSupported()) return;
+  const T minimum = (std::numeric_limits<T>::min)();
+  a(0, 0) = C(minimum / T(2), 0);
+  forEachFlushToZeroMode([&](FlushToZeroMode mode) {
+    if (flushToZeroModeIncludes(mode, FlushToZeroMode::Inputs)) return;
+    x(0) = C(minimum, 0);
+    a.template triangularView<Lower>().solveInPlace(x);
+    VERIFY_IS_EQUAL(x(0), C(2, 0));
+  });
+}
+
 template <typename Scalar, int StorageOrder>
 void triangular_solve_singular_zero_rhs() {
 #if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
@@ -1205,10 +1237,14 @@ EIGEN_DECLARE_TEST(triangular) {
   CALL_SUBTEST_3((triangular_solve_nonzero_rhs_zero_quotient<double, RowMajor>()));
   CALL_SUBTEST_4((mixed_selfadjoint_diagonal_sum<std::complex<double>, double>()));
   CALL_SUBTEST_4((mixed_selfadjoint_diagonal_sum<double, std::complex<double>>()));
+  CALL_SUBTEST_4((triangular_solve_complex_diagonal<float, 1>()));
+  CALL_SUBTEST_4((triangular_solve_complex_diagonal<float, Dynamic>()));
   CALL_SUBTEST_4((triangular_solve_singular_zero_rhs<std::complex<float>, ColMajor>()));
   CALL_SUBTEST_4((triangular_solve_singular_zero_rhs<std::complex<float>, RowMajor>()));
   CALL_SUBTEST_4((triangular_solve_nonzero_rhs_zero_quotient<std::complex<float>, ColMajor>()));
   CALL_SUBTEST_4((triangular_solve_nonzero_rhs_zero_quotient<std::complex<float>, RowMajor>()));
+  CALL_SUBTEST_5((triangular_solve_complex_diagonal<double, 1>()));
+  CALL_SUBTEST_5((triangular_solve_complex_diagonal<double, Dynamic>()));
   CALL_SUBTEST_5((triangular_solve_singular_zero_rhs<std::complex<double>, ColMajor>()));
   CALL_SUBTEST_5((triangular_solve_singular_zero_rhs<std::complex<double>, RowMajor>()));
   CALL_SUBTEST_5((triangular_solve_nonzero_rhs_zero_quotient<std::complex<double>, ColMajor>()));

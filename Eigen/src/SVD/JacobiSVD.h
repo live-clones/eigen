@@ -1031,10 +1031,10 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
       m_singularValues.coeffRef(i) = numext::abs(a);
       if (computeU()) matrixU.col(i) *= numext::conj(internal::jacobi_unit_phase(m_workMatrix.coeff(i, i)));
     } else {
-      // m_workMatrix.coeff(i,i) is already real. Its magnitude and sign are read from the representation for float
-      // and double: a subnormal entry compares as zero under DAZ, and an abs() that widens flushes it under FTZ.
+      // m_workMatrix.coeff(i,i) is already real. Its sign is read from the representation for float and double: a
+      // subnormal entry compares as zero under DAZ. On the host, numext::abs preserves a subnormal.
       RealScalar a = numext::real(m_workMatrix.coeff(i, i));
-      m_singularValues.coeffRef(i) = internal::abs_preserving_subnormals(a);
+      m_singularValues.coeffRef(i) = numext::abs(a);
       if (computeU() && internal::is_negative_preserving_subnormals(a)) matrixU.col(i) = -matrixU.col(i);
     }
   }

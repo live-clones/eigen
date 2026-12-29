@@ -24,6 +24,71 @@ EIGEN_GCC_FAST_MATH_COMPLEX_VECTORIZE_WORKAROUND_PUSH
 // Complex Arithmetic and Functions
 //----------------------------------------------------------------------
 
+// numext::divide(x, y) out of line. Clang packs scalar divisions that it inlines into a loop over the elements of a
+// packet, and the spare lanes can multiply an infinity by zero, which raises FE_INVALID.
+template <typename Scalar>
+EIGEN_DONT_INLINE Scalar complex_divide_element(const Scalar& x, const Scalar& y) {
+  return numext::divide(x, y);
+}
+
+// pdiv_complex for packets where an intermediate result can underflow or overflow. As there, x = a + i*b and
+// y = c + i*d. This is out of line to keep pdiv_complex small enough for compilers to inline the loops that call it.
+template <typename Packet>
+EIGEN_DONT_INLINE Packet pdiv_complex_special(const Packet& x, const Packet& y) {
+  using Scalar = typename unpacket_traits<Packet>::type;
+  using RealPacket = typename unpacket_traits<Packet>::as_real;
+  using RealScalar = typename unpacket_traits<RealPacket>::type;
+  constexpr int size = unpacket_traits<Packet>::size;
+  Scalar divisors[static_cast<std::size_t>(size)];
+  pstoreu(divisors, y);
+  bool any_tiny = false;
+  for (int i = 0; i < size; ++i) any_tiny |= has_tiny_divisor(divisors[i]);
+  if (any_tiny) {
+    // The scalar path scales the tiny divisors.
+    Scalar values[static_cast<std::size_t>(size)];
+    pstoreu(values, x);
+    for (int i = 0; i < size; ++i) values[i] = complex_divide_element(values[i], divisors[i]);
+    return ploadu<Packet>(values);
+  }
+
+  const RealPacket one = pset1<RealPacket>(RealScalar(1));
+  const RealPacket abs_y = pabs(y.v);
+  const RealPacket abs_y_flip = pcplxflip(Packet(abs_y)).v;
+  const RealPacket max_y = pmax(abs_y, abs_y_flip);
+
+  // As in pdiv_complex, y_scaled = y / max(|c|, |d|). Here the larger component can be infinite, so only the smaller
+  // one is divided, and the larger one selects 1. Elements with |c| == |d|, which include 0 / 0 and inf / inf, select 1
+  // for both and divide by 2. A divisor of 1 would not do: Clang rewrites x / (z ? 1 : m) as z ? x : x / m.
+  const RealPacket ratio =
+      pdiv(pmin(abs_y, abs_y_flip), pselect(pcmp_eq(abs_y, abs_y_flip), pset1<RealPacket>(RealScalar(2)), max_y));
+  RealPacket y_scaled = pselect(pcmp_lt(abs_y, abs_y_flip), ratio, one);
+  y_scaled = por(y_scaled, pandnot(y.v, abs_y));  // copy the signs of c and d
+  RealPacket denom = pmul(y.v, y_scaled);
+  denom = padd(denom, pcplxflip(Packet(denom)).v);
+  const Packet num = pmul(x, pconj(Packet(y_scaled)));
+
+  // The denominator lies in [m, 2 m] for m = max(|c|, |d|) and the numerator's components are at most |a| + |b|.
+  // Either can overflow where x / y is finite. Elements whose numerator or denominator overflowed are recomputed with
+  // x (y) scaled by 1/4 where it has a component above highest / 4, and the quotient by the inverse scale. The scaling
+  // can lose a subnormal component, so elements that did not overflow keep the unscaled quotient.
+  const RealPacket quarter_highest = pset1<RealPacket>(NumTraits<RealScalar>::highest() / RealScalar(4));
+  const RealPacket cst_quarter = pset1<RealPacket>(RealScalar(0.25));
+  const RealPacket abs_x = pabs(x.v);
+  const RealPacket large_x = pcmp_lt(quarter_highest, pmax(abs_x, pcplxflip(Packet(abs_x)).v));
+  const RealPacket large_y = pcmp_lt(quarter_highest, max_y);
+  const Packet x_in(pselect(large_x, pmul(x.v, cst_quarter), x.v));
+  const RealPacket y_in = pselect(large_y, pmul(y.v, cst_quarter), y.v);
+  const RealPacket unscale =
+      pmul(pselect(large_x, pset1<RealPacket>(RealScalar(4)), one), pselect(large_y, cst_quarter, one));
+  RealPacket denom_in = pmul(y_in, y_scaled);
+  denom_in = padd(denom_in, pcplxflip(Packet(denom_in)).v);
+  const Packet num_in = pmul(x_in, pconj(Packet(y_scaled)));
+  const RealPacket inf = pinf<RealPacket>();
+  RealPacket overflow = por(pcmp_eq(pabs(num.v), inf), pcmp_eq(pabs(denom), inf));
+  overflow = por(overflow, pcplxflip(Packet(overflow)).v);
+  return Packet(pselect(overflow, pmul(pdiv(num_in.v, denom_in), unscale), pdiv(num.v, denom)));
+}
+
 template <typename Packet>
 EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pdiv_complex(const Packet& x, const Packet& y) {
   using RealPacket = typename unpacket_traits<Packet>::as_real;
@@ -31,47 +96,35 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pdiv_complex(const Pa
   // In the following we annotate the code for the case where the inputs
   // are a pair length-2 SIMD vectors representing a single pair of complex
   // numbers x = a + i*b, y = c + i*d.
-  const RealPacket one = pset1<RealPacket>(RealScalar(1));
   const RealPacket abs_y = pabs(y.v);
-  const RealPacket abs_y_flip = pcplxflip(Packet(abs_y)).v;
+  const RealPacket max_y = pmax(abs_y, pcplxflip(Packet(abs_y)).v);  // max(|c|, |d|)
 
-  const RealPacket mask = pcmp_lt(abs_y, abs_y_flip);  // |c| < |d|
-  // min(|c|, |d|) / max(|c|, |d|) never divides by zero for a nonzero denominator, even in unused elements. Elements
-  // with |c| == |d|, which include 0 / 0 and inf / inf, divide by 2 instead; they select 1 below. A divisor of 1 would
-  // not do: Clang rewrites x / (z ? 1 : m) as z ? x : x / m.
-  const RealPacket ratio =
-      pdiv(pmin(abs_y, abs_y_flip),
-           pselect(pcmp_eq(abs_y, abs_y_flip), pset1<RealPacket>(RealScalar(2)), pmax(abs_y, abs_y_flip)));
-  RealPacket y_scaled = pselect(mask, ratio, one);
-  y_scaled = por(y_scaled, pandnot(y.v, abs_y));  // copy signs in case |c| == |d|
-  RealPacket denom = pmul(y.v, y_scaled);
-  denom = padd(denom, pcplxflip(Packet(denom)).v);  // c * c' + d * d'
-  Packet num = pmul(x, pconj(Packet(y_scaled)));    // a * c' + b * d', -a * d + b * c
-  RealPacket result = pdiv(num.v, denom);
-  // y_scaled = y / max(|c|, |d|), so the denominator lies in [m, 2 m] for m = max(|c|, |d|) and the numerator's
-  // components are at most |a| + |b|. Either can overflow where x / y is finite, which needs a component above
-  // highest / 4. Elements whose numerator or denominator overflowed are recomputed with x (y) scaled by 1/4 where it
-  // has such a component, and the quotient by the inverse scale. The scaling can lose a subnormal component, so
-  // elements that did not overflow keep the unscaled quotient.
+  // An intermediate result can underflow for a tiny divisor, and overflow for a component above highest / 4. A single
+  // branch tests for both.
+  const RealPacket cutoff = pset1<RealPacket>(numext::bit_cast<RealScalar>(tiny_divisor_cutoff<RealScalar>()));
   const RealPacket quarter_highest = pset1<RealPacket>(NumTraits<RealScalar>::highest() / RealScalar(4));
-  if (EIGEN_PREDICT_FALSE(predux_any(pcmp_lt(quarter_highest, pmax(pabs(x.v), abs_y))))) {
-    const RealPacket cst_quarter = pset1<RealPacket>(RealScalar(0.25));
-    const RealPacket abs_x = pabs(x.v);
-    const RealPacket large_x = pcmp_lt(quarter_highest, pmax(abs_x, pcplxflip(Packet(abs_x)).v));
-    const RealPacket large_y = pcmp_lt(quarter_highest, pmax(abs_y, abs_y_flip));
-    const Packet x_in(pselect(large_x, pmul(x.v, cst_quarter), x.v));
-    const RealPacket y_in = pselect(large_y, pmul(y.v, cst_quarter), y.v);
-    const RealPacket unscale =
-        pmul(pselect(large_x, pset1<RealPacket>(RealScalar(4)), one), pselect(large_y, cst_quarter, one));
-    RealPacket denom_in = pmul(y_in, y_scaled);
-    denom_in = padd(denom_in, pcplxflip(Packet(denom_in)).v);
-    const Packet num_in = pmul(x_in, pconj(Packet(y_scaled)));
-    const RealPacket inf = pinf<RealPacket>();
-    RealPacket overflow = por(pcmp_eq(pabs(num.v), inf), pcmp_eq(pabs(denom), inf));
-    overflow = por(overflow, pcplxflip(Packet(overflow)).v);
-    result = pselect(overflow, pmul(pdiv(num_in.v, denom_in), unscale), result);
+  const RealPacket is_small = pcmp_lt(max_y, cutoff);
+  const RealPacket is_large = pcmp_lt(quarter_highest, pmax(pabs(x.v), abs_y));
+  if (EIGEN_PREDICT_FALSE(predux_any(por(is_small, is_large)))) {
+    // A zero divisor is small as well but needs no scaling, and zeros fill the unused elements of every partial packet.
+    // The cutoff has a single bit set, an exponent bit that is clear in all smaller magnitudes. Setting it turns a zero
+    // into the cutoff and any other small magnitude into a larger normal number, which also compares correctly where
+    // subnormal inputs are flushed. It could turn a large magnitude into a NaN, whose comparison raises FE_INVALID, so
+    // mask the exponent with low_bits. Masking with is_small is not enough: Clang applies it after the comparison.
+    const RealPacket low_bits = pset1<RealPacket>(numext::bit_cast<RealScalar>(tiny_divisor_cutoff<RealScalar>() - 1));
+    const RealPacket is_tiny = pand(is_small, pcmp_lt(cutoff, por(cutoff, pand(abs_y, low_bits))));
+    // Pass copies: taking the address of x and y would store them to memory for every packet.
+    if (predux_any(por(is_tiny, is_large))) return pdiv_complex_special(Packet(x.v), Packet(y.v));
   }
-  return Packet(result);
+
+  // y_scaled = y / max(|c|, |d|). The only small divisors left are zeros. Dividing them by the cutoff avoids 0 / 0, and
+  // setting the bits of 1 gives them +-1, as for other elements with |c| == |d|.
+  RealPacket y_scaled = pdiv(y.v, pmax(max_y, cutoff));
+  y_scaled = por(y_scaled, pand(is_small, pset1<RealPacket>(RealScalar(1))));
+  RealPacket denom = pmul(y.v, y_scaled);
+  denom = padd(denom, pcplxflip(Packet(denom)).v);      // c * c' + d * d'
+  const Packet num = pmul(x, pconj(Packet(y_scaled)));  // a * c' + b * d', -a * d + b * c
+  return Packet(pdiv(num.v, denom));
 }
 
 template <typename Packet>
