@@ -2093,6 +2093,59 @@ void test_sparse_dense_product_empty_blocks() {
       }
 }
 
+// Products into destinations without direct access, which have no data() or strides. Coefficients outside the
+// destination must keep their value. All values are small integers, so the results are exact.
+template <typename Scalar, int SparseOrder, int DenseOrder>
+void test_sparse_dense_product_indirect_destination() {
+  using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic, DenseOrder>;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  const std::vector<Index> idx = {8, 1, 5, 0, 10, 3, 7};
+  const Index rows = Index(idx.size()), depth = 5, size = 11;
+  const auto value = [](Index i, Index j) { return Scalar(static_cast<RealScalar>((3 * i + 5 * j) % 7 - 3)); };
+  const DenseMatrix refA = DenseMatrix::NullaryExpr(rows, depth, value);
+  SparseMatrix<Scalar, SparseOrder> A = refA.sparseView();
+  for (int uncompressed = 0; uncompressed < 2; ++uncompressed) {
+    if (uncompressed) A.uncompress();
+    // With one column, the result is a vector at run time only.
+    for (Index cols : {1, 3}) {
+      const DenseMatrix B = DenseMatrix::NullaryExpr(depth, cols, value), product = refA.lazyProduct(B);
+      const DenseMatrix y0 = DenseMatrix::Constant(size, cols, Scalar(100));
+      DenseMatrix assigned = y0, added = y0;
+      for (Index i = 0; i < rows; ++i) {
+        assigned.row(idx[std::size_t(i)]) = product.row(i);
+        added.row(idx[std::size_t(i)]) += product.row(i);
+      }
+      DenseMatrix y = y0;
+      y(idx, placeholders::all).noalias() += A * B;
+      VERIFY_IS_CWISE_EQUAL(y, added);
+      y(idx, placeholders::all).noalias() -= A * B;
+      VERIFY_IS_CWISE_EQUAL(y, y0);
+      y(idx, placeholders::all).noalias() = A * B;
+      VERIFY_IS_CWISE_EQUAL(y, assigned);
+      DenseMatrix z = y0.transpose();
+      z(placeholders::all, idx).noalias() += B.transpose() * A.transpose();
+      VERIFY_IS_CWISE_EQUAL(z, added.transpose());
+      z(placeholders::all, idx).noalias() = B.transpose() * A.transpose();
+      VERIFY_IS_CWISE_EQUAL(z, assigned.transpose());
+
+      const Vector x = B.col(0);
+      Vector v = y0.col(0);
+      v(idx).noalias() += A * x;
+      VERIFY_IS_CWISE_EQUAL(v, added.col(0));
+      v(idx).noalias() = A * x;
+      VERIFY_IS_CWISE_EQUAL(v, assigned.col(0));
+      v(idx).transpose().noalias() += x.transpose() * A.transpose();
+      VERIFY_IS_CWISE_EQUAL(v(idx), product.col(0) + product.col(0));
+      v.resize(rows);
+      v.reverse().noalias() = A * x;
+      VERIFY_IS_CWISE_EQUAL(v.reverse(), product.col(0));
+      v.reverse().noalias() -= A * x;
+      VERIFY(v.isZero(0));
+    }
+  }
+}
+
 template <int Order>
 void test_sparse_cwise_product_operand_types() {
   using Left = noncommutative_scalar::TaggedScalar<0>;
@@ -3669,6 +3722,14 @@ EIGEN_DECLARE_TEST(sparse_product) {
     CALL_SUBTEST_1((test_sparse_dense_product_empty_blocks<ColMajor, RowMajor>()));
     CALL_SUBTEST_1((test_sparse_dense_product_empty_blocks<RowMajor, ColMajor>()));
     CALL_SUBTEST_1((test_sparse_dense_product_empty_blocks<RowMajor, RowMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<double, ColMajor, ColMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<double, ColMajor, RowMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<double, RowMajor, ColMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<double, RowMajor, RowMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<std::complex<float>, ColMajor, ColMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<std::complex<float>, ColMajor, RowMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<std::complex<float>, RowMajor, ColMajor>()));
+    CALL_SUBTEST_15((test_sparse_dense_product_indirect_destination<std::complex<float>, RowMajor, RowMajor>()));
     CALL_SUBTEST_1((sparse_product<SparseMatrix<double, ColMajor>>()));
     CALL_SUBTEST_1((sparse_product<SparseMatrix<double, RowMajor>>()));
     CALL_SUBTEST_1((bug_942<double>()));

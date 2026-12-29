@@ -241,6 +241,11 @@ struct sparse_time_dense_product_impl<SparseLhsType, DenseRhsType, DenseResType,
   // Direct pointer path: works for both compressed and non-compressed storage.
   static void runImpl(const SparseLhsType& lhs, const DenseRhsType& rhs, DenseResType& res, const AlphaType& alpha,
                       std::true_type /* has_compressed_access */) {
+    runCompressed(lhs, rhs, res, alpha, bool_constant<has_direct_access<Res>::value>());
+  }
+
+  static void runCompressed(const SparseLhsType& lhs, const DenseRhsType& rhs, DenseResType& res,
+                            const AlphaType& alpha, std::true_type /* has_direct_access<Res> */) {
     using LhsScalar = typename Lhs::Scalar;
     using StorageIndex = typename Lhs::StorageIndex;
     const Lhs& mat = lhs;
@@ -404,6 +409,14 @@ struct sparse_time_dense_product_impl<SparseLhsType, DenseRhsType, DenseResType,
       }
     }
     // Non-unit result stride: use coeffRef() for result access
+    runCompressed(lhs, rhs, res, alpha, std::false_type());
+  }
+
+  static void runCompressed(const SparseLhsType& lhs, const DenseRhsType& rhs, DenseResType& res,
+                            const AlphaType& alpha, std::false_type /* has_direct_access<Res> */) {
+    const Lhs& mat = lhs;
+    const auto* vals = mat.valuePtr();
+    const auto* inds = mat.innerIndexPtr();
     for (Index c = 0; c < rhs.cols(); ++c) {
       for (Index j = 0; j < lhs.outerSize(); ++j) {
         typename ScalarBinaryOpTraits<AlphaType, typename Rhs::Scalar>::ReturnType rhs_j(alpha * rhs.coeff(j, c));
