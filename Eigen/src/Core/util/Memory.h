@@ -950,12 +950,19 @@ class aligned_stack_memory_handler {
    * Note that \a ptr can be 0 regardless of the other parameters.
    * This constructor takes care of constructing/initializing the elements of the buffer if required by the scalar type
    *T (see NumTraits<T>::RequireInitialization). In this case, the buffer elements will also be destructed when this
-   *handler will be destructed. Finally, if \a dealloc is true, then the pointer \a ptr is freed.
+   *handler will be destructed. Finally, if \a dealloc is true, then the pointer \a ptr is freed by the destructor,
+   *or by this constructor if the construction of an element throws.
    **/
   EIGEN_DEVICE_FUNC aligned_stack_memory_handler(T* ptr, std::size_t size, bool dealloc)
       : m_ptr(ptr), m_size(size), m_deallocate(dealloc) {
     EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) {
-      if (m_ptr) Eigen::internal::default_construct_elements_of_array(m_ptr, size);
+      if (m_ptr) {
+        EIGEN_TRY { Eigen::internal::default_construct_elements_of_array(m_ptr, size); }
+        EIGEN_CATCH(...) {
+          if (m_deallocate) Eigen::internal::scratch_free<T>(m_ptr);
+          EIGEN_THROW;
+        }
+      }
     }
   }
   EIGEN_DEVICE_FUNC ~aligned_stack_memory_handler() {
@@ -998,24 +1005,13 @@ struct local_nested_eval_wrapper<Xpr, NbEvaluations, true> {
   EIGEN_DEVICE_FUNC local_nested_eval_wrapper(const Xpr& xpr, Scalar* ptr)
       : object(ptr == 0 ? Eigen::internal::scratch_malloc<Scalar>(allocation_bytes<Scalar>(xpr.size())) : ptr,
                xpr.rows(), xpr.cols()),
-        m_deallocate(ptr == 0) {
-    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      if (object.data())
-        Eigen::internal::default_construct_elements_of_array(object.data(), static_cast<std::size_t>(object.size()));
-    }
+        m_storage(object.data(), static_cast<std::size_t>(object.size()), ptr == 0) {
     object = xpr;
   }
 
-  EIGEN_DEVICE_FUNC ~local_nested_eval_wrapper() {
-    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      if (object.data())
-        Eigen::internal::destruct_elements_of_array(object.data(), static_cast<std::size_t>(object.size()));
-    }
-    if (m_deallocate) Eigen::internal::scratch_free<Scalar>(object.data());
-  }
-
  private:
-  bool m_deallocate;
+  // Destructs the scalars and frees a buffer allocated here, also when the assignment above throws.
+  aligned_stack_memory_handler<Scalar> m_storage;
 };
 
 #endif  // EIGEN_ALLOCA

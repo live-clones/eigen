@@ -60,6 +60,7 @@ struct ReallocationScalar {
   static int live_resources;
   static int defaults_before_throw;
   static int moves_before_throw;
+  static int assignments_before_throw;
 
   std::unique_ptr<int> value;
 
@@ -83,6 +84,10 @@ struct ReallocationScalar {
   }
 
   ReallocationScalar& operator=(const ReallocationScalar& other) {
+#ifdef EIGEN_EXCEPTIONS
+    if (assignments_before_throw == 0) throw ConstructionFailure{};
+#endif
+    if (assignments_before_throw > 0) --assignments_before_throw;
     *value = *other.value;
     return *this;
   }
@@ -95,6 +100,7 @@ struct ReallocationScalar {
   static void reset_failures() {
     defaults_before_throw = -1;
     moves_before_throw = -1;
+    assignments_before_throw = -1;
   }
 };
 
@@ -102,6 +108,7 @@ int ReallocationScalar::live_objects = 0;
 int ReallocationScalar::live_resources = 0;
 int ReallocationScalar::defaults_before_throw = -1;
 int ReallocationScalar::moves_before_throw = -1;
+int ReallocationScalar::assignments_before_throw = -1;
 
 // Usable without construction, so RequireInitialization is 0, but it records its own address: relocating its bytes
 // leaves `self` pointing at the old storage.
@@ -471,6 +478,39 @@ void sparse_matrix_from_solve_allocation_failure() {
   VERIFY_IS_EQUAL(llt.info(), Success);
   verify_failed_construction_frees<SpMat>(llt.solve(rhs));
 }
+
+#if defined(EIGEN_ALLOCA) && !defined(EIGEN_NO_ALLOCA)
+// Evaluates an expression into a local temporary on the heap, as an outer product does with a large operand. Wherever
+// the construction or the assignment of a coefficient throws, the scalars must be destroyed and the buffer freed.
+void local_nested_eval_failure() {
+  using Scalar = ReallocationScalar;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  const int size = 4;
+  Scalar::reset_failures();
+  {
+    const Vector source(size);
+    for (int* successes_before_throw : {&Scalar::defaults_before_throw, &Scalar::assignments_before_throw}) {
+      for (int successes = 0; successes <= size; ++successes) {
+        const int live_before = live_allocations;
+        bool caught = false;
+        *successes_before_throw = successes;
+        try {
+          internal::local_nested_eval_wrapper<Vector, Dynamic, true> copy(source, nullptr);
+        } catch (const Scalar::ConstructionFailure&) {
+          caught = true;
+        }
+        Scalar::reset_failures();
+        const int live_after = live_allocations;
+        VERIFY_IS_EQUAL(caught, successes < size);
+        VERIFY_IS_EQUAL(live_after, live_before);
+        VERIFY_IS_EQUAL(Scalar::live_objects, size);
+        VERIFY_IS_EQUAL(Scalar::live_resources, size);
+      }
+    }
+  }
+  VERIFY_IS_EQUAL(Scalar::live_objects, 0);
+}
+#endif
 #endif
 #endif
 
@@ -489,6 +529,9 @@ EIGEN_DECLARE_TEST(memory_reallocation) {
   CALL_SUBTEST(sparse_matrix_constructor_allocation_failure<ColMajor>());
   CALL_SUBTEST(sparse_matrix_constructor_allocation_failure<RowMajor>());
   CALL_SUBTEST(sparse_matrix_from_solve_allocation_failure());
+#if defined(EIGEN_ALLOCA) && !defined(EIGEN_NO_ALLOCA)
+  CALL_SUBTEST(local_nested_eval_failure());
+#endif
 #endif
   CALL_SUBTEST(sparse_reserve_failure());
   for (int successful_constructions : {0, 1}) {

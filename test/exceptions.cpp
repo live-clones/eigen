@@ -17,9 +17,10 @@
 #include "main.h"
 #include "AnnoyingScalar.h"
 
-#define CHECK_MEMLEAK(OP)                                                                                             \
+// COUNTDOWN is the number of the addition that throws.
+#define CHECK_MEMLEAK_AT(COUNTDOWN, OP)                                                                               \
   {                                                                                                                   \
-    AnnoyingScalar::countdown = 100;                                                                                  \
+    AnnoyingScalar::countdown = COUNTDOWN;                                                                            \
     int before = AnnoyingScalar::instances;                                                                           \
     bool exception_thrown = false;                                                                                    \
     EIGEN_TRY { OP; }                                                                                                 \
@@ -29,6 +30,7 @@
     }                                                                                                                 \
     VERIFY((AnnoyingScalar::dont_throw) || (exception_thrown && " no exception thrown in " && EIGEN_MAKESTRING(OP))); \
   }
+#define CHECK_MEMLEAK(OP) CHECK_MEMLEAK_AT(100, OP)
 
 #ifdef EIGEN_EXCEPTIONS
 struct assign_exception {};
@@ -115,6 +117,14 @@ EIGEN_DECLARE_TEST(exceptions) {
     CHECK_MEMLEAK(v0 = m0 * m1 * v1);
     CHECK_MEMLEAK(m2 = m0 * m1 * m2);
     CHECK_MEMLEAK((v0 + v1).dot(v0 + v1));
+    // An outer product evaluates one operand into a local temporary: the left one if the destination is column-major,
+    // the right one if it is row-major.
+    Matrix<AnnoyingScalar, Dynamic, Dynamic, ColMajor> col_major(n, n);
+    Matrix<AnnoyingScalar, Dynamic, Dynamic, RowMajor> row_major(n, n);
+    for (int countdown : {1, n / 2, n}) {
+      CHECK_MEMLEAK_AT(countdown, col_major.noalias() = (v0 + v1) * v0.transpose());
+      CHECK_MEMLEAK_AT(countdown, row_major.noalias() = v0 * (v0 + v1).transpose());
+    }
   }
 #ifdef EIGEN_EXCEPTIONS
   check_throwing_assign<Matrix<ThrowingAssignScalar, Dynamic, Dynamic>>(4, 4);
