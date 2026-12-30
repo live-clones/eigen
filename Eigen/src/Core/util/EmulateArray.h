@@ -65,7 +65,7 @@ class array {
 
   T values[n];
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array() {}
+  EIGEN_DEVICE_FUNC array() = default;
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array(const T& v) {
     EIGEN_STATIC_ASSERT(n == 1, YOU_MADE_A_PROGRAMMING_MISTAKE)
     values[0] = v;
