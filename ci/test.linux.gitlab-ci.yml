@@ -866,9 +866,17 @@ test:linux:loongarch64:gcc-14:default:contrib:
   variables:
     EIGEN_CI_TARGET_ARCH: riscv64
     EIGEN_CI_SKIP_APT: "true"
+    # Ends the script before the job timeout, which would skip after_script and
+    # the cache push.
+    RUNNER_SCRIPT_TIMEOUT: 1h50m
   tags:
     - riscv
   allow_failure: true
+  # One runner with one job slot, which a hung job can hold until the job limit;
+  # this caps the loss and does not fix the hang. A full suite takes under 40
+  # minutes, and a stuck test that ctest can kill adds up to 25 minutes, plus 3
+  # retries of 10 minutes.
+  timeout: 2h
 
 .test:linux:riscv64:gcc-15:default:
   extends: .test:linux:riscv64
