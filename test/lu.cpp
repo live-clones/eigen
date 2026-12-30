@@ -492,52 +492,61 @@ void lu_strided_pivots() {
   }
 }
 
+// Checks a partial pivoting LU of the N x N matrix a and returns the bound on |P A - L U|, Frobenius norm:
+//   |P A - L U| <= gamma_N |L| |U|, gamma_N ~ N eps / 2,   |l_ij| <= 1 up to rounding,   det(A) = sign(P) prod(u_ii).
+// The factor 4 N eps also covers the rounding of the residual, and of solve() in the caller. The determinant and the
+// product of the pivots each take N rounded multiplications, whatever the condition number of a.
+template <typename Lu, typename MatrixType>
+typename MatrixType::RealScalar check_partial_piv_factors(const Lu& lu, const MatrixType& a) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  const RealScalar eps = NumTraits<RealScalar>::epsilon();
+  const RealScalar tolerance = RealScalar(4 * a.rows()) * eps;
+  const MatrixType lower = lu.matrixLU().template triangularView<UnitLower>();
+  const MatrixType upper = lu.matrixLU().template triangularView<Upper>();
+  const RealScalar bound = tolerance * (lower.cwiseAbs() * upper.cwiseAbs()).norm();
+  VERIFY((numext::isfinite)(bound));
+  VERIFY(lower.cwiseAbs().maxCoeff() <= RealScalar(1) + RealScalar(4) * eps);
+  VERIFY((lu.permutationP() * a - lower * upper).norm() <= bound);
+  const Scalar det = Scalar(RealScalar(lu.permutationP().determinant())) * upper.diagonal().prod();
+  VERIFY(numext::abs(lu.determinant() - det) <= tolerance * numext::abs(det));
+  return bound;
+}
+
 // Fixed sizes up to 12 take the compile-time unrolled elimination; 13-16 take the runtime loop at a fixed size, and a
-// dynamic matrix of the same size takes the runtime loop at a runtime size. Both must choose the same pivots and report
-// the same first exactly-zero pivot.
+// dynamic matrix of the same size takes the runtime loop at a runtime size. Both must report the same first
+// exactly-zero pivot. Their factors, determinants and pivots are not compared: the kernels round differently, which can
+// reorder nearly tied pivot candidates, and the differences grow with the condition number.
 template <typename Scalar, int N, int Options>
 void lu_partial_piv_fixed() {
   using Fixed = Matrix<Scalar, N, N, Options>;
   using Dyn = Matrix<Scalar, Dynamic, Dynamic, Options>;
   using Vector = Matrix<Scalar, N, 1>;
   using RealScalar = typename NumTraits<Scalar>::Real;
-  using Pivots = Matrix<int, Dynamic, 1>;
   // Aliases rather than a constexpr local for the storage order: MSVC rejects a local constant used as a template
   // argument inside a capture-less lambda (C3493).
   using FixedImpl = internal::partial_lu_impl<Scalar, (Options & RowMajor) ? RowMajor : ColMajor, int, N>;
   using DynImpl = internal::partial_lu_impl<Scalar, (Options & RowMajor) ? RowMajor : ColMajor, int, Dynamic>;
-  const RealScalar eps = NumTraits<RealScalar>::epsilon();
 
   // Returns the index of the first exactly-zero pivot, which PartialPivLU discards, after checking that the fixed and
-  // the dynamic kernel agree on it, on the pivots, and on the parity of the transpositions.
+  // the dynamic kernel agree on it.
   auto first_zero_pivot = [](const Fixed& a) {
     Fixed fixed_lu = a;
     Dyn dyn_lu = a;
     Matrix<int, N, 1> fixed_tr;
-    Pivots dyn_tr(N);
+    Matrix<int, Dynamic, 1> dyn_tr(N);
     int fixed_nb = -1, dyn_nb = -1;
     const Index fixed_zero =
         FixedImpl::blocked_lu(N, N, fixed_lu.data(), fixed_lu.outerStride(), fixed_tr.data(), fixed_nb);
     const Index dyn_zero = DynImpl::blocked_lu(N, N, dyn_lu.data(), dyn_lu.outerStride(), dyn_tr.data(), dyn_nb);
     VERIFY_IS_EQUAL(fixed_zero, dyn_zero);
-    VERIFY_IS_EQUAL(Pivots(fixed_tr), dyn_tr);
-    VERIFY_IS_EQUAL(fixed_nb, dyn_nb);
     return fixed_zero;
   };
 
-  // P A = L U holds to the backward error bound |P A - L U| <= gamma_n |L| |U|, gamma_n ~ n u = n eps / 2; the factor
-  // 4 n eps leaves headroom for the Frobenius norm. The same bound holds for the residual of solve() relative to |x|.
-  auto check = [&](const Fixed& a) {
-    PartialPivLU<Fixed> lu(a);
-    PartialPivLU<Dyn> dyn(a);
-    VERIFY_IS_EQUAL(Pivots(lu.permutationP().indices()), Pivots(dyn.permutationP().indices()));
-    const Fixed lower = lu.matrixLU().template triangularView<UnitLower>();
-    const Fixed upper = lu.matrixLU().template triangularView<Upper>();
-    const RealScalar bound = RealScalar(4 * N) * eps * (lower.cwiseAbs() * upper.cwiseAbs()).norm();
-    VERIFY((numext::isfinite)(bound));
-    VERIFY((lu.permutationP() * a - lower * upper).norm() <= bound);
-    VERIFY((lu.matrixLU() - dyn.matrixLU()).norm() <= bound);
-    return bound;
+  // Checks both kernels and returns the bound of the fixed one.
+  auto check = [](const Fixed& a) {
+    check_partial_piv_factors(PartialPivLU<Dyn>(a), a);
+    return check_partial_piv_factors(PartialPivLU<Fixed>(a), a);
   };
 
   // Nonsingular random matrices: most steps swap rows, and every step runs a full rank-1 update.
@@ -546,7 +555,6 @@ void lu_partial_piv_fixed() {
     const RealScalar bound = check(a);
     VERIFY_IS_EQUAL(first_zero_pivot(a), Index(-1));
     const PartialPivLU<Fixed> lu(a);
-    VERIFY_IS_APPROX(lu.determinant(), PartialPivLU<Dyn>(a).determinant());
     const Vector b = Vector::Random();
     const Vector x = lu.solve(b);
     VERIFY((a * x - b).norm() <= bound * x.norm());
