@@ -347,10 +347,13 @@ class SparseMatrixBase : public EigenBase<Derived> {
     return Product<Derived, OtherDerived>(derived(), other.derived());
   }
 
+  // The friends below take a StorageBaseType, like the scalar * sparse one: nvc++ finds a call ambiguous between two
+  // friends that spell this type differently.
+
   // diagonal * sparse
   template <typename OtherDerived>
   friend const Product<OtherDerived, Derived> operator*(const DiagonalBase<OtherDerived>& lhs,
-                                                        const SparseMatrixBase& rhs) {
+                                                        const StorageBaseType& rhs) {
     return Product<OtherDerived, Derived>(lhs.derived(), rhs.derived());
   }
 
@@ -367,7 +370,7 @@ class SparseMatrixBase : public EigenBase<Derived> {
   // dense * sparse
   template <typename OtherDerived>
   friend const Product<OtherDerived, Derived> operator*(const MatrixBase<OtherDerived>& lhs,
-                                                        const SparseMatrixBase& rhs) {
+                                                        const StorageBaseType& rhs) {
     return Product<OtherDerived, Derived>(lhs.derived(), rhs.derived());
   }
 
@@ -384,7 +387,7 @@ class SparseMatrixBase : public EigenBase<Derived> {
    * The view is evaluated into a dense matrix, which the dense-sparse product then multiplies. */
   template <typename OtherDerived>
   friend const Product<OtherDerived, Derived> operator*(const TriangularBase<OtherDerived>& lhs,
-                                                        const SparseMatrixBase& rhs) {
+                                                        const StorageBaseType& rhs) {
     return Product<OtherDerived, Derived>(lhs.derived(), rhs.derived());
   }
 

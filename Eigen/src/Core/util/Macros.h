@@ -876,9 +876,9 @@
 #endif
 
 // constexpr for a constructor that default-initializes its base and assigns the coefficients in its body. Before C++20,
-// a constexpr constructor must initialize every base. GCC and Clang do not diagnose this in a template; nvcc does when
-// the base has a trivial default constructor, as PlainObjectBase has under EIGEN_NO_DEBUG.
-#if EIGEN_COMP_NVCC && EIGEN_COMP_CXXVER < 20
+// a constexpr constructor must initialize every base. GCC and Clang do not diagnose this in a template; nvcc and nvc++
+// do when the base has a trivial default constructor, as PlainObjectBase has under EIGEN_NO_DEBUG.
+#if (EIGEN_COMP_NVCC || EIGEN_COMP_NVHPC) && EIGEN_COMP_CXXVER < 20
 #define EIGEN_COEFF_CTOR_CONSTEXPR
 #else
 #define EIGEN_COEFF_CTOR_CONSTEXPR constexpr
