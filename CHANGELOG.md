@@ -113,6 +113,7 @@ Bug fixes:
 - `erfc()`, `ndtri()` and the `bessel_*()` functions did not compile for small fixed-size arrays that are evaluated with less than the widest packet, such as `Array4f` with AVX or `Array<float, 8, 1>` with AVX-512 [#3437, !3868]
 - `ArrayBase::cbrt()` and `MatrixBase::cwiseCbrt()` computed the coefficients that do not fill a packet with `std::cbrt`, which is off by up to 3.5 ULP in `double` with glibc 2.43, against less than 1 ULP for the packets. They now use the packet kernel for every coefficient, which makes `cbrt` of `float` arrays with only a few coefficients slower, by up to 2.8x with SSE2. A subnormal input gave itself or a wrong finite value where the hardware treats subnormal operands as zero, as 32-bit ARM NEON always does; it now gives its cube root [!3862]
 - An outer product such as `m = (a + b) * c.transpose()` leaked the scalars of a temporary when an operation of a custom scalar type threw an exception [!3921]
+- A `Ref` to a const fixed-size object that has to copy its argument, such as a `Ref<const Vector3f>` bound to a column of a row-major matrix, returned garbage for the first coefficients with GCC 16 [#3438]
 
 Breaking changes:
 - Assigning a sparse matrix, vector or expression to a writable `Ref<SparseMatrix>` or `Ref<SparseVector>` no longer compiles. It rebound the `Ref` to the source instead of writing through it, so the referenced matrix kept its values, and the `Ref` dangled once a temporary source was destroyed. Assigning a `Ref` of the same type still rebinds it [!3696]

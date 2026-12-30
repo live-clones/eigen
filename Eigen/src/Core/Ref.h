@@ -201,7 +201,7 @@ class RefBase : public MapBase<Derived> {
       internal::check_strided_extent(row_major ? cols : rows, row_major ? rows : cols, inner_stride, outer_stride);
     }
 
-    internal::construct_at<Base>(this, expr.data(), rows, cols);
+    Base::remap(expr.data(), rows, cols);
     internal::construct_at(&m_stride, (StrideType::OuterStrideAtCompileTime == 0) ? 0 : Index(outer_stride),
                            (StrideType::InnerStrideAtCompileTime == 0) ? 0 : inner_stride);
     return true;

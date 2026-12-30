@@ -80,6 +80,8 @@ class MapBase<Derived, ReadOnlyAccessors> : public internal::dense_xpr_base<Deri
   using Base::rowStride;
 
   using Base::operator=;
+  // The implicit one would silently rebind m_data instead of rejecting a write to read-only coefficients.
+  MapBase& operator=(const MapBase&) = delete;
 
   using CoeffReturnType = typename Base::CoeffReturnType;
 
@@ -154,11 +156,7 @@ class MapBase<Derived, ReadOnlyAccessors> : public internal::dense_xpr_base<Deri
   /** \internal Constructor for dynamically sized matrices */
   EIGEN_DEVICE_FUNC constexpr inline MapBase(PointerType dataPtr, Index rows, Index cols)
       : m_data(dataPtr), m_rows(rows), m_cols(cols) {
-    eigen_assert((dataPtr == 0) || (rows >= 0 && (RowsAtCompileTime == Dynamic || RowsAtCompileTime == rows) &&
-                                    cols >= 0 && (ColsAtCompileTime == Dynamic || ColsAtCompileTime == cols)));
-    // As in PlainObjectBase::resize(): kernels size fixed buffers from the compile-time bounds of the type.
-    eigen_assert((MaxRowsAtCompileTime == Dynamic || rows <= MaxRowsAtCompileTime) &&
-                 (MaxColsAtCompileTime == Dynamic || cols <= MaxColsAtCompileTime));
+    checkSizes(dataPtr, rows, cols);
     checkSanity<Derived>();
   }
 
@@ -169,6 +167,17 @@ class MapBase<Derived, ReadOnlyAccessors> : public internal::dense_xpr_base<Deri
  protected:
   EIGEN_DEFAULT_COPY_CONSTRUCTOR(MapBase)
   EIGEN_DEFAULT_EMPTY_CONSTRUCTOR_AND_DESTRUCTOR(MapBase)
+
+  EIGEN_DEVICE_FUNC static constexpr void checkSizes(PointerType dataPtr, Index rows, Index cols) {
+    EIGEN_ONLY_USED_FOR_DEBUG(dataPtr);
+    EIGEN_ONLY_USED_FOR_DEBUG(rows);
+    EIGEN_ONLY_USED_FOR_DEBUG(cols);
+    eigen_assert((dataPtr == 0) || (rows >= 0 && (RowsAtCompileTime == Dynamic || RowsAtCompileTime == rows) &&
+                                    cols >= 0 && (ColsAtCompileTime == Dynamic || ColsAtCompileTime == cols)));
+    // As in PlainObjectBase::resize(): kernels size fixed buffers from the compile-time bounds of the type.
+    eigen_assert((MaxRowsAtCompileTime == Dynamic || rows <= MaxRowsAtCompileTime) &&
+                 (MaxColsAtCompileTime == Dynamic || cols <= MaxColsAtCompileTime));
+  }
 
   template <typename T, std::enable_if_t<(internal::traits<T>::Alignment > 0), int> = 0>
   EIGEN_DEVICE_FUNC void checkSanity() const {
@@ -198,9 +207,21 @@ class MapBase<Derived, ReadOnlyAccessors> : public internal::dense_xpr_base<Deri
 #endif
   }
 
+  /** \internal Maps other data, with the preconditions of MapBase(dataPtr, rows, cols).
+   *
+   * Do not construct a MapBase over this one instead: members of the derived class can lie in its tail padding, and
+   * reusing that storage ends their lifetime. */
+  EIGEN_DEVICE_FUNC void remap(PointerType dataPtr, Index rows, Index cols) {
+    m_data = dataPtr;
+    m_rows.setValue(rows);
+    m_cols.setValue(cols);
+    checkSizes(dataPtr, rows, cols);
+    checkSanity<Derived>();
+  }
+
   PointerType m_data;
-  const internal::variable_if_dynamic<Index, RowsAtCompileTime> m_rows;
-  const internal::variable_if_dynamic<Index, ColsAtCompileTime> m_cols;
+  internal::variable_if_dynamic<Index, RowsAtCompileTime> m_rows;
+  internal::variable_if_dynamic<Index, ColsAtCompileTime> m_cols;
 };
 
 /** \ingroup Core_Module

@@ -58,6 +58,9 @@ static_assert(has_nothrow_move<LLT<MatrixXd>>(), "LLT should be nothrow movable"
 static_assert(std::is_nothrow_copy_constructible<Stride<Dynamic, Dynamic>>::value, "Stride should be nothrow copyable");
 static_assert(std::is_nothrow_copy_constructible<Map<Matrix3d>>::value, "Map should be nothrow copyable");
 static_assert(std::is_nothrow_copy_constructible<Ref<VectorXd>>::value, "Ref should be nothrow copyable");
+// A copy assignment would map the data of the other object.
+static_assert(!std::is_copy_assignable<MapBase<Map<const MatrixXd>>>::value,
+              "MapBase of a read-only Map should not become copy assignable");
 constexpr Stride<Dynamic, Dynamic> stride_source(2, 3);
 constexpr Stride<Dynamic, Dynamic> stride_copy(stride_source);
 static_assert(stride_copy.outer() == 2 && stride_copy.inner() == 3, "Stride should be constexpr copyable");

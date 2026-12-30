@@ -647,6 +647,23 @@ void test_cref_move_ctor(const DenseBase<Derived> &expr) {
   VERIFY(test_is_equal(data1, obj_data2, MatrixType::MaxSizeAtCompileTime == Dynamic && owns_data));
 }
 
+// On some ABIs, m_object starts in the tail padding of MapBase if alignof(Scalar) < alignof(Scalar*). Setting up the
+// MapBase after the copy must keep the first coefficients (#3438).
+template <typename MatrixType>
+void test_cref_small_scalar_copy() {
+  using CRef = Ref<const MatrixType>;
+  const MatrixType m = MatrixType::Random();
+  const Matrix<typename MatrixType::Scalar, 2, MatrixType::SizeAtCompileTime> strided =
+      m.transpose().colwise().replicate(2);
+  CRef copied(strided.row(1));
+  VERIFY(copied.data() != &strided.coeffRef(1, 0));
+  VERIFY_IS_CWISE_EQUAL(copied, m);
+  const typename MatrixType::Scalar *copied_data = copied.data();
+  CRef moved(std::move(copied));
+  VERIFY(moved.data() != copied_data);
+  VERIFY_IS_CWISE_EQUAL(moved, m);
+}
+
 // A Ref to an empty object has a null data(), like its unused m_object: the move must still keep the sizes.
 template <typename CRef, typename Derived>
 void test_cref_move_ctor_empty(const DenseBase<Derived> &expr) {
@@ -865,6 +882,9 @@ EIGEN_DECLARE_TEST(ref) {
   CALL_SUBTEST_9(test_cref_move_ctor<MatrixXd>(MatrixXd(9, 5)));
   CALL_SUBTEST_9(test_cref_move_ctor<Matrix3d>(Matrix3d::Ones()));
   CALL_SUBTEST_9(test_cref_move_ctor<Matrix3d>(Matrix3d()));
+  CALL_SUBTEST_9(test_cref_small_scalar_copy<Vector3f>());
+  CALL_SUBTEST_9((test_cref_small_scalar_copy<Matrix<half, 5, 1>>()));
+  CALL_SUBTEST_9((test_cref_small_scalar_copy<Matrix<numext::int8_t, 7, 1>>()));
   CALL_SUBTEST_9(test_cref_move_ctor_empty<Ref<const MatrixXd>>(MatrixXd(5, 0)));
   CALL_SUBTEST_9(test_cref_move_ctor_empty<Ref<const MatrixXd>>(MatrixXd(0, 5)));
   CALL_SUBTEST_9(test_cref_move_ctor_empty<Ref<const MatrixXd>>(2 * MatrixXd(5, 0)));
