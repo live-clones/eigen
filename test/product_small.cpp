@@ -515,6 +515,37 @@ void small_plain_square_product() {
 #endif
 }
 
+// A product with an empty inner dimension is zero, in whole and in partial packets. Each size starts with a nonempty
+// product, so that a register which the empty one leaves unset is unlikely to hold zero. MSVC 14.29 failed for these
+// operands and destinations, but not for the product of a matrix and a plain vector.
+template <typename LhsScalar, typename RhsScalar>
+void product_empty_inner_packets() {
+  using Scalar = typename ScalarBinaryOpTraits<LhsScalar, RhsScalar>::ReturnType;
+  using Lhs = Matrix<LhsScalar, Dynamic, Dynamic>;
+  using Rhs = Matrix<RhsScalar, Dynamic, Dynamic, RowMajor>;
+  const Index one = 1;
+  for (const Index size : {1, 3, 4, 7, 40, 43}) {
+    for (const Index depth : {2, 0}) {
+      const Lhs tall = Lhs::Random(size, depth), flat = Lhs::Random(3, depth);
+      const Rhs narrow = Rhs::Random(depth, 3), wide = Rhs::Random(depth, size);
+      const Matrix<Scalar, Dynamic, 1> col = tall.lazyProduct(narrow.block(0, 1, depth, one).col(0));
+      const Matrix<Scalar, 1, Dynamic> row = flat.block(1, 0, one, depth).row(0).lazyProduct(wide);
+      const Matrix<Scalar, Dynamic, Dynamic> cols = tall.lazyProduct(narrow);
+      const Matrix<Scalar, Dynamic, Dynamic, RowMajor> rows = flat.lazyProduct(wide);
+      // A mixed product has row-major packets only if both operands are row-major.
+      const Matrix<LhsScalar, Dynamic, Dynamic, RowMajor> flatRow = flat;
+      const Matrix<Scalar, Dynamic, Dynamic, RowMajor> rowsRow = flatRow.lazyProduct(wide);
+      if (depth == 0) {
+        VERIFY((col.array() == Scalar(0)).all());
+        VERIFY((row.array() == Scalar(0)).all());
+        VERIFY((cols.array() == Scalar(0)).all());
+        VERIFY((rows.array() == Scalar(0)).all());
+        VERIFY((rowsRow.array() == Scalar(0)).all());
+      }
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(product_small) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(product(Matrix<float, 3, 2>()));
@@ -569,6 +600,11 @@ EIGEN_DECLARE_TEST(product_small) {
   }
 
   CALL_SUBTEST_6(product_small_regressions<0>());
+  CALL_SUBTEST_6((product_empty_inner_packets<float, float>()));
+  CALL_SUBTEST_6((product_empty_inner_packets<double, double>()));
+  CALL_SUBTEST_6((product_empty_inner_packets<std::complex<float>, std::complex<float>>()));
+  CALL_SUBTEST_6((product_empty_inner_packets<std::complex<double>, double>()));
+  CALL_SUBTEST_6((product_empty_inner_packets<float, std::complex<float>>()));
   CALL_SUBTEST_6(product_transposed_triple_bound<0>());
   CALL_SUBTEST_6(product_verify_rejects_nonfinite<0>());
   CALL_SUBTEST_6(product_verify_update(1e6f));

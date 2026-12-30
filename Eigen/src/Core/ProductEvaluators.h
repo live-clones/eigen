@@ -1626,13 +1626,14 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet product_packet_accumulate(Index inn
   using RhsPacket = decltype(rhs(Index(0)));
   const conj_helper<LhsPacket, RhsPacket, false, false> op;
   Packet res = pset1<Packet>(typename unpacket_traits<Packet>::type(0));
+  // MSVC 14.29 (AVX2, AVX512) otherwise sinks the zero initialization past the loop's entry test and returns an
+  // uninitialized register for an empty product.
+  if (innerDim <= 0) return res;
   Index i = 0;
   // Seeding mixed products from their first term preserves single-term signed zeros.
   EIGEN_IF_CONSTEXPR ((!std::is_same<LhsPacket, RhsPacket>::value)) {
-    if (innerDim > 0) {
-      res = op.pmul(lhs(0), rhs(0));
-      i = 1;
-    }
+    res = op.pmul(lhs(0), rhs(0));
+    i = 1;
   }
   for (; i < innerDim; ++i) res = op.pmadd(lhs(i), rhs(i), res);
   return res;
