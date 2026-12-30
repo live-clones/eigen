@@ -3081,6 +3081,48 @@ void packetmath_rvv_mask_pandnot() {
     }
   }
 }
+
+template <typename Scalar, typename Packet>
+void packetmath_rvv_round_no_invalid() {
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+  const Scalar nan = NumTraits<Scalar>::quiet_NaN();
+  const Scalar inf = NumTraits<Scalar>::infinity();
+  const Scalar highest = NumTraits<Scalar>::highest();
+  const Scalar samples[] = {
+      Scalar(-2.5f), nan, Scalar(1.5f), inf, Scalar(-1.25f), -inf, Scalar(0.5f), highest, Scalar(-0.5f), -highest,
+  };
+  constexpr int NumSamples = static_cast<int>(sizeof(samples) / sizeof(samples[0]));
+
+  Scalar in[PacketSize], out[PacketSize];
+  for (int offset = 0; offset < NumSamples; offset += PacketSize) {
+    for (int i = 0; i < PacketSize; ++i) in[i] = samples[(offset + i) % NumSamples];
+
+    const int rint_flags = fp_exceptions_raised_by_staged<PacketSize, PacketSize>(
+        FE_INVALID, in, out,
+        [](const Scalar* src, Scalar* dst) { internal::pstoreu(dst, internal::print(internal::ploadu<Packet>(src))); });
+    if (rint_flags >= 0) VERIFY_IS_EQUAL(rint_flags, 0);
+    for (int i = 0; i < PacketSize; ++i) {
+      if ((numext::isnan)(in[i])) {
+        VERIFY((numext::isnan)(out[i]));
+      } else {
+        VERIFY_IS_EQUAL(out[i], numext::rint(in[i]));
+      }
+    }
+
+    const int floor_flags =
+        fp_exceptions_raised_by_staged<PacketSize, PacketSize>(FE_INVALID, in, out, [](const Scalar* src, Scalar* dst) {
+          internal::pstoreu(dst, internal::pfloor(internal::ploadu<Packet>(src)));
+        });
+    if (floor_flags >= 0) VERIFY_IS_EQUAL(floor_flags, 0);
+    for (int i = 0; i < PacketSize; ++i) {
+      if ((numext::isnan)(in[i])) {
+        VERIFY((numext::isnan)(out[i]));
+      } else {
+        VERIFY_IS_EQUAL(out[i], numext::floor(in[i]));
+      }
+    }
+  }
+}
 #endif
 
 #if defined(EIGEN_VECTORIZE_SSE2)
@@ -5019,6 +5061,12 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet1Xd>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet2Xd>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet4Xd>()));
+  CALL_SUBTEST_1((packetmath_rvv_round_no_invalid<float, internal::Packet1Xf>()));
+  CALL_SUBTEST_1((packetmath_rvv_round_no_invalid<float, internal::Packet2Xf>()));
+  CALL_SUBTEST_1((packetmath_rvv_round_no_invalid<float, internal::Packet4Xf>()));
+  CALL_SUBTEST_2((packetmath_rvv_round_no_invalid<double, internal::Packet1Xd>()));
+  CALL_SUBTEST_2((packetmath_rvv_round_no_invalid<double, internal::Packet2Xd>()));
+  CALL_SUBTEST_2((packetmath_rvv_round_no_invalid<double, internal::Packet4Xd>()));
   CALL_SUBTEST_1((packetmath_rvv_mask_pandnot<float, internal::Packet1Xf>()));
   CALL_SUBTEST_2((packetmath_rvv_mask_pandnot<double, internal::Packet1Xd>()));
 #endif
@@ -5026,5 +5074,7 @@ EIGEN_DECLARE_TEST(packetmath) {
 #if defined(EIGEN_VECTORIZE_RVV10FP16)
   CALL_SUBTEST_13((packetmath_redux_infinities<half, internal::Packet1Xh>()));
   CALL_SUBTEST_13((packetmath_redux_infinities<half, internal::Packet2Xh>()));
+  CALL_SUBTEST_13((packetmath_rvv_round_no_invalid<half, internal::Packet1Xh>()));
+  CALL_SUBTEST_13((packetmath_rvv_round_no_invalid<half, internal::Packet2Xh>()));
 #endif
 }

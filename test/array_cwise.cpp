@@ -675,12 +675,7 @@ void pow_exceptions_test() {
     VERIFY(raised(Scalar(10), Scalar(-2) * decades, Scalar(0), FE_UNDERFLOW) != 0);
     VERIFY(raised(Scalar(10), Scalar(-8) * decades, Scalar(0), FE_UNDERFLOW) != 0);
   }
-#ifdef EIGEN_VECTORIZE_RVV10
-  // pfloor converts to an integer type, which raises FE_INVALID out of its range.
-  constexpr int kInvalid = 0;
-#else
   constexpr int kInvalid = FE_INVALID;
-#endif
   constexpr int kFlags = FE_OVERFLOW | FE_UNDERFLOW | FE_DIVBYZERO | kInvalid;
   VERIFY_IS_EQUAL(raised(inf, -inf, Scalar(0), kFlags), 0);
   VERIFY_IS_EQUAL(raised(-inf, inf, inf, kFlags), 0);

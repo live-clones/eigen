@@ -580,22 +580,25 @@ EIGEN_STRONG_INLINE Packet1Xf print<Packet1Xf>(const Packet1Xf& a) {
   const Packet1Xf limit = pset1<Packet1Xf>(static_cast<float>(1 << 23));
   const Packet1Xf abs_a = pabs(a);
 
-  PacketMask32 mask = __riscv_vmfne_vv_f32m1_b32(a, a, unpacket_traits<Packet1Xf>::size);
-  const Packet1Xf x = __riscv_vfadd_vv_f32m1_tumu(mask, a, a, a, unpacket_traits<Packet1Xf>::size);
-  const Packet1Xf new_x = __riscv_vfcvt_f_x_v_f32m1(__riscv_vfcvt_x_f_v_i32m1(a, unpacket_traits<Packet1Xf>::size),
-                                                    unpacket_traits<Packet1Xf>::size);
+  const size_t vl = unpacket_traits<Packet1Xf>::size;
+  const PacketMask32 not_nan = __riscv_vmfeq_vv_f32m1_b32(a, a, vl);
+  const PacketMask32 is_nan = __riscv_vmnot_m_b32(not_nan, vl);
+  const Packet1Xf x = __riscv_vfadd_vv_f32m1_tumu(is_nan, a, a, a, vl);
+  const PacketMask32 mask = __riscv_vmflt_vv_f32m1_b32_mu(not_nan, not_nan, abs_a, limit, vl);
+  const Packet1Xf new_x = __riscv_vfcvt_f_x_v_f32m1_m(mask, __riscv_vfcvt_x_f_v_i32m1_m(mask, a, vl), vl);
 
-  mask = __riscv_vmflt_vv_f32m1_b32(abs_a, limit, unpacket_traits<Packet1Xf>::size);
-  Packet1Xf signed_x = __riscv_vfsgnj_vv_f32m1(new_x, x, unpacket_traits<Packet1Xf>::size);
-  return __riscv_vmerge_vvm_f32m1(x, signed_x, mask, unpacket_traits<Packet1Xf>::size);
+  Packet1Xf signed_x = __riscv_vfsgnj_vv_f32m1(new_x, x, vl);
+  return __riscv_vmerge_vvm_f32m1(x, signed_x, mask, vl);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xf pfloor<Packet1Xf>(const Packet1Xf& a) {
+  const size_t vl = unpacket_traits<Packet1Xf>::size;
   Packet1Xf tmp = print<Packet1Xf>(a);
-  // If greater, subtract one.
-  PacketMask32 mask = __riscv_vmflt_vv_f32m1_b32(a, tmp, unpacket_traits<Packet1Xf>::size);
-  return __riscv_vfsub_vf_f32m1_tumu(mask, tmp, tmp, 1.0f, unpacket_traits<Packet1Xf>::size);
+  // If greater, subtract one; mask off NaN lanes so vmflt does not raise FE_INVALID.
+  const PacketMask32 not_nan = __riscv_vmfeq_vv_f32m1_b32(a, a, vl);
+  const PacketMask32 mask = __riscv_vmflt_vv_f32m1_b32_mu(not_nan, not_nan, a, tmp, vl);
+  return __riscv_vfsub_vf_f32m1_tumu(mask, tmp, tmp, 1.0f, vl);
 }
 
 template <>
@@ -1292,22 +1295,25 @@ EIGEN_STRONG_INLINE Packet1Xd print<Packet1Xd>(const Packet1Xd& a) {
   const Packet1Xd limit = pset1<Packet1Xd>(static_cast<double>(1ull << 52));
   const Packet1Xd abs_a = pabs(a);
 
-  PacketMask64 mask = __riscv_vmfne_vv_f64m1_b64(a, a, unpacket_traits<Packet1Xd>::size);
-  const Packet1Xd x = __riscv_vfadd_vv_f64m1_tumu(mask, a, a, a, unpacket_traits<Packet1Xd>::size);
-  const Packet1Xd new_x = __riscv_vfcvt_f_x_v_f64m1(__riscv_vfcvt_x_f_v_i64m1(a, unpacket_traits<Packet1Xd>::size),
-                                                    unpacket_traits<Packet1Xd>::size);
+  const size_t vl = unpacket_traits<Packet1Xd>::size;
+  const PacketMask64 not_nan = __riscv_vmfeq_vv_f64m1_b64(a, a, vl);
+  const PacketMask64 is_nan = __riscv_vmnot_m_b64(not_nan, vl);
+  const Packet1Xd x = __riscv_vfadd_vv_f64m1_tumu(is_nan, a, a, a, vl);
+  const PacketMask64 mask = __riscv_vmflt_vv_f64m1_b64_mu(not_nan, not_nan, abs_a, limit, vl);
+  const Packet1Xd new_x = __riscv_vfcvt_f_x_v_f64m1_m(mask, __riscv_vfcvt_x_f_v_i64m1_m(mask, a, vl), vl);
 
-  mask = __riscv_vmflt_vv_f64m1_b64(abs_a, limit, unpacket_traits<Packet1Xd>::size);
-  Packet1Xd signed_x = __riscv_vfsgnj_vv_f64m1(new_x, x, unpacket_traits<Packet1Xd>::size);
-  return __riscv_vmerge_vvm_f64m1(x, signed_x, mask, unpacket_traits<Packet1Xd>::size);
+  Packet1Xd signed_x = __riscv_vfsgnj_vv_f64m1(new_x, x, vl);
+  return __riscv_vmerge_vvm_f64m1(x, signed_x, mask, vl);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet1Xd pfloor<Packet1Xd>(const Packet1Xd& a) {
+  const size_t vl = unpacket_traits<Packet1Xd>::size;
   Packet1Xd tmp = print<Packet1Xd>(a);
-  // If greater, subtract one.
-  PacketMask64 mask = __riscv_vmflt_vv_f64m1_b64(a, tmp, unpacket_traits<Packet1Xd>::size);
-  return __riscv_vfsub_vf_f64m1_tumu(mask, tmp, tmp, 1.0, unpacket_traits<Packet1Xd>::size);
+  // If greater, subtract one; mask off NaN lanes so vmflt does not raise FE_INVALID.
+  const PacketMask64 not_nan = __riscv_vmfeq_vv_f64m1_b64(a, a, vl);
+  const PacketMask64 mask = __riscv_vmflt_vv_f64m1_b64_mu(not_nan, not_nan, a, tmp, vl);
+  return __riscv_vfsub_vf_f64m1_tumu(mask, tmp, tmp, 1.0, vl);
 }
 
 template <>
