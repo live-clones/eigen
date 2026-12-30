@@ -1228,6 +1228,14 @@ void check_complex_divide_ties_and_zero_signs() {
 #endif
 }
 
+// Kept out of line and outside FENV_ACCESS ON so numext::divide is optimized under default floating-point settings
+// (such as Clang SLP vectorization under -fno-trapping-math), where widening two float divisions to four lanes can
+// raise FE_INVALID in the spare lanes.
+template <typename T>
+EIGEN_DONT_INLINE std::complex<T> eval_complex_divide_default_fenv(const std::complex<T>& a, const std::complex<T>& b) {
+  return numext::divide(a, b);
+}
+
 #if EIGEN_COMP_MSVC
 #pragma float_control(precise, on, push)
 #pragma fenv_access(on)
@@ -1248,6 +1256,19 @@ EIGEN_DONT_INLINE int complex_divide_exceptions(const std::complex<T>& a, const 
   return fp_exceptions_raised_by_staged<4, 2>(
       FE_OVERFLOW | FE_UNDERFLOW | FE_INVALID | FE_DIVBYZERO, operands, quotient, [](const T* in, T* out) {
         const std::complex<T> q = numext::divide(std::complex<T>(in[0], in[1]), std::complex<T>(in[2], in[3]));
+        out[0] = q.real();
+        out[1] = q.imag();
+      });
+}
+
+template <typename T>
+EIGEN_DONT_INLINE int complex_divide_default_fenv_exceptions(const std::complex<T>& a, const std::complex<T>& b) {
+  const T operands[4] = {a.real(), a.imag(), b.real(), b.imag()};
+  T quotient[2];
+  return fp_exceptions_raised_by_staged<4, 2>(
+      FE_OVERFLOW | FE_UNDERFLOW | FE_INVALID | FE_DIVBYZERO, operands, quotient, [](const T* in, T* out) {
+        const std::complex<T> q =
+            eval_complex_divide_default_fenv(std::complex<T>(in[0], in[1]), std::complex<T>(in[2], in[3]));
         out[0] = q.real();
         out[1] = q.imag();
       });
@@ -1294,6 +1315,38 @@ void check_complex_divide_exceptions() {
     const int exceptions = complex_divide_exceptions(Complex(T(3), T(4)), b);
     if (exceptions >= 0) VERIFY_IS_EQUAL(exceptions & ~FE_DIVBYZERO, 0);
   }
+
+  // Repeat finite, tiny and zero divisors through an out-of-line caller outside FENV_ACCESS ON so the final float
+  // quotients are tested under default -fno-trapping-math optimization (including both branches of
+  // complex_divide_tiny).
+  const T near_min = T(4) * (std::numeric_limits<T>::min)();
+  const Complex default_fenv_cases[][2] = {
+      {Complex(T(3), T(4)), Complex(two, zero)},
+      {Complex(T(3), T(4)), Complex(zero, two)},
+      {Complex(T(3), T(4)), Complex(one, one)},
+      {Complex(T(3), T(4)), Complex(near_min, zero)},
+      {Complex(T(0.5), T(0.25)), Complex(near_min, zero)},
+      {Complex(zero, T(5)), Complex(T(4) * near_min, zero)},
+  };
+  for (const auto& operands : default_fenv_cases) {
+    const int exceptions = complex_divide_default_fenv_exceptions(operands[0], operands[1]);
+    if (exceptions >= 0) VERIFY_IS_EQUAL(exceptions, 0);
+  }
+  for (const Complex b : {Complex(zero, zero), Complex(-zero, zero), Complex(zero, -zero), Complex(-zero, -zero)}) {
+    const int exceptions = complex_divide_default_fenv_exceptions(Complex(T(3), T(4)), b);
+    if (exceptions >= 0) VERIFY_IS_EQUAL(exceptions & ~FE_DIVBYZERO, 0);
+  }
+  // Under input flushing (DAZ), a subnormal divisor still enters complex_divide_tiny and scales to zero.
+  // Mask FE_OVERFLOW as well: the unflushed quotient overflows where the scalar path or feholdexcept does not honor
+  // the flush mode.
+  const T denorm = std::numeric_limits<T>::denorm_min();
+  forEachFlushToZeroMode([&](FlushToZeroMode mode) {
+    if (!flushToZeroModeIncludes(mode, FlushToZeroMode::Inputs)) return;
+    for (const Complex a : {Complex(T(3), T(4)), Complex(T(0.5), T(0.25))}) {
+      const int exceptions = complex_divide_default_fenv_exceptions(a, Complex(denorm, zero));
+      if (exceptions >= 0) VERIFY_IS_EQUAL(exceptions & ~(FE_DIVBYZERO | FE_OVERFLOW), 0);
+    }
+  });
 }
 
 // The exceptions numext::sign(z) raises, or -1 where the environment cannot be held.

@@ -683,6 +683,35 @@ void check_complex_sign_overflow() {
   VERIFY(close(fastmath_scalar_sign(Scalar(RealScalar(0.6) * highest, one)), Scalar(RealScalar(1), RealScalar(0))));
 }
 
+template <typename Scalar>
+EIGEN_DONT_INLINE Scalar fastmath_scalar_divide(const Scalar& a, const Scalar& b) {
+  return numext::divide(a, b);
+}
+
+// Out-of-line numext::divide for complex float divisors above 2^126, whose reciprocal is subnormal and flushed to zero
+// by x86 rcpps under -ffast-math. Kept out of line because GCC can still SLP-vectorize an inlined, stored complex float
+// division (covered at max_val / 16 in check_complex_packet_arithmetic); operands use a volatile factor so nothing is
+// folded at compile time.
+void check_complex_divide_near_max() {
+  using Scalar = std::complex<float>;
+  const volatile float unit = 1.0f;
+  const float max_val = (std::numeric_limits<float>::max)() * unit;
+  const float half_max = max_val * 0.5f;
+  const float zero = 0.0f;
+  const float tol = 8.0f * NumTraits<float>::epsilon();
+  const auto check_case = [&](const Scalar& a, const Scalar& b, const Scalar& expected) {
+    const Scalar q = fastmath_scalar_divide(a, b);
+    VERIFY(has_finite_bits(q.real()));
+    VERIFY(has_finite_bits(q.imag()));
+    VERIFY_LE(numext::abs(q.real() - expected.real()), tol * (1.0f + numext::abs(expected.real())));
+    VERIFY_LE(numext::abs(q.imag() - expected.imag()), tol * (1.0f + numext::abs(expected.imag())));
+  };
+  check_case(Scalar(0.9f * max_val, zero), Scalar(max_val, zero), Scalar(0.9f, zero));
+  check_case(Scalar(0.4f * max_val, 0.4f * max_val), Scalar(half_max, zero), Scalar(0.8f, 0.8f));
+  check_case(Scalar(0.4f * max_val, 0.4f * max_val), Scalar(half_max, half_max), Scalar(0.8f, zero));
+  check_case(Scalar(0.9f * max_val, zero), Scalar(zero, max_val), Scalar(zero, -0.9f));
+}
+
 EIGEN_DECLARE_TEST(fastmath) {
   CALL_SUBTEST_14(check_complex_sign_overflow<float>());
   CALL_SUBTEST_15(check_complex_sign_overflow<double>());
@@ -699,6 +728,7 @@ EIGEN_DECLARE_TEST(fastmath) {
   check_inf_nan<long double>(false);
 
   CALL_SUBTEST_1(check_complex_fastmath<float>());
+  CALL_SUBTEST_1(check_complex_divide_near_max());
   CALL_SUBTEST_2(check_complex_fastmath<double>());
   CALL_SUBTEST_3(check_sign_dependent_functions<float>());
   CALL_SUBTEST_4(check_sign_dependent_functions<double>());

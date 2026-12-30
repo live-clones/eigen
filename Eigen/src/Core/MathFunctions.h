@@ -2840,6 +2840,48 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE T complex_divide_scalar_quotient(T x, T y) {
   return x / y;
 }
 
+// Final quotient pair (numerator_real / denominator, numerator_imag / denominator) for complex_divide_smith,
+// keeping the division after the exceptional-case check without raising spurious exceptions from spare SIMD lanes.
+template <typename T>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::complex<T> complex_divide_smith_quotient(const T& numerator_real,
+                                                                                    const T& numerator_imag,
+                                                                                    const T& denominator) {
+  return std::complex<T>(numerator_real / denominator, numerator_imag / denominator);
+}
+
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::complex<float> complex_divide_smith_quotient(float numerator_real,
+                                                                                        float numerator_imag,
+                                                                                        float denominator) {
+#if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__) && EIGEN_COMP_CLANG && \
+    EIGEN_ARCH_i386_OR_x86_64 && defined(__SSE2__)
+#if !defined(__FAST_MATH__) && !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
+  // Under -fno-trapping-math, Clang's SLP vectorizer widens two float divisions into a 4-lane divps whose spare lanes
+  // can divide 0 / 0 (movsldup on SSE3-AVX, or a flushed-to-zero denominator when CheckTiny is false), raising
+  // FE_INVALID. Fill the spare lanes with 0 / 1 and pin both vectors with a volatile asm so the division stays after
+  // the check, the upper lanes cannot be dropped, and they stay zero rather than inf for zero-padded callers.
+  using Float4 = float __attribute__((vector_size(16)));
+  Float4 num = {numerator_real, numerator_imag, 0.0f, 0.0f};
+  Float4 den = {denominator, denominator, 1.0f, 1.0f};
+  __asm__ __volatile__("" : "+x"(num), "+x"(den));
+  const Float4 q = num / den;
+  return std::complex<float>(q[0], q[1]);
+#else
+  // Under fast-math (or no-infinities combined with reciprocal-math), Clang lowers a 4-lane float division to rcpps
+  // plus a Newton step, flushing subnormal reciprocals (|denominator| > 2^126) to zero. Barrier-separate the two
+  // scalar divisions (also pinning real_quotient so Clang cannot pack them back into divps) to emit divss instead of
+  // widening or sharing 1 / denominator. Partial flag combinations such as -ffast-math -fhonor-nans or
+  // -fno-honor-infinities -freciprocal-math set none of the macros above and still take the 4-lane rcpps path.
+  volatile_barrier(denominator);
+  float real_quotient = numerator_real / denominator;
+  volatile_barrier(real_quotient);
+  volatile_barrier(denominator);
+  return std::complex<float>(real_quotient, numerator_imag / denominator);
+#endif
+#else
+  return std::complex<float>(numerator_real / denominator, numerator_imag / denominator);
+#endif
+}
+
 // Smith's quotient where a numerator or the denominator has overflowed: a (b) is scaled by 1/4 where a component
 // exceeds highest / 4, and the quotient by the inverse scale. rscale and iscale are Smith's ratios for b.
 template <typename T>
@@ -2945,7 +2987,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::complex<T> complex_divide_smith(const
     const bool overflowed = large_numerator || (numext::isinf)(denominator);
     return smith_exceptional_quotient(a, b, rscale, iscale, overflowed, Check());
   }
-  return std::complex<T>(numerator_real / denominator, numerator_imag / denominator);
+  return complex_divide_smith_quotient(numerator_real, numerator_imag, denominator);
 }
 
 // A subnormal divisor can give a zero Smith denominator under output flushing.
