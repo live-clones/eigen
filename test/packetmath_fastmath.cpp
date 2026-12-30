@@ -443,7 +443,9 @@ void verify_sqrt_special_lanes() {
 #if defined(EIGEN_VECTORIZE_AVX512) && EIGEN_FAST_MATH
 // Positive floats below 2^-92, subnormals included, take the square root instruction and are correctly rounded. clang
 // replaced the plain intrinsic by an estimate, which left results off by up to 2 ulps and, from clang 19 on, returned 0
-// for subnormals. The step is prime, and sqrt in double followed by a rounding to float is correctly rounded.
+// for subnormals. The step is prime, and sqrt in double followed by a rounding to float is correctly rounded. The
+// reference stores the double root in a volatile: -ffast-math otherwise narrows the two steps to a float square root,
+// for which clang 14 emits an estimate that returns 0 for subnormals.
 void verify_sqrt_small_avx512() {
   using Bits = Eigen::numext::uint32_t;
   const Eigen::ScopedFlushToZero gradual(Eigen::FlushToZeroMode::None);
@@ -453,8 +455,8 @@ void verify_sqrt_small_avx512() {
     sqrt_packet<float, Eigen::internal::Packet16f>(input, output);
     for (int i = 0; i < 16; ++i) {
       if (Eigen::numext::bit_cast<Bits>(input[i]) >= Bits(0x11800000)) break;
-      VERIFY_IS_EQUAL(Eigen::numext::bit_cast<Bits>(output[i]),
-                      Eigen::numext::bit_cast<Bits>(float(std::sqrt(double(input[i])))));
+      const volatile double root = std::sqrt(double(input[i]));
+      VERIFY_IS_EQUAL(Eigen::numext::bit_cast<Bits>(output[i]), Eigen::numext::bit_cast<Bits>(float(root)));
     }
   }
 }
@@ -488,8 +490,8 @@ inline Eigen::numext::uint32_t float_ulp_distance(float a, float b) {
 // sqrt and rsqrt of finite positive normal values. The NEON implementations guard the zero and infinity inputs with
 // an infinity constant; clang >= 19 under -ffinite-math-only folds that constant to poison and used to delete the
 // guarded computation, so every finite input returned 0 (rsqrt) or garbage (sqrt on ARMv7). The references are
-// computed in double and compared on the bits; the tolerance only has to separate the Newton iterations from a
-// deleted computation.
+// compared on the bits and computed in double, except that -ffast-math may narrow the sqrt one to a float estimate; the
+// tolerance only has to separate the Newton iterations from a deleted computation.
 template <typename Packet>
 void verify_sqrt_rsqrt_finite_packet() {
   constexpr int packet_size = Eigen::internal::unpacket_traits<Packet>::size;
