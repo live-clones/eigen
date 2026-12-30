@@ -55,7 +55,10 @@ static void BM_SYMV_Upper(benchmark::State& state) {
 }
 
 // clang-format off
-#define SYMV_SIZES ->Arg(8)->Arg(16)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Arg(2048)
+// Sizes that are not multiples of 8 leave columns, and rows of a partial packet.
+#define SYMV_SIZES \
+  ->Arg(7)->Arg(8)->Arg(16)->Arg(23)->Arg(32)->Arg(64)->Arg(67)->Arg(128)->Arg(131)->Arg(256)->Arg(259)->Arg(512) \
+  ->Arg(1024)->Arg(2048)
 BENCHMARK(BM_SYMV_Lower<float>) SYMV_SIZES ->Name("SYMV_Lower_float");
 BENCHMARK(BM_SYMV_Lower<double>) SYMV_SIZES ->Name("SYMV_Lower_double");
 BENCHMARK(BM_SYMV_Upper<float>) SYMV_SIZES ->Name("SYMV_Upper_float");

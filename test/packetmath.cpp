@@ -962,6 +962,39 @@ void packetmath_madd_variants_zero_sign() {
   }
 }
 
+// The multiply-add variants of complex scalars use the plain product, like pmul: small integers are exact, and a
+// product of an infinity with NaN parts stays NaN, where C99 Annex G recovers an infinity.
+template <typename Scalar, std::enable_if_t<!NumTraits<Scalar>::IsComplex, int> = 0>
+void packetmath_madd_complex_scalar() {}
+
+template <typename Scalar, std::enable_if_t<NumTraits<Scalar>::IsComplex, int> = 0>
+void packetmath_madd_complex_scalar() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  auto draw = [] { return Scalar(RealScalar(internal::random<int>(-9, 9)), RealScalar(internal::random<int>(-9, 9))); };
+  for (int i = 0; i < 100; ++i) {
+    Scalar a = draw(), b = draw(), c = draw();
+    Scalar ab(numext::real(a) * numext::real(b) - numext::imag(a) * numext::imag(b),
+              numext::real(a) * numext::imag(b) + numext::imag(a) * numext::real(b));
+    VERIFY_IS_EQUAL(internal::pmul(a, b), ab);
+    VERIFY_IS_EQUAL(internal::pmadd(a, b, c), Scalar(ab + c));
+    VERIFY_IS_EQUAL(internal::pmsub(a, b, c), Scalar(ab - c));
+    VERIFY_IS_EQUAL(internal::pnmadd(a, b, c), Scalar(c - ab));
+    VERIFY_IS_EQUAL(internal::pnmsub(a, b, c), Scalar(-ab - c));
+  }
+#if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
+  Scalar a(NumTraits<RealScalar>::infinity(), NumTraits<RealScalar>::quiet_NaN());
+  Scalar b(RealScalar(1), RealScalar(1));
+  auto parts_are_nan = [](const Scalar& x) {
+    return (numext::isnan)(numext::real(x)) && (numext::isnan)(numext::imag(x));
+  };
+  VERIFY(parts_are_nan(internal::pmul(a, b)));
+  VERIFY(parts_are_nan(internal::pmadd(a, b, b)));
+  VERIFY(parts_are_nan(internal::pmsub(a, b, b)));
+  VERIFY(parts_are_nan(internal::pnmadd(a, b, b)));
+  VERIFY(parts_are_nan(internal::pnmsub(a, b, b)));
+#endif
+}
+
 template <typename Scalar, typename Packet,
           std::enable_if_t<!NumTraits<Scalar>::IsInteger && !NumTraits<Scalar>::IsComplex, int> = 0>
 void packetmath_madd_variants_zero_sign() {
@@ -1260,6 +1293,7 @@ void packetmath() {
   packetmath_madd_variants_fusion<Scalar, Packet>();
 #if !defined(__FAST_MATH__)  // -fno-signed-zeros leaves the sign of a zero unspecified
   packetmath_madd_variants_zero_sign<Scalar, Packet>();
+  packetmath_madd_complex_scalar<Scalar>();
 #endif
   CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasAdd, REF_MADD, internal::pmadd);
   EIGEN_IF_CONSTEXPR (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
@@ -4850,6 +4884,7 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_14(simd_instruction_sets_in_use());
   g_first_pass = true;
   for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_12(packetmath_madd_complex_scalar<std::complex<long double>>());
     CALL_SUBTEST_1(test::runner<float>::run());
     CALL_SUBTEST_2(test::runner<double>::run());
     CALL_SUBTEST_3(test::runner<int8_t>::run());

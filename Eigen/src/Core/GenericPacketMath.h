@@ -1880,14 +1880,48 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet ploadt_ro(const typename unpacket_t
 #if !defined(EIGEN_GPUCC)
 
 template <>
-inline std::complex<float> pmul(const std::complex<float>& a, const std::complex<float>& b) {
+EIGEN_ALWAYS_INLINE std::complex<float> pmul(const std::complex<float>& a, const std::complex<float>& b) {
   return std::complex<float>(a.real() * b.real() - a.imag() * b.imag(), a.imag() * b.real() + a.real() * b.imag());
 }
 
 template <>
-inline std::complex<double> pmul(const std::complex<double>& a, const std::complex<double>& b) {
+EIGEN_ALWAYS_INLINE std::complex<double> pmul(const std::complex<double>& a, const std::complex<double>& b) {
   return std::complex<double>(a.real() * b.real() - a.imag() * b.imag(), a.imag() * b.real() + a.real() * b.imag());
 }
+
+template <>
+EIGEN_ALWAYS_INLINE std::complex<long double> pmul(const std::complex<long double>& a,
+                                                   const std::complex<long double>& b) {
+  return complex_multiply(a, b);
+}
+
+// a * b + c by the same formula. The fused sums are in the order of the x86 complex packets.
+template <typename RealScalar>
+struct complex_pmadd_impl {
+  using Scalar = std::complex<RealScalar>;
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmadd(const Scalar& a, const Scalar& b, const Scalar& c) {
+    EIGEN_IF_CONSTEXPR (scalar_madd_uses_fma<RealScalar>::value) {
+      return Scalar(numext::fma(a.real(), b.real(), numext::fma(RealScalar(-a.imag()), b.imag(), c.real())),
+                    numext::fma(a.real(), b.imag(), numext::fma(a.imag(), b.real(), c.imag())));
+    }
+    return pmul(a, b) + c;
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmsub(const Scalar& a, const Scalar& b, const Scalar& c) {
+    return pmadd(a, b, Scalar(-c));
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pnmadd(const Scalar& a, const Scalar& b, const Scalar& c) {
+    return pmadd(Scalar(-a), b, c);
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pnmsub(const Scalar& a, const Scalar& b, const Scalar& c) {
+    return pmadd(Scalar(-a), b, Scalar(-c));
+  }
+};
+template <>
+struct pmadd_impl<std::complex<float>> : complex_pmadd_impl<float> {};
+template <>
+struct pmadd_impl<std::complex<double>> : complex_pmadd_impl<double> {};
+template <>
+struct pmadd_impl<std::complex<long double>> : complex_pmadd_impl<long double> {};
 
 #endif
 

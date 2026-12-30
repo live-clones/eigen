@@ -420,6 +420,89 @@ void selfadjoint_one_column_extreme_factors() {
   }
 }
 
+template <typename Scalar, bool IsComplex = NumTraits<Scalar>::IsComplex>
+struct small_integer {
+  static Scalar run() { return Scalar(internal::random<int>(-2, 2)); }
+};
+template <typename Scalar>
+struct small_integer<Scalar, true> {
+  static Scalar run() {
+    using RealScalar = typename NumTraits<Scalar>::Real;
+    return Scalar(RealScalar(internal::random<int>(-2, 2)), RealScalar(internal::random<int>(-2, 2)));
+  }
+};
+
+template <typename RealScalar>
+void set_imaginary_part(RealScalar&, const RealScalar&) {}
+template <typename RealScalar>
+void set_imaginary_part(std::complex<RealScalar>& a, const RealScalar& imag) {
+  a.imag(imag);
+}
+
+// Integers, so that the results are exact. The other triangle, the coefficients around the matrix and the result, and
+// the imaginary parts of the diagonal must not be used.
+template <typename MatrixType, unsigned int UpLo>
+void selfadjoint_vector_exact(Index n) {
+  using Scalar = typename MatrixType::Scalar;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  auto integer = [](Index, Index) { return small_integer<Scalar>::run(); };
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  // Not a finite number, which a product with a zero from a partial load would hide.
+  RealScalar unused = NumTraits<RealScalar>::IsInteger ? RealScalar(100) : NumTraits<RealScalar>::quiet_NaN();
+  MatrixType full = MatrixType::NullaryExpr(n, n, integer);
+  full = (full + full.adjoint()).eval();
+  MatrixType storage = MatrixType::Constant(n + 3, n + 3, Scalar(unused));
+  Block<MatrixType> a = storage.block(1, 2, n, n);
+  a.template triangularView<UpLo>() = full;
+  for (Index i = 0; i < n; ++i) set_imaginary_part(a.coeffRef(i, i), unused);
+  Vector x = Vector::NullaryExpr(n, 1, integer), y = Vector::NullaryExpr(n + 2, 1, integer);
+  Scalar alpha = small_integer<Scalar>::run() + Scalar(3);
+
+  // Without products of matrices, which share kernels with the tested ones.
+  Vector ax = Vector::Zero(n), conj_ax = ax, a_conj_x = ax, conj_a_conj_x = ax;
+  for (Index j = 0; j < n; ++j)
+    for (Index i = 0; i < n; ++i) {
+      ax(i) += full(i, j) * x(j);
+      conj_ax(i) += numext::conj(full(i, j)) * x(j);
+      a_conj_x(i) += full(i, j) * numext::conj(x(j));
+      conj_a_conj_x(i) += numext::conj(full(i, j)) * numext::conj(x(j));
+    }
+  auto verify = [&](const Vector& result, const Vector& product) {
+    Vector expected = y;
+    for (Index i = 0; i < n; ++i) expected(i + 1) += alpha * product(i);
+    VERIFY_IS_CWISE_EQUAL(result, expected);
+  };
+  Vector result = y;
+  result.segment(1, n).noalias() += alpha * (a.template selfadjointView<UpLo>() * x);
+  verify(result, ax);
+  result = y;
+  result.segment(1, n).noalias() += alpha * (a.conjugate().template selfadjointView<UpLo>() * x);
+  verify(result, conj_ax);
+  result = y;
+  result.segment(1, n).noalias() += alpha * (a.template selfadjointView<UpLo>() * x.conjugate());
+  verify(result, a_conj_x);
+  result = y;
+  result.segment(1, n).noalias() += alpha * (a.conjugate().template selfadjointView<UpLo>() * x.conjugate());
+  verify(result, conj_a_conj_x);
+}
+
+// Every remainder of rows and columns, and some larger sizes.
+template <typename Scalar>
+void selfadjoint_vector_sizes(Index max_size) {
+  using ColMatrix = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
+  using RowMatrix = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
+  std::vector<Index> sizes;
+  for (Index n = 0; n <= 36; ++n) sizes.push_back(n);
+  for (Index n : {83, 101, 162, 603})
+    if (n <= max_size) sizes.push_back(n);
+  for (Index n : sizes) {
+    selfadjoint_vector_exact<ColMatrix, Lower>(n);
+    selfadjoint_vector_exact<ColMatrix, Upper>(n);
+    selfadjoint_vector_exact<RowMatrix, Lower>(n);
+    selfadjoint_vector_exact<RowMatrix, Upper>(n);
+  }
+}
+
 EIGEN_DECLARE_TEST(product_selfadjoint) {
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
@@ -464,4 +547,13 @@ EIGEN_DECLARE_TEST(product_selfadjoint) {
   CALL_SUBTEST_14((selfadjoint_one_column_sizes<double, Upper>()));
   CALL_SUBTEST_15((selfadjoint_one_column_sizes<std::complex<double>, Lower>()));
   CALL_SUBTEST_16((selfadjoint_one_column_sizes<std::complex<double>, Upper>()));
+  CALL_SUBTEST_18(selfadjoint_vector_sizes<float>(1000));
+  CALL_SUBTEST_18(selfadjoint_vector_sizes<double>(1000));
+  CALL_SUBTEST_19(selfadjoint_vector_sizes<std::complex<float>>(1000));
+  CALL_SUBTEST_19(selfadjoint_vector_sizes<std::complex<double>>(1000));
+  // Complex numbers without packets.
+  CALL_SUBTEST_20(selfadjoint_vector_sizes<std::complex<long double>>(36));
+  CALL_SUBTEST_20(selfadjoint_vector_sizes<half>(36));
+  CALL_SUBTEST_20(selfadjoint_vector_sizes<int>(162));
+  CALL_SUBTEST_20(selfadjoint_vector_sizes<int16_t>(36));
 }
