@@ -165,6 +165,8 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const
  * Example: \include MatrixBase_cwiseQuotient.cpp
  * Output: \verbinclude MatrixBase_cwiseQuotient.out
  *
+ * A divisor of the real type of a complex dividend divides both of its parts.
+ *
  * \sa class CwiseBinaryOp, cwiseProduct(), cwiseInverse()
  */
 template <typename OtherDerived>

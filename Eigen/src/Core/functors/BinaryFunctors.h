@@ -501,6 +501,14 @@ struct scalar_quotient_op : binary_op_base<LhsScalar, RhsScalar> {
     using Result = internal::integer_result_t<result_type, decltype(numext::divide(a, b))>;
     return static_cast<Result>(numext::divide(a, b));
   }
+  // cwiseQuotient() of a complex and a real expression passes the real divisor to the complex functor. Divide both
+  // parts by it. Real is deduced, so only an argument of the dividend's real type selects this overload.
+  template <typename Real, std::enable_if_t<std::is_same<LhsScalar, std::complex<Real>>::value &&
+                                                std::is_same<RhsScalar, LhsScalar>::value,
+                                            int> = 0>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type operator()(const LhsScalar& a, const Real& b) const {
+    return numext::divide(a, b);
+  }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b) const {
     return internal::pdiv(a, b);
