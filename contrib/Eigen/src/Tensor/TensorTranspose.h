@@ -1098,14 +1098,14 @@ EIGEN_STRONG_INLINE void transpose_chunks(Vec (&v)[4]) {
 
 // Register k of the packed side in memory order. Storing each lane of v by itself instead alternates between cache
 // lines; with GCC that took up to 1.7 times as long as the scalar loops.
-template <int k, int K>
-EIGEN_STRONG_INLINE Packet4i transpose_packed_register(const Packet4i (&v)[K]) {
+template <int k, std::size_t N>
+EIGEN_STRONG_INLINE Packet4i transpose_packed_register(const Packet4i (&v)[N]) {
   return v[k];
 }
 #if defined(EIGEN_VECTORIZE_AVX2)
-template <int k, int K>
-EIGEN_STRONG_INLINE Packet8i transpose_packed_register(const Packet8i (&v)[K]) {
-  constexpr int a = 2 * k, b = 2 * k + 1;  // Chunk j is in lane j / K of v[j % K].
+template <int k, std::size_t N>
+EIGEN_STRONG_INLINE Packet8i transpose_packed_register(const Packet8i (&v)[N]) {
+  constexpr int K = static_cast<int>(N), a = 2 * k, b = 2 * k + 1;  // Chunk j is in lane j / K of v[j % K].
   return _mm256_permute2x128_si256(v[a % K], v[b % K], (a / K) | ((2 + b / K) << 4));
 }
 #endif

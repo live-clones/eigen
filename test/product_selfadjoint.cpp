@@ -462,14 +462,14 @@ void selfadjoint_vector_exact(Index n) {
   Vector ax = Vector::Zero(n), conj_ax = ax, a_conj_x = ax, conj_a_conj_x = ax;
   for (Index j = 0; j < n; ++j)
     for (Index i = 0; i < n; ++i) {
-      ax(i) += full(i, j) * x(j);
-      conj_ax(i) += numext::conj(full(i, j)) * x(j);
-      a_conj_x(i) += full(i, j) * numext::conj(x(j));
-      conj_a_conj_x(i) += numext::conj(full(i, j)) * numext::conj(x(j));
+      ax(i) += Scalar(full(i, j) * x(j));
+      conj_ax(i) += Scalar(numext::conj(full(i, j)) * x(j));
+      a_conj_x(i) += Scalar(full(i, j) * numext::conj(x(j)));
+      conj_a_conj_x(i) += Scalar(numext::conj(full(i, j)) * numext::conj(x(j)));
     }
   auto verify = [&](const Vector& result, const Vector& product) {
     Vector expected = y;
-    for (Index i = 0; i < n; ++i) expected(i + 1) += alpha * product(i);
+    for (Index i = 0; i < n; ++i) expected(i + 1) += Scalar(alpha * product(i));
     VERIFY_IS_CWISE_EQUAL(result, expected);
   };
   Vector result = y;

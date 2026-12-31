@@ -3877,10 +3877,10 @@ void packetmath_dup_components() {
   constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
   const RealScalar special[] = {RealScalar(0), -RealScalar(0), NumTraits<RealScalar>::infinity(),
                                 -NumTraits<RealScalar>::infinity()};
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar real[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar imag[PacketSize];
-  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar pval[PacketSize];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data[static_cast<std::size_t>(PacketSize)];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar real[static_cast<std::size_t>(PacketSize)];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar imag[static_cast<std::size_t>(PacketSize)];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar pval[static_cast<std::size_t>(PacketSize)];
   for (int shift = 0; shift < 8; ++shift) {
     for (int i = 0; i < PacketSize; ++i) {
       // Random coefficients for shift < 4, then every special value next to a random one.
