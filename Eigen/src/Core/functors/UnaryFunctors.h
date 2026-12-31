@@ -75,6 +75,36 @@ struct scalar_score_coeff_op : scalar_abs_op<Scalar> {
 template <typename Scalar>
 struct functor_traits<scalar_score_coeff_op<Scalar>> : functor_traits<scalar_abs_op<Scalar>> {};
 
+/** \internal
+ * \brief Template functor to compute the score of a scalar in the pivot search of PartialPivLU
+ *
+ * This is scalar_score_coeff_op, except for complex scalars for which that is the absolute value.
+ */
+template <typename Scalar, typename = void>
+struct scalar_partial_pivot_score_op : scalar_score_coeff_op<Scalar> {};
+template <typename Scalar, typename Enable>
+struct functor_traits<scalar_partial_pivot_score_op<Scalar, Enable>> : functor_traits<scalar_score_coeff_op<Scalar>> {};
+
+/** \internal
+ * \brief The score |Re x| + |Im x| of a complex x, as in BLAS's IxAMAX, which LAPACK's xGETRF uses
+ *
+ * |x| <= score <= sqrt(2) |x|, and it needs no square root.
+ */
+template <typename RealScalar>
+struct scalar_partial_pivot_score_op<std::complex<RealScalar>,
+                                     typename scalar_score_coeff_op<std::complex<RealScalar>>::Score_is_abs> {
+  using result_type = RealScalar;
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE result_type operator()(const std::complex<RealScalar>& a) const {
+    return numext::abs(numext::real(a)) + numext::abs(numext::imag(a));
+  }
+};
+template <typename RealScalar>
+struct functor_traits<scalar_partial_pivot_score_op<
+    std::complex<RealScalar>, typename scalar_score_coeff_op<std::complex<RealScalar>>::Score_is_abs>> {
+  static constexpr bool PacketAccess = false;
+  static constexpr int Cost = 3 * NumTraits<RealScalar>::AddCost;
+};
+
 /* Avoid recomputing abs when we know the score and they are the same. Not a true Eigen functor.  */
 template <typename Scalar, typename = void>
 struct abs_knowing_score {

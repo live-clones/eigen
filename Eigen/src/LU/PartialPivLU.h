@@ -368,7 +368,7 @@ struct unrolled_partial_lu_step {
   static EIGEN_STRONG_INLINE void run(MatrixTypeRef& lu, PivIndex* row_transpositions, PivIndex& nb_transpositions,
                                       Index& first_zero_pivot) {
     using Scalar = typename MatrixTypeRef::Scalar;
-    using Scoring = scalar_score_coeff_op<Scalar>;
+    using Scoring = scalar_partial_pivot_score_op<Scalar>;
     using Score = typename Scoring::result_type;
     constexpr int Remaining = Size - K - 1;
 
@@ -397,7 +397,7 @@ struct unrolled_partial_lu_step<K, Size, /*Last=*/true> {
   template <typename MatrixTypeRef, typename PivIndex>
   static EIGEN_STRONG_INLINE void run(MatrixTypeRef& lu, PivIndex* row_transpositions, PivIndex&,
                                       Index& first_zero_pivot) {
-    using Scoring = scalar_score_coeff_op<typename MatrixTypeRef::Scalar>;
+    using Scoring = scalar_partial_pivot_score_op<typename MatrixTypeRef::Scalar>;
     row_transpositions[K] = PivIndex(K);
     if (numext::is_exactly_zero(Scoring()(lu.coeff(K, K))) && first_zero_pivot == -1) first_zero_pivot = K;
   }
@@ -465,7 +465,7 @@ struct generic_partial_lu_impl {
    * \returns The index of the first pivot which is exactly zero if any, or a negative number otherwise.
    */
   static Index unblocked_lu(MatrixTypeRef& lu, PivIndex* row_transpositions, PivIndex& nb_transpositions) {
-    using Scoring = scalar_score_coeff_op<Scalar>;
+    using Scoring = scalar_partial_pivot_score_op<Scalar>;
     using Score = typename Scoring::result_type;
     {
       Index first_zero_pivot;

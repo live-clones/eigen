@@ -207,7 +207,26 @@ void qr_tall_narrow_index() {
   VERIFY_IS_APPROX(m.adjoint() * x, c);
 }
 
+// The pivot search and rank() both compare |x|, which ranks 1.2 above 0.8 + 0.8i. solve() relies on that order: it uses
+// the first rank() pivots.
+template <typename Scalar>
+void qr_complex_pivot_order() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  Matrix<Scalar, 3, 1> diagonal(Scalar(10), Scalar(0.8f, 0.8f), Scalar(1.2f));
+  Matrix<Scalar, 3, 3> a = diagonal.asDiagonal();
+  Matrix<Scalar, 3, 1> b(Scalar(0), Scalar(0), Scalar(1.2f));
+  FullPivHouseholderQR<Matrix<Scalar, 3, 3>> qr(a);
+  VERIFY_IS_EQUAL(qr.colsPermutation().indices()(1), 2);
+  qr.setThreshold(RealScalar(0.115f));
+  VERIFY_IS_EQUAL(qr.rank(), 2);
+  VERIFY_IS_APPROX(a * qr.solve(b), b);
+  VERIFY_IS_APPROX(a.transpose() * qr.transpose().solve(b), b);
+}
+
 EIGEN_DECLARE_TEST(qr_fullpivoting) {
+  CALL_SUBTEST_4(qr_complex_pivot_order<std::complex<float>>());
+  CALL_SUBTEST_3(qr_complex_pivot_order<std::complex<double>>());
+
   for (int i = 0; i < 1; i++) {
     CALL_SUBTEST_5(qr<Matrix3f>());
     CALL_SUBTEST_6(qr<Matrix3d>());

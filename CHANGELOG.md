@@ -116,6 +116,7 @@ Bug fixes:
 - A `Ref` to a const fixed-size object that has to copy its argument, such as a `Ref<const Vector3f>` bound to a column of a row-major matrix, returned garbage for the first coefficients with GCC 16 [#3438]
 
 Breaking changes:
+- `PartialPivLU` of complex matrices chooses the pivot with the largest `|Re x| + |Im x|`, as LAPACK's `xGETRF` does, instead of the largest `|x|`, so that permutations and factors can differ from those of earlier versions. The multipliers are bounded by `sqrt(2)` instead of 1 [!3950]
 - Assigning a sparse matrix, vector or expression to a writable `Ref<SparseMatrix>` or `Ref<SparseVector>` no longer compiles. It rebound the `Ref` to the source instead of writing through it, so the referenced matrix kept its values, and the `Ref` dangled once a temporary source was destroyed. Assigning a `Ref` of the same type still rebinds it [!3696]
 - `PaStiXSupport` now requires PaStiX 6.x; version 5 is no longer supported. `FindPASTIX.cmake` uses pkg-config metadata
   instead of dependency-selection components. Removed the unused `FindBLASEXT`, `FindHWLOC`, `FindSCOTCH` and

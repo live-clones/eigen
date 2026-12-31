@@ -139,6 +139,8 @@ static void BM_FullPivLU_Solve(benchmark::State& state) {
 // clang-format off
 BENCHMARK(BM_PartialPivLU_Compute<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Compute_float");
 BENCHMARK(BM_PartialPivLU_Compute<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Compute_double");
+BENCHMARK(BM_PartialPivLU_Compute<std::complex<float>>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Name("PartialPivLU_Compute_complex_float");
+BENCHMARK(BM_PartialPivLU_Compute<std::complex<double>>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Name("PartialPivLU_Compute_complex_double");
 BENCHMARK(BM_PartialPivLU_Solve<float>)->ArgsProduct({{8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_float");
 BENCHMARK(BM_PartialPivLU_Solve<double>)->ArgsProduct({{8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_double");
 // One right-hand side, with operands beyond the last-level cache.
