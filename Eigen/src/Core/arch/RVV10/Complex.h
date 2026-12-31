@@ -273,6 +273,20 @@ EIGEN_STRONG_INLINE Packet2Xcf pcplxflip<Packet2Xcf>(const Packet2Xcf& a) {
 }
 
 template <>
+EIGEN_STRONG_INLINE Packet2Xcf pdupreal<Packet2Xcf>(const Packet2Xcf& a) {
+  Packet2Xf real, imag;
+  prealimag2(a, real, imag);
+  return Packet2Xcf(real);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xcf pdupimag<Packet2Xcf>(const Packet2Xcf& a) {
+  Packet2Xf real, imag;
+  prealimag2(a, real, imag);
+  return Packet2Xcf(imag);
+}
+
+template <>
 EIGEN_STRONG_INLINE Packet2Xcf pmul<Packet2Xcf>(const Packet2Xcf& a, const Packet2Xcf& b) {
   Packet2Xf real, imag;
   prealimag2(a, real, imag);
@@ -691,6 +705,20 @@ EIGEN_STRONG_INLINE Packet2Xcd pcplxflip<Packet2Xcd>(const Packet2Xcd& a) {
   Packet2Xd res2 = __riscv_vreinterpret_v_u64m2_f64m2(
       __riscv_vslide1up_vx_u64m2_tumu(mask, data, res, 0, unpacket_traits<Packet2Xl>::size));
   return Packet2Xcd(res2);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xcd pdupreal<Packet2Xcd>(const Packet2Xcd& a) {
+  Packet2Xd real, imag;
+  prealimag2(a, real, imag);
+  return Packet2Xcd(real);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2Xcd pdupimag<Packet2Xcd>(const Packet2Xcd& a) {
+  Packet2Xd real, imag;
+  prealimag2(a, real, imag);
+  return Packet2Xcd(imag);
 }
 
 template <>

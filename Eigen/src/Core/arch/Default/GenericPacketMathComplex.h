@@ -230,13 +230,11 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet pexp_complex(const Pa
   // exp(a) = exp(x) * cis(y), plus some special edge-case handling.
 
   // exp(x):
-  RealPacket x = pand(a.v, even_mask);
-  x = por(x, pcplxflip(Packet(x)).v);
+  RealPacket x = pdupreal(a).v;
   RealPacket expx = pexp(x);  // exp(x);
 
   // cis(y):
-  RealPacket y = pand(odd_mask, a.v);
-  y = por(y, pcplxflip(Packet(y)).v);
+  RealPacket y = pdupimag(a).v;
   RealPacket cisy = psincos_selector<RealPacket>(y);
   cisy = pcplxflip(Packet(cisy)).v;  // cos(y) + i * sin(y)
 
@@ -416,8 +414,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet psqrt_complex_impl(co
 
   // Step 5. Select solution branch based on the sign of the real parts.
   Packet negative_real_mask;
-  negative_real_mask.v = pcmp_lt(pand(real_mask, a.v), pzero(a.v));
-  negative_real_mask.v = por(negative_real_mask.v, pcplxflip(negative_real_mask).v);
+  negative_real_mask.v = pcmp_lt(pdupreal(a).v, pzero(a.v));
   Packet result = pselect(negative_real_mask, negative_real_result, positive_real_result);
   // unless otherwise specified, if either the real or imaginary component is nan, the entire result is nan
   Packet result_is_nan = pisnan(result);
@@ -432,9 +429,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet psqrt_complex_impl(co
   const RealPacket cst_pos_inf = pinf<RealPacket>();
   Packet is_inf;
   is_inf.v = pcmp_eq(a_abs, cst_pos_inf);
-  Packet is_real_inf;
-  is_real_inf.v = pand(is_inf.v, real_mask);
-  is_real_inf = por(is_real_inf, pcplxflip(is_real_inf));
+  Packet is_real_inf = pdupreal(is_inf);
   // prepare packet of (+∞,0*|y|) or (0*|y|,+∞), depending on the sign of the infinite real part.
   Packet real_inf_result;
   real_inf_result.v = pmul(a_abs, pset1<Packet>(Scalar(RealScalar(1.0), RealScalar(0.0))).v);
@@ -442,9 +437,7 @@ EIGEN_DEFINE_FUNCTION_ALLOWING_MULTIPLE_DEFINITIONS Packet psqrt_complex_impl(co
   // The imaginary part takes the sign of y: (0, -inf) for (-inf, -y) and (+inf, -0) for (+inf, -y).
   real_inf_result.v = por(real_inf_result.v, imag_signs);
   // prepare packet of (+∞,+∞) or (+∞,-∞), depending on the sign of the infinite imaginary part.
-  Packet is_imag_inf;
-  is_imag_inf.v = pandnot(is_inf.v, real_mask);
-  is_imag_inf = por(is_imag_inf, pcplxflip(is_imag_inf));
+  Packet is_imag_inf = pdupimag(is_inf);
   Packet imag_inf_result;
   imag_inf_result.v = por(pand(cst_pos_inf, real_mask), pandnot(a.v, real_mask));
   return pselect(is_imag_inf, imag_inf_result, pselect(is_real_inf, real_inf_result, result));

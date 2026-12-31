@@ -3870,6 +3870,33 @@ EIGEN_DONT_INLINE void broadcast_product(const Scalar* factors, Scalar* result) 
   internal::pstore(result, internal::pset1_computed<Packet>(internal::pmul(factors[0], factors[1])));
 }
 
+// pdupreal and pdupimag copy bits, also those of signed zeros and infinities.
+template <typename Scalar, typename Packet>
+void packetmath_dup_components() {
+  using RealScalar = typename Scalar::value_type;
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+  const RealScalar special[] = {RealScalar(0), -RealScalar(0), NumTraits<RealScalar>::infinity(),
+                                -NumTraits<RealScalar>::infinity()};
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar data[PacketSize];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar real[PacketSize];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar imag[PacketSize];
+  EIGEN_ALIGN_TO_BOUNDARY(unpacket_traits<Packet>::alignment) Scalar pval[PacketSize];
+  for (int shift = 0; shift < 8; ++shift) {
+    for (int i = 0; i < PacketSize; ++i) {
+      // Random coefficients for shift < 4, then every special value next to a random one.
+      RealScalar re = internal::random<RealScalar>(), im = internal::random<RealScalar>();
+      if (shift >= 4) ((i + shift) % 2 ? re : im) = special[(i / 2 + shift) % 4];
+      data[i] = Scalar(re, im);
+      real[i] = Scalar(re, re);
+      imag[i] = Scalar(im, im);
+    }
+    internal::pstore(pval, internal::pdupreal(internal::pload<Packet>(data)));
+    VERIFY(test::areEqualBits(real, pval, PacketSize) && "pdupreal");
+    internal::pstore(pval, internal::pdupimag(internal::pload<Packet>(data)));
+    VERIFY(test::areEqualBits(imag, pval, PacketSize) && "pdupimag");
+  }
+}
+
 template <typename Scalar, typename Packet>
 void packetmath_complex() {
   using PacketTraits = internal::packet_traits<Scalar>;
@@ -3903,6 +3930,8 @@ void packetmath_complex() {
     internal::pstore(pval, internal::pcplxflip(internal::pload<Packet>(data1)));
     VERIFY(test::areApprox(ref, pval, PacketSize) && "pcplxflip");
   }
+
+  packetmath_dup_components<Scalar, Packet>();
 
   // pcmp_eq is true for a complex element only where both components are equal: data2[i] - data1[i] is (0, 0), (1, 0)
   // or (0, 1) as (i + shift) % 3 is 0, 1 or 2.
@@ -5051,6 +5080,11 @@ EIGEN_DECLARE_TEST(packetmath) {
 #endif
 
 #if defined(EIGEN_VECTORIZE_RVV10)
+  // Complex half packets stop at LMUL 1, so that the test runner does not reach the wider types.
+  CALL_SUBTEST_11((packetmath_dup_components<std::complex<float>, internal::Packet2Xcf>()));
+  CALL_SUBTEST_11((packetmath_dup_components<std::complex<float>, internal::Packet4Xcf>()));
+  CALL_SUBTEST_12((packetmath_dup_components<std::complex<double>, internal::Packet2Xcd>()));
+  CALL_SUBTEST_12((packetmath_dup_components<std::complex<double>, internal::Packet4Xcd>()));
   CALL_SUBTEST_11((packetmath_rvv_predux_half<std::complex<float>, internal::Packet2Xcf>()));
   CALL_SUBTEST_11((packetmath_rvv_predux_half<std::complex<float>, internal::Packet4Xcf>()));
   CALL_SUBTEST_12((packetmath_rvv_predux_half<std::complex<double>, internal::Packet2Xcd>()));

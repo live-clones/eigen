@@ -106,6 +106,20 @@ EIGEN_STRONG_INLINE Packet4Xcf pcplxflip<Packet4Xcf>(const Packet4Xcf& a) {
 }
 
 template <>
+EIGEN_STRONG_INLINE Packet4Xcf pdupreal<Packet4Xcf>(const Packet4Xcf& a) {
+  Packet4Xf real, imag;
+  prealimag2(a, real, imag);
+  return Packet4Xcf(real);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4Xcf pdupimag<Packet4Xcf>(const Packet4Xcf& a) {
+  Packet4Xf real, imag;
+  prealimag2(a, real, imag);
+  return Packet4Xcf(imag);
+}
+
+template <>
 EIGEN_STRONG_INLINE Packet4Xcf pmul<Packet4Xcf>(const Packet4Xcf& a, const Packet4Xcf& b) {
   Packet4Xf real, imag;
   prealimag2(a, real, imag);
@@ -400,6 +414,20 @@ EIGEN_STRONG_INLINE Packet1Xcf pcplxflip<Packet1Xcf>(const Packet1Xcf& a) {
 }
 
 template <>
+EIGEN_STRONG_INLINE Packet1Xcf pdupreal<Packet1Xcf>(const Packet1Xcf& a) {
+  Packet1Xf real, imag;
+  prealimag2(a, real, imag);
+  return Packet1Xcf(real);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xcf pdupimag<Packet1Xcf>(const Packet1Xcf& a) {
+  Packet1Xf real, imag;
+  prealimag2(a, real, imag);
+  return Packet1Xcf(imag);
+}
+
+template <>
 EIGEN_STRONG_INLINE Packet1Xcf pmul<Packet1Xcf>(const Packet1Xcf& a, const Packet1Xcf& b) {
   Packet1Xf real, imag;
   prealimag2(a, real, imag);
@@ -662,6 +690,20 @@ EIGEN_STRONG_INLINE Packet4Xcd pcplxflip<Packet4Xcd>(const Packet4Xcd& a) {
   Packet4Xd res2 = __riscv_vreinterpret_v_u64m4_f64m4(
       __riscv_vslide1up_vx_u64m4_tumu(mask, data, res, 0, unpacket_traits<Packet4Xl>::size));
   return Packet4Xcd(res2);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4Xcd pdupreal<Packet4Xcd>(const Packet4Xcd& a) {
+  Packet4Xd real, imag;
+  prealimag2(a, real, imag);
+  return Packet4Xcd(real);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4Xcd pdupimag<Packet4Xcd>(const Packet4Xcd& a) {
+  Packet4Xd real, imag;
+  prealimag2(a, real, imag);
+  return Packet4Xcd(imag);
 }
 
 template <>
@@ -951,6 +993,20 @@ EIGEN_STRONG_INLINE Packet1Xcd pcplxflip<Packet1Xcd>(const Packet1Xcd& a) {
   Packet1Xd res2 = __riscv_vreinterpret_v_u64m1_f64m1(
       __riscv_vslide1up_vx_u64m1_tumu(mask, data, res, 0, unpacket_traits<Packet1Xl>::size));
   return Packet1Xcd(res2);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xcd pdupreal<Packet1Xcd>(const Packet1Xcd& a) {
+  Packet1Xd real, imag;
+  prealimag2(a, real, imag);
+  return Packet1Xcd(real);
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1Xcd pdupimag<Packet1Xcd>(const Packet1Xcd& a) {
+  Packet1Xd real, imag;
+  prealimag2(a, real, imag);
+  return Packet1Xcd(imag);
 }
 
 template <>

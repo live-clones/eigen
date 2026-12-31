@@ -345,6 +345,16 @@ EIGEN_STRONG_INLINE Packet2cf pcplxflip<Packet2cf>(const Packet2cf& x) {
   return Packet2cf(vec_perm(x.v, x.v, p16uc_COMPLEX32_REV));
 }
 
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupreal<Packet2cf>(const Packet2cf& a) {
+  return Packet2cf(vec_perm(a.v, a.v, p16uc_PSET32_WODD));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupimag<Packet2cf>(const Packet2cf& a) {
+  return Packet2cf(vec_perm(a.v, a.v, p16uc_PSET32_WEVEN));
+}
+
 EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet2cf, 2>& kernel) {
 #ifdef EIGEN_VECTORIZE_VSX
   Packet4f tmp = reinterpret_cast<Packet4f>(
@@ -570,6 +580,16 @@ EIGEN_STRONG_INLINE Packet1cd pdiv<Packet1cd>(const Packet1cd& a, const Packet1c
 
 EIGEN_STRONG_INLINE Packet1cd pcplxflip /*<Packet1cd>*/ (const Packet1cd& x) {
   return Packet1cd(preverse(Packet2d(x.v)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupreal<Packet1cd>(const Packet1cd& a) {
+  return Packet1cd(vec_perm(a.v, a.v, p16uc_PSET64_HI));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupimag<Packet1cd>(const Packet1cd& a) {
+  return Packet1cd(vec_perm(a.v, a.v, p16uc_PSET64_LO));
 }
 
 EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet1cd, 2>& kernel) {

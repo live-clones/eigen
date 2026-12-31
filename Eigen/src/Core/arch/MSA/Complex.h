@@ -280,6 +280,20 @@ EIGEN_STRONG_INLINE Packet2cf pcplxflip<Packet2cf>(const Packet2cf& a) {
 }
 
 template <>
+EIGEN_STRONG_INLINE Packet2cf pdupreal<Packet2cf>(const Packet2cf& a) {
+  EIGEN_MSA_DEBUG;
+
+  return Packet2cf((Packet4f)__builtin_msa_ilvev_w((v4i32)a.v, (v4i32)a.v));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupimag<Packet2cf>(const Packet2cf& a) {
+  EIGEN_MSA_DEBUG;
+
+  return Packet2cf((Packet4f)__builtin_msa_ilvod_w((v4i32)a.v, (v4i32)a.v));
+}
+
+template <>
 EIGEN_STRONG_INLINE std::complex<float> predux<Packet2cf>(const Packet2cf& a) {
   EIGEN_MSA_DEBUG;
 
@@ -570,6 +584,20 @@ EIGEN_STRONG_INLINE Packet1cd pcplxflip /*<Packet1cd>*/ (const Packet1cd& x) {
   EIGEN_MSA_DEBUG;
 
   return Packet1cd(preverse(Packet2d(x.v)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupreal<Packet1cd>(const Packet1cd& a) {
+  EIGEN_MSA_DEBUG;
+
+  return Packet1cd((Packet2d)__builtin_msa_ilvev_d((v2i64)a.v, (v2i64)a.v));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupimag<Packet1cd>(const Packet1cd& a) {
+  EIGEN_MSA_DEBUG;
+
+  return Packet1cd((Packet2d)__builtin_msa_ilvod_d((v2i64)a.v, (v2i64)a.v));
 }
 
 inline std::ostream& operator<<(std::ostream& os, const PacketBlock<Packet1cd, 2>& value) {

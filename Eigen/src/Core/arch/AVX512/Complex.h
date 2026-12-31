@@ -206,6 +206,16 @@ EIGEN_STRONG_INLINE Packet8cf pcplxflip<Packet8cf>(const Packet8cf& x) {
   return Packet8cf(EIGEN_AVX512_SHUFFLE_PS(x.v, x.v, _MM_SHUFFLE(2, 3, 0, 1)));
 }
 
+template <>
+EIGEN_STRONG_INLINE Packet8cf pdupreal<Packet8cf>(const Packet8cf& a) {
+  return Packet8cf(_mm512_moveldup_ps(a.v));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet8cf pdupimag<Packet8cf>(const Packet8cf& a) {
+  return Packet8cf(_mm512_movehdup_ps(a.v));
+}
+
 //---------- double ----------
 struct Packet4cd {
   EIGEN_STRONG_INLINE Packet4cd() {}
@@ -396,6 +406,16 @@ EIGEN_STRONG_INLINE Packet4cd pdiv<Packet4cd>(const Packet4cd& a, const Packet4c
 template <>
 EIGEN_STRONG_INLINE Packet4cd pcplxflip<Packet4cd>(const Packet4cd& x) {
   return Packet4cd(_mm512_permute_pd(x.v, 0x55));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4cd pdupreal<Packet4cd>(const Packet4cd& a) {
+  return Packet4cd(_mm512_movedup_pd(a.v));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet4cd pdupimag<Packet4cd>(const Packet4cd& a) {
+  return Packet4cd(_mm512_permute_pd(a.v, 0xFF));
 }
 
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet8cf, 4>& kernel) {

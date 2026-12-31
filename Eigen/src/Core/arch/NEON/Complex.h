@@ -152,6 +152,35 @@ EIGEN_STRONG_INLINE Packet2cf pconj(const Packet2cf& a) {
   return Packet2cf(vreinterpretq_f32_u32(veorq_u32(b, p4ui_CONJ_XOR())));
 }
 
+template <>
+EIGEN_STRONG_INLINE Packet1cf pdupreal<Packet1cf>(const Packet1cf& a) {
+  return Packet1cf(vdup_lane_f32(a.v, 0));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cf pdupimag<Packet1cf>(const Packet1cf& a) {
+  return Packet1cf(vdup_lane_f32(a.v, 1));
+}
+
+// ARMv7 vtrn overwrites both operands, so vtrnq_f32(a, a) costs a copy and measured slower than two vdup.
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupreal<Packet2cf>(const Packet2cf& a) {
+#if EIGEN_ARCH_ARM64
+  return Packet2cf(vtrn1q_f32(a.v, a.v));
+#else
+  return Packet2cf(vcombine_f32(vdup_lane_f32(vget_low_f32(a.v), 0), vdup_lane_f32(vget_high_f32(a.v), 0)));
+#endif
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupimag<Packet2cf>(const Packet2cf& a) {
+#if EIGEN_ARCH_ARM64
+  return Packet2cf(vtrn2q_f32(a.v, a.v));
+#else
+  return Packet2cf(vcombine_f32(vdup_lane_f32(vget_low_f32(a.v), 1), vdup_lane_f32(vget_high_f32(a.v), 1)));
+#endif
+}
+
 #ifdef __ARM_FEATURE_COMPLEX
 template <>
 EIGEN_STRONG_INLINE Packet1cf pmadd<Packet1cf>(const Packet1cf& a, const Packet1cf& b, const Packet1cf& c) {
@@ -171,9 +200,9 @@ EIGEN_STRONG_INLINE Packet1cf pmul<Packet1cf>(const Packet1cf& a, const Packet1c
   Packet2f v1, v2;
 
   // Get the real values of a | a1_re | a1_re |
-  v1 = vdup_lane_f32(a.v, 0);
+  v1 = pdupreal(a).v;
   // Get the imag values of a | a1_im | a1_im |
-  v2 = vdup_lane_f32(a.v, 1);
+  v2 = pdupimag(a).v;
   // Multiply the real a with b
   v1 = vmul_f32(v1, b.v);
   // Multiply the imag a with b
@@ -204,14 +233,8 @@ EIGEN_STRONG_INLINE Packet2cf pmul<Packet2cf>(const Packet2cf& a, const Packet2c
 template <>
 EIGEN_STRONG_INLINE Packet2cf pmul<Packet2cf>(const Packet2cf& a, const Packet2cf& b) {
   // a_re = | a1_re | a1_re | a2_re | a2_re |, a_im = | a1_im | a1_im | a2_im | a2_im |
-#if EIGEN_ARCH_ARM64
-  Packet4f a_re = vtrn1q_f32(a.v, a.v);
-  Packet4f a_im = vtrn2q_f32(a.v, a.v);
-#else
-  // ARMv7 vtrn overwrites both operands, so vtrnq_f32(a, a) costs a copy and measured slower than two vdup.
-  Packet4f a_re = vcombine_f32(vdup_lane_f32(vget_low_f32(a.v), 0), vdup_lane_f32(vget_high_f32(a.v), 0));
-  Packet4f a_im = vcombine_f32(vdup_lane_f32(vget_low_f32(a.v), 1), vdup_lane_f32(vget_high_f32(a.v), 1));
-#endif
+  Packet4f a_re = pdupreal(a).v;
+  Packet4f a_im = pdupimag(a).v;
   // Multiply the real a with b
   Packet4f v1 = vmulq_f32(a_re, b.v);
   // Multiply the imag a with b
@@ -534,6 +557,16 @@ EIGEN_STRONG_INLINE Packet1cd pconj(const Packet1cd& a) {
   return Packet1cd(vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(a.v), p2ul_CONJ_XOR())));
 }
 
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupreal<Packet1cd>(const Packet1cd& a) {
+  return Packet1cd(vdupq_laneq_f64(a.v, 0));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupimag<Packet1cd>(const Packet1cd& a) {
+  return Packet1cd(vdupq_laneq_f64(a.v, 1));
+}
+
 #ifdef __ARM_FEATURE_COMPLEX
 template <>
 EIGEN_STRONG_INLINE Packet1cd pmadd<Packet1cd>(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
@@ -553,9 +586,9 @@ EIGEN_STRONG_INLINE Packet1cd pmul<Packet1cd>(const Packet1cd& a, const Packet1c
   Packet2d v1, v2;
 
   // Get the real values of a
-  v1 = vdupq_lane_f64(vget_low_f64(a.v), 0);
+  v1 = pdupreal(a).v;
   // Get the imag values of a
-  v2 = vdupq_lane_f64(vget_high_f64(a.v), 0);
+  v2 = pdupimag(a).v;
   // Multiply the real a with b
   v1 = vmulq_f64(v1, b.v);
   // Multiply the imag a with b

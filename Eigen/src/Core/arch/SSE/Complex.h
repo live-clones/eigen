@@ -224,6 +224,24 @@ EIGEN_STRONG_INLINE Packet2cf pcplxflip /* <Packet2cf> */ (const Packet2cf& x) {
   return Packet2cf(vec4f_swizzle1(x.v, 1, 0, 3, 2));
 }
 
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupreal<Packet2cf>(const Packet2cf& a) {
+#ifdef EIGEN_VECTORIZE_SSE3
+  return Packet2cf(_mm_moveldup_ps(a.v));
+#else
+  return Packet2cf(vec4f_swizzle1(a.v, 0, 0, 2, 2));
+#endif
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet2cf pdupimag<Packet2cf>(const Packet2cf& a) {
+#ifdef EIGEN_VECTORIZE_SSE3
+  return Packet2cf(_mm_movehdup_ps(a.v));
+#else
+  return Packet2cf(vec4f_swizzle1(a.v, 1, 1, 3, 3));
+#endif
+}
+
 EIGEN_MAKE_CONJ_HELPER_CPLX_REAL(Packet2cf, Packet4f)
 
 template <>
@@ -389,6 +407,16 @@ EIGEN_STRONG_INLINE Packet1cd pdiv<Packet1cd>(const Packet1cd& a, const Packet1c
 
 EIGEN_STRONG_INLINE Packet1cd pcplxflip /* <Packet1cd> */ (const Packet1cd& x) {
   return Packet1cd(preverse(Packet2d(x.v)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupreal<Packet1cd>(const Packet1cd& a) {
+  return Packet1cd(_mm_unpacklo_pd(a.v, a.v));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pdupimag<Packet1cd>(const Packet1cd& a) {
+  return Packet1cd(_mm_unpackhi_pd(a.v, a.v));
 }
 
 EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet2cf, 2>& kernel) {
