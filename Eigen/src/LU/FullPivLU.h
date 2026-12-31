@@ -547,9 +547,8 @@ MatrixType FullPivLU<MatrixType, PermutationIndex>::reconstructedMatrix() const 
   const Index smalldim = (std::min)(m_lu.rows(), m_lu.cols());
   // LU
   MatrixType res(m_lu.rows(), m_lu.cols());
-  // FIXME: the .toDenseMatrix() calls should not be needed.
-  res.noalias() = m_lu.leftCols(smalldim).template triangularView<UnitLower>().toDenseMatrix() *
-                  m_lu.topRows(smalldim).template triangularView<Upper>().toDenseMatrix();
+  res.noalias() = m_lu.leftCols(smalldim).template triangularView<UnitLower>() *
+                  m_lu.topRows(smalldim).template triangularView<Upper>();
 
   // P^{-1}(LU)
   res = m_p.inverse() * res;
@@ -563,17 +562,35 @@ MatrixType FullPivLU<MatrixType, PermutationIndex>::reconstructedMatrix() const 
 /********* Implementation of kernel() **************************************************/
 
 namespace internal {
+
+/** \internal The pivots of a FullPivLU, split by rank_pivot_test, each in increasing order. */
+template <typename MatrixType>
+struct pivot_indices_result {
+  using Indices = Matrix<Index, Dynamic, 1, 0,
+                         min_size_prefer_fixed(MatrixType::MaxColsAtCompileTime, MatrixType::MaxRowsAtCompileTime), 1>;
+  /** The non-negligible pivots: those that contribute to rank(). */
+  Indices counted;
+  /** The negligible pivots before the last non-negligible one. */
+  Indices negligible;
+};
+
+/** \internal Returns the non-negligible pivots, and the negligible ones before the last of them. */
 template <typename MatrixType, typename PermutationIndex>
-auto fullpivlu_nonzero_pivots(const FullPivLU<MatrixType, PermutationIndex>& dec, Index rank) {
-  constexpr int MaxSmallDimAtCompileTime =
-      min_size_prefer_fixed(MatrixType::MaxColsAtCompileTime, MatrixType::MaxRowsAtCompileTime);
-  Matrix<Index, Dynamic, 1, 0, MaxSmallDimAtCompileTime, 1> pivots(rank);
+pivot_indices_result<MatrixType> pivot_indices(const FullPivLU<MatrixType, PermutationIndex>& dec, Index rank) {
+  pivot_indices_result<MatrixType> result;
+  result.counted.resize(rank);
   const rank_pivot_test<typename MatrixType::RealScalar> is_nonzero(numext::abs(dec.maxPivot()), dec.threshold());
-  Index p = 0;
+  Index num_counted = 0;
   for (Index i = 0; i < dec.nonzeroPivots(); ++i)
-    if (is_nonzero(numext::abs(dec.matrixLU().coeff(i, i)))) pivots.coeffRef(p++) = i;
-  eigen_internal_assert(p == rank);
-  return pivots;
+    if (is_nonzero(numext::abs(dec.matrixLU().coeff(i, i)))) result.counted.coeffRef(num_counted++) = i;
+  eigen_internal_assert(num_counted == rank);
+  // Of the pivots 0, ..., last counted, all but the rank() counted ones are negligible. Sizing the list after the
+  // count leaves it empty, with no allocation, in the usual case that the counted pivots are the leading ones.
+  const Index end = rank == 0 ? 0 : result.counted.coeff(rank - 1) + 1;
+  result.negligible.resize(end - rank);
+  for (Index i = 0, num_negligible = 0; num_negligible < end - rank; ++i)
+    if (!is_nonzero(numext::abs(dec.matrixLU().coeff(i, i)))) result.negligible.coeffRef(num_negligible++) = i;
+  return result;
 }
 
 template <typename MatrixType_, typename PermutationIndex_>
@@ -602,41 +619,52 @@ struct kernel_retval<FullPivLU<MatrixType_, PermutationIndex_>>
   template <typename Dest>
   void evalTo(Dest& dst) const {
     const Index cols = m_dec.matrixLU().cols(), dimker = cols - m_rank;
+
+    // Represent the zero space by a single zero column.
     if (dimker == 0) {
-      // Represent the zero space by a single zero column.
       dst.setZero();
       return;
     }
 
-    // PAQ = LU implies ker(A) = Q ker(U).
-    const auto pivots = fullpivlu_nonzero_pivots(m_dec, m_rank);
+    // PAQ = LU, so ker(A) = Q ker(U_r), U_r = the rows of U with counted pivots. Pivots may be unsorted, so let end =
+    // 1 + the last counted pivot. Each column free_col without a counted pivot gives the basis vector
+    //   kernel_vec = [U'^-1 rhs; e_free_col(end:)] of ker(U_r),
+    // where U' = U(0:end, 0:end) with each negligible row i set to e_i^T, and rhs = e_free_col(0:end) if
+    // free_col < end, else -U(0:end, free_col) zeroed at negligible rows.
+    const auto selected = pivot_indices(m_dec, m_rank);
+    const auto& pivots = selected.counted;
+    const auto& negligible_pivots = selected.negligible;
 
-    // Construct a temporary trapezoid matrix m by taking the U matrix and permuting
-    // the rows and cols to bring the nonnegligible pivots to the top of the main diagonal.
-    // This is needed to apply our triangular solvers.
-    // FIXME: simplify once triangularView supports rectangular matrices.
-    Matrix<typename MatrixType::Scalar, Dynamic, Dynamic, plain_object_options<MatrixType>::value,
-           MaxSmallDimAtCompileTime, MatrixType::MaxColsAtCompileTime>
-        m(m_dec.matrixLU().block(0, 0, m_rank, cols));
-    for (Index i = 0; i < m_rank; ++i) {
-      if (i) m.row(i).head(i).setZero();
-      m.row(i).tail(cols - i) = m_dec.matrixLU().row(pivots.coeff(i)).tail(cols - i);
+    // `end` is 0 if rank 0, otherwise 1 past the index of the last non-negligible pivot.
+    const Index end = m_rank == 0 ? 0 : pivots.coeff(m_rank - 1) + 1;
+    const Index num_negligible = negligible_pivots.size();
+
+    // U(0:end, 0:end), made into U' below.
+    Matrix<Scalar, Dynamic, Dynamic, plain_object_options<MatrixType>::value, MaxSmallDimAtCompileTime,
+           MaxSmallDimAtCompileTime>
+        u = m_dec.matrixLU().topLeftCorner(end, end).template triangularView<Upper>();
+    // One rhs per free column; overwritten with kernel_vec(0:end).
+    Matrix<Scalar, Dynamic, Dynamic, plain_object_options<MatrixType>::value, MaxSmallDimAtCompileTime,
+           MatrixType::MaxColsAtCompileTime>
+        rhs(end, dimker);
+
+    // free_col >= end: rhs = -U(0:end, free_col). These entries are right of the diagonal, so they hold no L.
+    rhs.rightCols(cols - end) = -m_dec.matrixLU().block(0, end, end, cols - end);
+
+    // Negligible pivot p: row p of U' is e_p^T, every rhs is 0 at row p, and p's own rhs is e_p.
+    rhs.leftCols(num_negligible).setZero();
+    for (Index ker_col = 0; ker_col < num_negligible; ++ker_col) {
+      const Index p = negligible_pivots.coeff(ker_col);
+      u.row(p).setUnit(p);
+      rhs.row(p).setUnit(ker_col);
     }
-    m.block(0, 0, m_rank, m_rank).template triangularView<StrictlyLower>().setZero();
-    for (Index i = 0; i < m_rank; ++i) m.col(i).swap(m.col(pivots.coeff(i)));
+    u.template triangularView<Upper>().solveInPlace(rhs);
 
-    // ok, we have our trapezoid matrix, we can apply the triangular solver.
-    // notice that the math behind this suggests that we should apply this to the
-    // negative of the RHS, but for performance we just put the negative sign elsewhere, see below.
-    m.topLeftCorner(m_rank, m_rank).template triangularView<Upper>().solveInPlace(m.topRightCorner(m_rank, dimker));
-
-    // now we must undo the column permutation that we had applied!
-    for (Index i = m_rank - 1; i >= 0; --i) m.col(i).swap(m.col(pivots.coeff(i)));
-
-    // see the negative sign in the next line, that's what we were talking about above.
-    for (Index i = 0; i < m_rank; ++i) dst.row(m_dec.permutationQ().indices().coeff(i)) = -m.row(i).tail(dimker);
-    for (Index i = m_rank; i < cols; ++i) dst.row(m_dec.permutationQ().indices().coeff(i)).setZero();
-    for (Index k = 0; k < dimker; ++k) dst.coeffRef(m_dec.permutationQ().indices().coeff(m_rank + k), k) = Scalar(1);
+    dst.setZero();
+    for (Index free_col = end; free_col < cols; ++free_col)
+      dst.coeffRef(m_dec.permutationQ().indices().coeff(free_col), num_negligible + free_col - end) = Scalar(1);
+    for (Index row_idx = 0; row_idx < end; ++row_idx)
+      dst.row(m_dec.permutationQ().indices().coeff(row_idx)) = rhs.row(row_idx);
   }
 
  private:
@@ -674,7 +702,7 @@ struct image_retval<FullPivLU<MatrixType_, PermutationIndex_>>
     }
 
     // Select pivots before writing: dst may overlap an inplace decomposition's storage.
-    const auto pivots = fullpivlu_nonzero_pivots(m_dec, m_rank);
+    const auto pivots = pivot_indices(m_dec, m_rank).counted;
     for (Index i = 0; i < m_rank; ++i)
       dst.col(i) = m_originalMatrix.col(m_dec.permutationQ().indices().coeff(pivots.coeff(i)));
   }
