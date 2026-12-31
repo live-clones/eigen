@@ -1049,6 +1049,18 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     *this = other.derived();
   }
 
+  /** \brief Constructs the sparse matrix with the coefficients of the triangular view \a other of a dense expression
+   *
+   * Every coefficient of the triangle is stored, zeros included, except the zero diagonal of #StrictlyUpper and
+   * #StrictlyLower. Call `prune(Scalar(0))` to remove the zeros. */
+  template <typename MatrixType, unsigned int Mode,
+            std::enable_if_t<std::is_same<typename internal::evaluator_traits<TriangularView<MatrixType, Mode>>::Shape,
+                                          TriangularShape>::value,
+                             int> = 0>
+  explicit SparseMatrix(const TriangularView<MatrixType, Mode>& other) : SparseMatrix(EmptyStorageTag()) {
+    *this = other;
+  }
+
   /** Swaps the content of two sparse matrices of the same type.
    * This is a fast operation that simply swaps the underlying pointers and parameters. */
   inline void swap(SparseMatrix& other) {

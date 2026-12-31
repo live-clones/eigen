@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: The Eigen Authors
 // SPDX-License-Identifier: MPL-2.0
 
-// Sparse matrices assigned from and summed with diagonal, permutation and scaled permutation matrices.
+// Sparse matrices assigned from and summed with diagonal, permutation and scaled permutation matrices, and assigned
+// from dense triangular views.
 
 #include "sparse.h"
 #include "sparse_test_helpers.h"
@@ -429,6 +430,139 @@ void sparse_structured_sums_index_overflow() {
 }
 #endif
 
+// `view` is a triangular view of a dense expression with the coefficients `nested`. Every coefficient of the triangle
+// is stored, zeros included, except the zero diagonal of the strict modes.
+template <int Options, typename StorageIndex, typename Scalar, unsigned int Mode, typename View, typename NestedDense>
+void check_triangular_view(const View& view, const NestedDense& nested) {
+  using SparseType = SparseMatrix<Scalar, Options, StorageIndex>;
+  using DenseType = Matrix<Scalar, Dynamic, Dynamic>;
+  using Pattern = Matrix<bool, Dynamic, Dynamic>;
+  const Index rows = nested.rows();
+  const Index cols = nested.cols();
+
+  DenseType reference = DenseType::Zero(rows, cols);
+  Pattern pattern = Pattern::Constant(rows, cols, false);
+  for (Index j = 0; j < cols; ++j) {
+    for (Index i = 0; i < rows; ++i) {
+      const bool inTriangle = i == j ? (Mode & ZeroDiag) == 0 : ((Mode & Upper) != 0) == (i < j);
+      if (!inTriangle) continue;
+      pattern(i, j) = true;
+      reference(i, j) = i == j && (Mode & UnitDiag) != 0 ? Scalar(1) : Scalar(nested(i, j));
+    }
+  }
+
+  check_sparse(SparseType(view), reference, pattern);
+  SparseType assigned;
+  assigned = view;
+  check_sparse(assigned, reference, pattern);
+
+  DenseType refSparse = DenseType::Zero(rows, cols);
+  SparseType sparse(rows, cols);
+  if (rows > 0 && cols > 0) initSparse<Scalar>(0.3, refSparse, sparse);
+  const Pattern sumPattern = stored_pattern(sparse) || pattern;
+  for (int uncompress = 0; uncompress < 2; ++uncompress) {
+    SparseType initial = sparse;
+    if (uncompress)
+      initial.uncompress();
+    else
+      initial.makeCompressed();
+    SparseType dst = initial;
+    dst = view;
+    check_sparse(dst, reference, pattern);
+    dst = initial;
+    dst += view;
+    check_sparse(dst, DenseType(refSparse + reference), sumPattern, false);
+    dst = initial;
+    dst -= view;
+    check_sparse(dst, DenseType(refSparse - reference), sumPattern, false);
+  }
+}
+
+template <typename Scalar, typename SrcScalar, int Options, typename StorageIndex, int SrcOptions, unsigned int Mode>
+void sparse_from_triangular_view(Index rows, Index cols) {
+  using SrcType = Matrix<SrcScalar, Dynamic, Dynamic, SrcOptions>;
+  SrcType dense = SrcType::Random(rows, cols);
+  if (rows > 1 && cols > 1) {
+    dense(0, 0) = dense(0, 1) = dense(1, 0) = SrcScalar(0);
+  }
+  check_triangular_view<Options, StorageIndex, Scalar, Mode>(dense.template triangularView<Mode>(), dense);
+  // Expressions without direct access, and a strided block.
+  const SrcType sum = dense.conjugate() + dense;
+  check_triangular_view<Options, StorageIndex, Scalar, Mode>(
+      (dense.conjugate() + dense).template triangularView<Mode>(), sum);
+  const SrcType adjoint = dense.adjoint();
+  check_triangular_view<Options, StorageIndex, Scalar, Mode>(dense.adjoint().template triangularView<Mode>(), adjoint);
+  SrcType larger = SrcType::Random(rows + 2, cols + 3);
+  larger.block(1, 2, rows, cols) = dense;
+  check_triangular_view<Options, StorageIndex, Scalar, Mode>(
+      larger.block(1, 2, rows, cols).template triangularView<Mode>(), dense);
+}
+
+template <typename Scalar, typename SrcScalar, int Options, typename StorageIndex, int SrcOptions>
+void sparse_from_triangular_views() {
+  const Index n = internal::random<Index>(3, 12);
+  const Index sizes[][2] = {{0, 0}, {0, 3}, {3, 0}, {1, 1}, {1, 5}, {5, 1}, {n, n}, {n, n + 3}, {n + 3, n}};
+  for (const auto& size : sizes) {
+    sparse_from_triangular_view<Scalar, SrcScalar, Options, StorageIndex, SrcOptions, Upper>(size[0], size[1]);
+    sparse_from_triangular_view<Scalar, SrcScalar, Options, StorageIndex, SrcOptions, Lower>(size[0], size[1]);
+    sparse_from_triangular_view<Scalar, SrcScalar, Options, StorageIndex, SrcOptions, UnitUpper>(size[0], size[1]);
+    sparse_from_triangular_view<Scalar, SrcScalar, Options, StorageIndex, SrcOptions, UnitLower>(size[0], size[1]);
+    sparse_from_triangular_view<Scalar, SrcScalar, Options, StorageIndex, SrcOptions, StrictlyUpper>(size[0], size[1]);
+    sparse_from_triangular_view<Scalar, SrcScalar, Options, StorageIndex, SrcOptions, StrictlyLower>(size[0], size[1]);
+  }
+}
+
+// The view's expression reads the destination.
+template <int Options>
+void sparse_from_triangular_view_aliasing() {
+  const Index n = 7;
+  MatrixXd refSparse = MatrixXd::Zero(n, n);
+  SparseMatrix<double, Options> initial(n, n);
+  initSparse<double>(0.4, refSparse, initial);
+  const MatrixXd dense = MatrixXd::Random(n, n);
+  const MatrixXd product = refSparse * dense;
+  const MatrixXd triangle = product.triangularView<Lower>();
+  SparseMatrix<double, Options> dst = initial;
+  dst = (dst * dense).template triangularView<Lower>();
+  VERIFY_IS_APPROX(MatrixXd(dst), triangle);
+  dst = initial;
+  dst += (dst * dense).template triangularView<Lower>();
+  VERIFY_IS_APPROX(MatrixXd(dst), MatrixXd(refSparse + triangle));
+  dst = initial;
+  dst -= (dst * dense).template triangularView<Lower>();
+  VERIFY_IS_APPROX(MatrixXd(dst), MatrixXd(refSparse - triangle));
+}
+
+#ifdef EIGEN_EXCEPTIONS
+// With an 8-bit StorageIndex, the 120 entries of a triangle of size 15 fit and the 136 of size 16 do not.
+template <int Options>
+void sparse_from_triangular_view_index_overflow() {
+  using SparseType = SparseMatrix<double, Options, signed char>;
+  for (const Index n : {Index(15), Index(16)}) {
+    const MatrixXd dense = MatrixXd::Random(n, n);
+    SparseType dst(n, n);
+    dst.insert(1, 1) = 3.0;
+    if (n == 15) {
+      VERIFY(!throws_bad_alloc([&] { dst = dense.triangularView<Upper>(); }));
+      VERIFY_IS_EQUAL(dst.nonZeros(), 120);
+    } else {
+      verify_bad_alloc_keeps(dst, [&] { dst = dense.triangularView<Upper>(); });
+      verify_bad_alloc_keeps(dst, [&] { dst += dense.triangularView<Lower>(); });
+      verify_bad_alloc_keeps(dst, [&] { dst -= dense.triangularView<Lower>(); });
+    }
+  }
+
+  // Each of the two inner vectors has a size that Index can hold, but their sum overflows it.
+  constexpr bool IsRowMajor = (Options & RowMajor) != 0;
+  constexpr unsigned int Mode = IsRowMajor ? Upper : Lower;
+  const Index highest = NumTraits<Index>::highest();
+  const auto zero = MatrixXd::Zero(IsRowMajor ? 2 : highest, IsRowMajor ? highest : 2);
+  SparseMatrix<double, Options, Index> dst(3, 3);
+  dst.insert(1, 1) = 3.0;
+  verify_bad_alloc_keeps(dst, [&] { dst = zero.template triangularView<Mode>(); });
+}
+#endif
+
 void structured_shape_traits() {
   using internal::is_sparse_assignable_structured;
   STATIC_CHECK((is_sparse_assignable_structured<DiagonalMatrix<double, 3>>::value));
@@ -469,6 +603,13 @@ EIGEN_DECLARE_TEST(sparse_structured_sums) {
     CALL_SUBTEST_4((sparse_structured_sums<double, std::complex<double>, RowMajor, int, int>(n)));
     CALL_SUBTEST_5((sparse_structured_sums_fixed_size<double, ColMajor>()));
     CALL_SUBTEST_5((sparse_structured_sums_fixed_size<std::complex<double>, RowMajor>()));
+    CALL_SUBTEST_6((sparse_from_triangular_views<double, double, ColMajor, int, ColMajor>()));
+    CALL_SUBTEST_6((sparse_from_triangular_views<double, double, RowMajor, short, ColMajor>()));
+    CALL_SUBTEST_7(
+        (sparse_from_triangular_views<std::complex<float>, std::complex<float>, ColMajor, std::ptrdiff_t, RowMajor>()));
+    CALL_SUBTEST_7((sparse_from_triangular_views<std::complex<double>, double, RowMajor, int, RowMajor>()));
+    CALL_SUBTEST_6((sparse_from_triangular_view_aliasing<ColMajor>()));
+    CALL_SUBTEST_6((sparse_from_triangular_view_aliasing<RowMajor>()));
   }
   CALL_SUBTEST_5((structured_shape_traits()));
   CALL_SUBTEST_5((sparse_structured_sums_without_product<ColMajor>()));
@@ -478,5 +619,7 @@ EIGEN_DECLARE_TEST(sparse_structured_sums) {
 #ifdef EIGEN_EXCEPTIONS
   CALL_SUBTEST_5((sparse_structured_sums_index_overflow<ColMajor>()));
   CALL_SUBTEST_5((sparse_structured_sums_index_overflow<RowMajor>()));
+  CALL_SUBTEST_6((sparse_from_triangular_view_index_overflow<ColMajor>()));
+  CALL_SUBTEST_6((sparse_from_triangular_view_index_overflow<RowMajor>()));
 #endif
 }

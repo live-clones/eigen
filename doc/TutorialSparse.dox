@@ -276,6 +276,14 @@ sm2 = P;
 \endcode
 The sum is not a lazy expression: it is returned as a sparse matrix that has the storage order of the sparse operand, sorted inner indices, and an entry for each stored coefficient of either operand.
 
+The triangular part of a dense matrix can be assigned to a sparse matrix, added to it or subtracted from it in place:
+\code
+sm1 = dm1.triangularView<Upper>();
+sm1 += dm1.triangularView<StrictlyLower>();
+SparseMatrix<double> sm3(dm1.triangularView<UnitLower>());
+\endcode
+Every coefficient of the triangle is stored, even if it is zero. Call `prune(0.0)` to remove the zeros.
+
 
 %Sparse expressions also support transposition:
 \code

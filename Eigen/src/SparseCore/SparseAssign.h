@@ -464,6 +464,85 @@ struct Assignment<DstXprType, SrcXprType, Functor, Permutation2Sparse> {
     dst -= toSparse<TermScalar>(src);
   }
 };
+
+struct Triangular2Sparse {};
+
+// A triangular view of a dense expression. That of a sparse one has the shape SparseTriangularShape.
+template <>
+struct AssignmentKind<SparseShape, TriangularShape> {
+  using Kind = Triangular2Sparse;
+};
+
+template <typename DstXprType, typename MatrixType, unsigned int Mode, typename Functor>
+struct Assignment<DstXprType, TriangularView<MatrixType, Mode>, Functor, Triangular2Sparse> {
+  using SrcXprType = TriangularView<MatrixType, Mode>;
+  using Scalar = typename DstXprType::Scalar;
+  using SrcScalar = typename SrcXprType::Scalar;
+  using StorageIndex = typename DstXprType::StorageIndex;
+  static constexpr bool IsRowMajor = bool(DstXprType::IsRowMajor);
+  template <typename ValueScalar>
+  using PlainObject = SparseMatrix<ValueScalar, IsRowMajor ? RowMajor : ColMajor, StorageIndex>;
+
+  // Stores every coefficient of the triangle, zeros included. The result is a new matrix because the nested expression
+  // can read dst.
+  template <typename ValueScalar>
+  static PlainObject<ValueScalar> toSparse(const SrcXprType &src) {
+    constexpr bool HasUnitDiag = (Mode & UnitDiag) != 0;
+    constexpr Index DiagOffset = (Mode & ZeroDiag) != 0 ? 1 : 0;
+    // Inner vector j holds the inner indices [j + DiagOffset, innerSize) if InnerFromDiagonal, and
+    // [0, j + 1 - DiagOffset) otherwise, clamped to innerSize.
+    constexpr bool InnerFromDiagonal = ((Mode & Lower) != 0) != IsRowMajor;
+
+    PlainObject<ValueScalar> result(src.rows(), src.cols());
+    const Index outerSize = result.outerSize();
+    const Index innerSize = result.innerSize();
+    const auto innerBegin = [=](Index j) {
+      return InnerFromDiagonal ? numext::mini(Index(j + DiagOffset), innerSize) : Index(0);
+    };
+    const auto innerEnd = [=](Index j) {
+      return InnerFromDiagonal ? innerSize : numext::mini(Index(j + 1 - DiagOffset), innerSize);
+    };
+
+    // Throw if StorageIndex or Index cannot count the entries. Otherwise StorageIndex also represents every inner
+    // index, since a triangle with an entry at inner index i has at least i entries.
+    const Index maxStored = sparse_max_stored_entries<StorageIndex>();
+    Index size = 0;
+    for (Index j = 0; j < outerSize; ++j) {
+      const Index count = innerEnd(j) - innerBegin(j);
+      if (count > maxStored - size) throw_std_bad_alloc();
+      size += count;
+    }
+    result.resizeNonZeros(size);
+
+    const evaluator<remove_all_t<MatrixType>> matrix(src.nestedExpression());
+    Index k = 0;
+    for (Index j = 0; j < outerSize; ++j) {
+      const Index end = innerEnd(j);
+      for (Index i = innerBegin(j); i < end; ++i, ++k) {
+        result.innerIndexPtr()[k] = static_cast<StorageIndex>(i);
+        if (HasUnitDiag && i == j)
+          result.valuePtr()[k] = ValueScalar(1);
+        else
+          result.valuePtr()[k] = IsRowMajor ? matrix.coeff(j, i) : matrix.coeff(i, j);
+      }
+      result.outerIndexPtr()[j + 1] = static_cast<StorageIndex>(k);
+    }
+    return result;
+  }
+
+  static void run(DstXprType &dst, const SrcXprType &src, const internal::assign_op<Scalar, SrcScalar> & /*func*/) {
+    dst = toSparse<Scalar>(src);
+  }
+
+  // dst += src and dst -= src need a sum of the two scalar types, not a conversion.
+  static void run(DstXprType &dst, const SrcXprType &src, const internal::add_assign_op<Scalar, SrcScalar> & /*func*/) {
+    dst += toSparse<SrcScalar>(src);
+  }
+
+  static void run(DstXprType &dst, const SrcXprType &src, const internal::sub_assign_op<Scalar, SrcScalar> & /*func*/) {
+    dst -= toSparse<SrcScalar>(src);
+  }
+};
 }  // end namespace internal
 
 }  // end namespace Eigen
