@@ -6,37 +6,46 @@ This page presents a speed comparison of the dense matrix decompositions offered
 
 For a more general overview on the features and numerical robustness of linear solvers and decompositions, check this \link TopicLinearAlgebraDecompositions table \endlink.
 
-This benchmark has been run on a laptop equipped with an Intel core i7 \@ 2,6 GHz, and compiled with clang with \b AVX and \b FMA instruction sets enabled but without multi-threading.
-It uses \b single \b precision \b float numbers. For double, you can get a good estimate by multiplying the timings by a factor 2.
+The benchmark was run in December 2026 with the development version after %Eigen 5.0 (commit \c f35ba7e85), on one core of an 11th Gen Intel(R) Core(TM) i5-11500T \@ 1.50GHz. It was compiled with GCC 15.2 and <tt>-O3 -DNDEBUG -march=haswell</tt>, which enables the \b AVX2 and \b FMA instruction sets, without multi-threading.
+It uses dynamic-size matrices of \b single \b precision \b float numbers. With \c double, the timings are 1.9 to 2.4 times as long, except for the 8x8 and 100x100 matrices, where the factor is between 0.9 and 1.8.
 
-The square matrices are symmetric, and for the overconstrained matrices, the reported timings include the cost to compute the symmetric covariance matrix \f$ A^T A \f$ for the first four solvers based on Cholesky and LU, as denoted by the \b * symbol (top-right corner part of the table).
-Timings are in \b milliseconds, and factors are relative to the LLT decomposition which is the fastest but also the least general and robust.
+The square matrices are symmetric positive definite. For the overconstrained matrices, the reported timings include the cost to compute the symmetric covariance matrix \f$ A^T A \f$ for the first five solvers based on Cholesky and LU, as denoted by the \b * symbol (top-right corner part of the table).
+The SVDs compute the thin factors U and V.
+The unit of each column is given in its header, and factors are relative to the LLT decomposition, which is the least general and robust.
 
 <table class="manual">
 <tr><th>solver/size</th>
-  <th>8x8</th>  <th>100x100</th>  <th>1000x1000</th>  <th>4000x4000</th>  <th>10000x8</th>  <th>10000x100</th>  <th>10000x1000</th>  <th>10000x4000</th></tr>
-<tr><td>LLT</td><td>0.05</td><td>0.42</td><td>5.83</td><td>374.55</td><td>6.79 <sup><a href="#note_ls">*</a></sup></td><td>30.15 <sup><a href="#note_ls">*</a></sup></td><td>236.34 <sup><a href="#note_ls">*</a></sup></td><td>3847.17 <sup><a href="#note_ls">*</a></sup></td></tr>
-<tr class="alt"><td>LDLT</td><td>0.07 (x1.3)</td><td>0.65 (x1.5)</td><td>26.86 (x4.6)</td><td>2361.18 (x6.3)</td><td>6.81 (x1) <sup><a href="#note_ls">*</a></sup></td><td>31.91 (x1.1) <sup><a href="#note_ls">*</a></sup></td><td>252.61 (x1.1) <sup><a href="#note_ls">*</a></sup></td><td>5807.66 (x1.5) <sup><a href="#note_ls">*</a></sup></td></tr>
-<tr><td>PartialPivLU</td><td>0.08 (x1.5)</td><td>0.69 (x1.6)</td><td>15.63 (x2.7)</td><td>709.32 (x1.9)</td><td>6.81 (x1) <sup><a href="#note_ls">*</a></sup></td><td>31.32 (x1) <sup><a href="#note_ls">*</a></sup></td><td>241.68 (x1) <sup><a href="#note_ls">*</a></sup></td><td>4270.48 (x1.1) <sup><a href="#note_ls">*</a></sup></td></tr>
-<tr class="alt"><td>FullPivLU</td><td>0.1 (x1.9)</td><td>4.48 (x10.6)</td><td>281.33 (x48.2)</td><td>-</td><td>6.83 (x1) <sup><a href="#note_ls">*</a></sup></td><td>32.67 (x1.1) <sup><a href="#note_ls">*</a></sup></td><td>498.25 (x2.1) <sup><a href="#note_ls">*</a></sup></td><td>-</td></tr>
-<tr><td>HouseholderQR</td><td>0.19 (x3.5)</td><td>2.18 (x5.2)</td><td>23.42 (x4)</td><td>1337.52 (x3.6)</td><td>34.26 (x5)</td><td>129.01 (x4.3)</td><td>377.37 (x1.6)</td><td>4839.1 (x1.3)</td></tr>
-<tr class="alt"><td>ColPivHouseholderQR</td><td>0.23 (x4.3)</td><td>2.23 (x5.3)</td><td>103.34 (x17.7)</td><td>9987.16 (x26.7)</td><td>36.05 (x5.3)</td><td>163.18 (x5.4)</td><td>2354.08 (x10)</td><td>37860.5 (x9.8)</td></tr>
-<tr><td>CompleteOrthogonalDecomposition</td><td>0.23 (x4.3)</td><td>2.22 (x5.2)</td><td>99.44 (x17.1)</td><td>10555.3 (x28.2)</td><td>35.75 (x5.3)</td><td>169.39 (x5.6)</td><td>2150.56 (x9.1)</td><td>36981.8 (x9.6)</td></tr>
-<tr class="alt"><td>FullPivHouseholderQR</td><td>0.23 (x4.3)</td><td>4.64 (x11)</td><td>289.1 (x49.6)</td><td>-</td><td>69.38 (x10.2)</td><td>446.73 (x14.8)</td><td>4852.12 (x20.5)</td><td>-</td></tr>
-<tr><td>JacobiSVD</td><td>1.01 (x18.6)</td><td>71.43 (x168.4)</td><td>-</td><td>-</td><td>113.81 (x16.7)</td><td>1179.66 (x39.1)</td><td>-</td><td>-</td></tr>
-<tr class="alt"><td>BDCSVD</td><td>1.07 (x19.7)</td><td>21.83 (x51.5)</td><td>331.77 (x56.9)</td><td>18587.9 (x49.6)</td><td>110.53 (x16.3)</td><td>397.67 (x13.2)</td><td>2975 (x12.6)</td><td>48593.2 (x12.6)</td></tr>
+  <th>8x8 <br> (&micro;s)</th>  <th>100x100 <br> (&micro;s)</th>  <th>1000x1000 <br> (ms)</th>  <th>4000x4000 <br> (ms)</th>  <th>10000x8 <br> (&micro;s)</th>  <th>10000x100 <br> (ms)</th>  <th>10000x1000 <br> (ms)</th>  <th>10000x4000 <br> (ms)</th></tr>
+<tr><td>LLT</td><td>0.23</td><td>16.2</td><td>3.66</td><td>202</td><td>26.3 <sup><a href="#note_ls">*</a></sup></td><td>2.04 <sup><a href="#note_ls">*</a></sup></td><td>176 <sup><a href="#note_ls">*</a></sup></td><td>3026 <sup><a href="#note_ls">*</a></sup></td></tr>
+<tr class="alt"><td>LDLT</td><td>0.36 (x1.6)</td><td>22.0 (x1.4)</td><td>5.06 (x1.4)</td><td>290 (x1.4)</td><td>27.2 (x1) <sup><a href="#note_ls">*</a></sup></td><td>2.05 (x1) <sup><a href="#note_ls">*</a></sup></td><td>178 (x1) <sup><a href="#note_ls">*</a></sup></td><td>3116 (x1) <sup><a href="#note_ls">*</a></sup></td></tr>
+<tr><td>BunchKaufman</td><td>0.20 (x0.9)</td><td>13.6 (x0.8)</td><td>4.23 (x1.2)</td><td>221 (x1.1)</td><td>26.4 (x1) <sup><a href="#note_ls">*</a></sup></td><td>2.04 (x1) <sup><a href="#note_ls">*</a></sup></td><td>177 (x1) <sup><a href="#note_ls">*</a></sup></td><td>3043 (x1) <sup><a href="#note_ls">*</a></sup></td></tr>
+<tr class="alt"><td>PartialPivLU</td><td>0.15 (x0.7)</td><td>24.3 (x1.5)</td><td>7.29 (x2)</td><td>413 (x2)</td><td>26.3 (x1) <sup><a href="#note_ls">*</a></sup></td><td>2.12 (x1) <sup><a href="#note_ls">*</a></sup></td><td>180 (x1) <sup><a href="#note_ls">*</a></sup></td><td>3233 (x1.1) <sup><a href="#note_ls">*</a></sup></td></tr>
+<tr><td>FullPivLU</td><td>0.32 (x1.4)</td><td>91.1 (x5.6)</td><td>71.4 (x20)</td><td>-</td><td>26.8 (x1) <sup><a href="#note_ls">*</a></sup></td><td>2.12 (x1) <sup><a href="#note_ls">*</a></sup></td><td>244 (x1.4) <sup><a href="#note_ls">*</a></sup></td><td>-</td></tr>
+<tr class="alt"><td>HouseholderQR</td><td>0.79 (x3.4)</td><td>55.2 (x3.4)</td><td>15.8 (x4.3)</td><td>956 (x4.7)</td><td>66.7 (x2.5)</td><td>3.86 (x1.9)</td><td>260 (x1.5)</td><td>3124 (x1)</td></tr>
+<tr><td>ColPivHouseholderQR</td><td>0.86 (x3.7)</td><td>85.4 (x5.3)</td><td>56.5 (x15)</td><td>8172 (x40)</td><td>74.1 (x2.8)</td><td>8.51 (x4.2)</td><td>1606 (x9.1)</td><td>28013 (x9.3)</td></tr>
+<tr class="alt"><td>RandColPivHouseholderQR</td><td>0.97 (x4.2)</td><td>86.1 (x5.3)</td><td>21.2 (x5.8)</td><td>1040 (x5.1)</td><td>77.0 (x2.9)</td><td>8.29 (x4.1)</td><td>274 (x1.6)</td><td>3250 (x1.1)</td></tr>
+<tr><td>CompleteOrthogonalDecomposition</td><td>0.90 (x3.9)</td><td>85.5 (x5.3)</td><td>56.7 (x15)</td><td>8130 (x40)</td><td>74.8 (x2.8)</td><td>8.24 (x4)</td><td>1611 (x9.1)</td><td>27890 (x9.2)</td></tr>
+<tr class="alt"><td>RandCompleteOrthogonalDecomposition</td><td>0.98 (x4.2)</td><td>86.3 (x5.3)</td><td>21.5 (x5.9)</td><td>1040 (x5.1)</td><td>76.9 (x2.9)</td><td>8.29 (x4.1)</td><td>274 (x1.6)</td><td>3246 (x1.1)</td></tr>
+<tr><td>FullPivHouseholderQR</td><td>0.85 (x3.7)</td><td>114 (x7)</td><td>92.8 (x25)</td><td>-</td><td>104 (x4)</td><td>12.6 (x6.2)</td><td>2422 (x14)</td><td>-</td></tr>
+<tr class="alt"><td>JacobiSVD</td><td>5.14 (x22)</td><td>4524 (x280)</td><td>-</td><td>-</td><td>167 (x6.4)</td><td>19.5 (x9.5)</td><td>-</td><td>-</td></tr>
+<tr><td>BDCSVD</td><td>5.15 (x22)</td><td>787 (x49)</td><td>184 (x50)</td><td>12667 (x63)</td><td>177 (x6.7)</td><td>11.4 (x5.6)</td><td>868 (x4.9)</td><td>34441 (x11)</td></tr>
 </table>
 
-<a name="note_ls">\b *: </a> This decomposition do not support direct least-square solving for over-constrained problems, and the reported timing include the cost to form the symmetric covariance matrix \f$ A^T A \f$.
+<a name="note_ls">\b *: </a> This decomposition does not support direct least-square solving for over-constrained problems, and the reported timing includes the cost to form the symmetric covariance matrix \f$ A^T A \f$.
 
 \b Observations:
- + LLT is always the fastest solver.
- + For largely over-constrained problems, the cost of Cholesky/LU decompositions is dominated by the computation of the symmetric covariance matrix.
- + For large problem sizes, only the decompositions implementing a cache-friendly blocking strategy scale well. Those include LLT, PartialPivLU, HouseholderQR, and BDCSVD. This explains why for a 4k x 4k matrix, HouseholderQR is faster than LDLT.
- + CompleteOrthogonalDecomposition is based on ColPivHouseholderQR and they thus achieve the same level of performance.
- + FullPivLU and FullPivHouseholderQR are dramatically slower for large matrices due to the lack of blocking, and are not shown for the 4k x 4k case.
+ + LLT is the fastest solver for the large square matrices. For the small ones, PartialPivLU (8x8) and BunchKaufman (8x8 and 100x100) are faster in this \c float benchmark; with \c double, only PartialPivLU for 8x8 is.
+ + LDLT, which also handles semidefinite matrices, and BunchKaufman, which also handles indefinite ones, take at most 1.6 times as long as LLT (LDLT twice as long for 8x8 matrices of \c double). The table shows BunchKaufman for positive definite matrices; for random symmetric indefinite ones, its pivoting costs 20 to 45 percent more time.
+ + For largely over-constrained problems, the cost of Cholesky/LU decompositions is dominated by the computation of the symmetric covariance matrix. The benchmark computes it as the general product <tt>A.transpose() * A</tt>. If \c C is a zero matrix with <tt>A.cols()</tt> rows and columns, <tt>C.selfadjointView<Lower>().rankUpdate(A.transpose())</tt> adds the product to the lower triangle only, which is all that LLT, LDLT, and BunchKaufman read by default. With it, LLT takes 97 ms instead of 176 ms for the 10000x1000 matrix, and 1620 ms instead of 3026 ms for the 10000x4000 one.
+ + For large problem sizes, only the decompositions implementing a cache-friendly blocking strategy scale well. Those include LLT, LDLT, BunchKaufman, PartialPivLU, HouseholderQR, RandColPivHouseholderQR, RandCompleteOrthogonalDecomposition, and BDCSVD.
+ + ColPivHouseholderQR is not blocked in this way. For a 4k x 4k matrix, RandColPivHouseholderQR, which chooses its pivots from a small random sketch, is about 8 times faster.
+ + CompleteOrthogonalDecomposition is based on ColPivHouseholderQR and they thus achieve the same level of performance. The same holds for RandCompleteOrthogonalDecomposition and RandColPivHouseholderQR.
+ + FullPivLU and FullPivHouseholderQR are dramatically slower for large matrices due to the lack of blocking, and are not shown for the problems with 4000 columns.
+ + JacobiSVD is as fast as BDCSVD for 8 columns and slower for 100 columns, by a factor of almost 6 for the 100x100 matrix. It is not shown for more columns.
 
-The above table was originally generated by a benchmark tool. Feel free to write your own benchmark to generate a table matching your hardware, compiler, and favorite problem sizes.
+The above table was generated by a benchmark tool. Feel free to write your own benchmark to generate a table matching your hardware, compiler, and favorite problem sizes.
+
+The <a href="https://libeigen.gitlab.io/benchmarks/">benchmarks on the %Eigen website</a> compare %Eigen with BLAS and LAPACK libraries on a range of CPUs, including the decompositions.
 
 */
 
