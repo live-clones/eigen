@@ -13,6 +13,11 @@ are the source of truth; this file defines the review standard rather than an al
   and function-specific boundary behavior must follow the contract. For ordinary finite inputs, the C++ standard
   generally does not promise correctly rounded elementary functions, so Eigen's documented or established ULP
   budget is the relevant target.
+- When an operation has an exactly specified result, hold it to that result; it has no ULP budget. Conversions,
+  rounding functions, and integer and bit operations are such operations. Test them bit-exactly on both sides of each
+  threshold. For a one-argument operation on an input type of at most 32 bits, also verify the change with a sweep of
+  every input against an independent reference, because sampling misses an isolated wrong input. Report the sweep; it
+  does not have to become a checked-in test.
 - Do not use `VERIFY_IS_APPROX` as the acceptance criterion for a newly designed numerical kernel.
   [`testing.md`](testing.md#numerical-assertions) gives its tolerances and the form a bound takes instead.
 - Scale coverage with the change. A narrow fix needs focused regression cases and nearby coverage; a new algorithm
@@ -50,6 +55,11 @@ compiler cannot see through. Verify the changed path in a build with the flag. C
 including regression tests for packet masks and constants, but they do not cover every numerical path (see
 [`testing.md`](testing.md)).
 
+When a test asserts which floating-point exception flags an operation raises, use `fp_exceptions_raised_by` or
+`fp_exceptions_raised_by_staged` from [`test/fp_control.h`](../test/fp_control.h). Do not wrap the expression in
+`feholdexcept` and `fetestexcept` yourself. The compiler can fold the operation, or move it across the flag accesses,
+unless its operands and results pass through `volatile` objects.
+
 ## Decompositions and Solvers
 
 Prefer backward-error and invariant checks over forward comparison with one reference answer. Depending on the
@@ -72,6 +82,10 @@ and test-category coverage. Do not require identical internal steps, pivot order
 roundoff-level output. Higham's *Accuracy and Stability of Numerical Algorithms* and Golub and Van Loan's *Matrix
 Computations* are standard references for choosing error measures and adversarial inputs.
 
+When you port a LAPACK threshold, convert its machine constant. `DLAMCH('E')` is the unit roundoff, half of
+`NumTraits<T>::epsilon()`, so `c * DLAMCH('E')` is `(c / 2) * epsilon()`. Carried over unchanged, the factor doubles
+the tolerance and nothing fails.
+
 ## Packet Accuracy
 
 - Test the scalar path, generic packet fallback, and every affected backend specialization that is available. Build
@@ -82,6 +96,9 @@ Computations* are standard references for choosing error measures and adversaria
   MPFR rather than assuming the scalar standard-library result is accurate enough.
 - Cover every lane, mixed regular/special lanes, alignment and tail cases where applicable, and values around
   approximation-region boundaries. A packet implementation must not let one lane's special value affect another.
+- When a kernel branches on `predux_any` of a special-input mask, test each special value alone among ordinary nonzero
+  lanes. Also test packets that hold only ordinary nonzero values. Do not pad lanes with zeros: zero is in the
+  special-input set of some kernels, such as `plog_core_float`, so a zero-padded packet never takes the ordinary path.
 - A trade of a few ULPs for performance applies to finite inputs only. Measure it and document it. It does not waive
   NaN, infinity, signed-zero, or domain semantics unless the API and build mode explicitly document different
   behavior.
@@ -100,7 +117,13 @@ Require gradual-underflow behavior when the target and active floating-point mod
 modes flush subnormals to zero (FTZ), either unconditionally or because FTZ is enabled. In those modes some
 expectations about subnormals cannot hold. A test must detect that case and make the expectation conditional rather
 than leave the test flaky. Use
-the facilities and platform notes in [`test/fp_control.h`](../test/fp_control.h) and nearby packet tests.
+the facilities and platform notes in [`test/fp_control.h`](../test/fp_control.h) and nearby packet tests. Call that
+header's functions. It undefines its `EIGEN_TEST_*` macros at its end, so an `#if` on one of them in a test is always
+false.
+
+A subnormal value is not noise. Below `min` the spacing is fixed at `denorm_min`, so a subnormal `x` carries
+`1 + floor(log2(x / denorm_min))` significant bits. When a tolerance must hold near underflow, extend the relative bound
+`p * |x|` with the absolute bound `p * min`. Do not accept two results as equal because both are below `min`.
 
 Keep an FTZ exception narrow: document the affected target and operation, preserve and restore controllable FP
 state, and still verify normal values, NaN, infinity, signed zero, and scalar/packet consistency in that mode. Do not

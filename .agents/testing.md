@@ -197,6 +197,12 @@ accumulate it independently instead. The second is a comparison that admits non-
 holds for two infinities, and `if (error > bound)` never fires for a NaN error. Test for failure as the negation of the
 passing condition, `!(error <= bound)`. Reject a non-finite tolerance.
 
+When two results come from separate floating-point computations, compare them with a derived tolerance or through
+residuals, not with `VERIFY_IS_EQUAL`. Bit-identical inputs do not make the results bit-identical. The compiler can
+version a loop on a runtime alias check and contract FMAs in one version only, so the result depends on where the
+buffers sit. A comparison of this kind between two eigensolvers on the same matrix failed in CI by one ULP. Exact
+operations are the exception.
+
 When a numerical check fails for some seeds, find out whether the computation or the check is at fault before changing
 the tolerance. Compare the results with a reference computed in higher precision (quad or MPFR). Measure the backward
 error, and the forward error relative to the first-order condition bound, across enough seeds to see the tail:
