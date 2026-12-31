@@ -698,7 +698,7 @@ EIGEN_DEVICE_FUNC inline int popcount(BitsType bits) {
 #if defined(EIGEN_CUDA_ARCH)
 
 // nvcc's device code has only __builtin_clz, __builtin_clzll, __builtin_popcount and __builtin_popcountll. The other
-// builtins are host functions there, and with warning 20014 silenced, a call from here compiles and returns garbage:
+// builtins are host functions there, and a call from here compiles, with a warning at most, and returns garbage:
 // ctz at every width, and clz and popcount where long has 64 bits. __clz and __clzll return the full width for zero.
 // From CUDA 13.2, their parameter and return types are unsigned on aarch64 with GCC 11.4 or later as the host compiler
 // and signed elsewhere and in earlier toolkits; the conversions below keep the bits under either declaration.

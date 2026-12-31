@@ -24,6 +24,52 @@ For HIP the floor is ROCm 5.6.
 \warning Host SIMD vectorization must be disabled in \c .cu files. It is \b strongly
 \b recommended to move all costly host-side computation from \c .cu files to regular \c .cpp files.
 
+\section TopicCUDA_Supported Supported operations
+
+These operations of the dense modules work in device code, on fixed-size objects and on a \c Map of device memory:
+
+ - coefficient-wise operations, blocks, broadcasting, reductions and visitors;
+ - products of dense, diagonal, triangular and self-adjoint matrices;
+ - triangular solves, \c inverseInPlace() of a triangular view, and \c rankUpdate() of a self-adjoint view;
+ - \c inverse() and \c determinant() of matrices up to 4x4 whose size is known at compile time;
+ - \c compute() and \c computeDirect() of \c SelfAdjointEigenSolver, \c JacobiRotation and \c makeHouseholder();
+ - rotations, transformations, hyperplanes and bounding boxes of the Geometry module, with the exceptions below.
+
+With run-time sizes, an operation that needs a temporary, such as <tt>A * (B + C)</tt> or the product of two triangular
+views, allocates memory in the kernel.
+
+These do \b not:
+
+ - all other decompositions, such as \c LLT, \c PartialPivLU, \c HouseholderQR, \c JacobiSVD and \c EigenSolver. To
+   factorize a matrix on the GPU, call the \ref TopicGPUModule "GPU module" from host code instead. It offers LLT, LU,
+   QR, SVD and a self-adjoint eigensolver, and works on one matrix at a time;
+ - what depends on them: \c inverse() and \c determinant() of matrices that are larger than 4x4 or have a run-time size,
+   \c Transform::rotation() of an affine transformation, \c Transform::computeRotationScaling() and
+   \c computeScalingRotation(), \c Hyperplane::Through() for three points on a line, and \c umeyama();
+ - \c computeInverseWithCheck(), \c computeInverseAndDetWithCheck(),
+   \c SelfAdjointEigenSolver::computeFromTridiagonal(), \c stableNorm(), \c blueNorm(), \c hypotNorm(),
+   \c transposeInPlace(), \c reshaped(), and indexing with \c seq() or \c lastN();
+ - random numbers: \c setRandom(), \c Quaternion::UnitRandom() and \c AlignedBox::sample();
+ - \c PermutationMatrix and \c Transpositions;
+ - with a complex scalar type: \c arg(), \c log10(), \c cbrt(), \c rcbrt(), \c pow() unless the exponent is a real
+   number with an integer value, and the trigonometric and hyperbolic functions and their inverses.
+
+Clang and \c hipcc reject device code that calls an unsupported operation. \c nvcc rejects the call only in a function
+that is not callable from the host. In a \c __host__ \c __device__ function, which many of %Eigen's own functions are,
+it compiles the call, and the kernel then computes a wrong result. The only sign is a warning, which %Eigen hides by
+default, also for your own functions. Define \c EIGEN_SHOW_HOST_CALL_WARNINGS before including any %Eigen header to see it,
+and treat it as an error:
+\code
+warning #20011-D: calling a __host__ function(...) from a __host__ __device__ function(...) is not allowed
+\endcode
+In C++20 and later, \c nvcc does not even warn when a kernel assigns a real number \c x to a \c std::complex<float>
+variable \c z, an assignment that it drops as well. Write <tt>z = std::complex<float>(x)</tt> instead.
+
+The warning can also be a false alarm: \c nvcc prints it for %Eigen functions that a \c .cu file only calls on the host,
+and for \c SelfAdjointEigenSolver. Move such host code to a \c .cpp file. The Tensor module always hides the warnings that
+\c nvcc attributes to its own headers. CUDA 13 can print warning 20014 while it generates code even if %Eigen hides it; the
+\c nvcc option \c --diag-suppress=20014 hides it there too.
+
 \section TopicCUDA_HIP HIP support
 
 %Eigen also supports AMD's HIP compiler (\c hipcc). The same \c EIGEN_DEVICE_FUNC mechanism applies:

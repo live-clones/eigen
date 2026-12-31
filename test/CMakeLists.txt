@@ -777,6 +777,7 @@ if(EIGEN_GPU_TEST_MODE MATCHES "^(cuda|hip)")
                  "$<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:--fmad=false>")
   endforeach()
   ei_add_test(gpu_no_debug)
+  ei_add_test(gpu_host_call_warnings)
   # Without the option, nvcc warns about every constexpr function that device code can reach (20013 and 20015).
   set(EIGEN_GPU_TEST_WITHOUT_RELAXED_CONSTEXPR ON)
   ei_add_test(gpu_no_relaxed_constexpr)

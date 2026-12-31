@@ -34,6 +34,13 @@
 
 #include "../../Eigen/src/Core/util/DisableStupidWarnings.h"
 
+#if defined(__NVCC__) && defined(__CUDACC__) && defined(__NVCC_DIAG_PRAGMA_SUPPORT__)
+// Device-callable evaluators in this module contain branches that only the CPU devices run. nvcc warns about each host
+// function called there, so hide these warnings for the module's own headers.
+#pragma nv_diagnostic push
+#pragma nv_diag_suppress 20011, 20014
+#endif
+
 // IWYU pragma: begin_exports
 #include "../../Eigen/src/Core/util/Meta.h"
 #include "../../Eigen/src/Core/util/MaxSizeVector.h"
@@ -152,6 +159,10 @@
 #include "src/Tensor/TensorMap.h"
 #include "src/Tensor/TensorRef.h"
 // IWYU pragma: end_exports
+
+#if defined(__NVCC__) && defined(__CUDACC__) && defined(__NVCC_DIAG_PRAGMA_SUPPORT__)
+#pragma nv_diagnostic pop
+#endif
 
 #include "../../Eigen/src/Core/util/ReenableStupidWarnings.h"
 

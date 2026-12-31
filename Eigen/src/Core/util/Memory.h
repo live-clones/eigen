@@ -252,6 +252,23 @@ EIGEN_DEVICE_FUNC inline void handmade_aligned_free(void* ptr) {
   }
 }
 
+/** \internal Like memmove. In optimized builds, glibc's fortified memmove is an inline host function, for which nvcc
+ * warns in every file that includes Eigen.
+ */
+EIGEN_DEVICE_FUNC inline void move_bytes(void* dst, const void* src, std::size_t count) {
+#ifdef EIGEN_GPU_COMPILE_PHASE
+  uint8_t* to = static_cast<uint8_t*>(dst);
+  const uint8_t* from = static_cast<const uint8_t*>(src);
+  if (to < from) {
+    for (std::size_t i = 0; i < count; ++i) to[i] = from[i];
+  } else {
+    for (std::size_t i = count; i > 0; --i) to[i - 1] = from[i - 1];
+  }
+#else
+  std::memmove(dst, src, count);
+#endif
+}
+
 /** \internal
  * \brief Reallocates aligned memory.
  * Since we know that our handmade version is based on std::malloc
@@ -275,7 +292,7 @@ EIGEN_DEVICE_FUNC inline void* handmade_aligned_realloc(void* ptr, std::size_t n
   if (offset != old_offset) {
     const void* src = static_cast<const void*>(static_cast<uint8_t*>(original) + old_offset);
     std::size_t count = (std::min)(new_size, old_size);
-    std::memmove(aligned, src, count);
+    move_bytes(aligned, src, count);
   }
   // Store offset - 1, since it is guaranteed to be at least 1.
   *(static_cast<uint8_t*>(aligned) - 1) = static_cast<uint8_t>(offset - 1);
@@ -537,7 +554,7 @@ EIGEN_DEVICE_FUNC inline void* prefixed_aligned_realloc(void* ptr, std::size_t n
   const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(original) + sizeof(void*);
   char* aligned = static_cast<char*>(original) + sizeof(void*) + ((alignment - start % alignment) % alignment);
   const char* payload = static_cast<char*>(original) + old_offset;
-  if (payload != aligned) std::memmove(aligned, payload, (std::min)(new_size, old_size));
+  if (payload != aligned) move_bytes(aligned, payload, (std::min)(new_size, old_size));
   std::memcpy(aligned - sizeof(void*), reinterpret_cast<const void*>(&original), sizeof(void*));
   return aligned;
 }

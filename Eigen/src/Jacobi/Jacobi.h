@@ -117,7 +117,7 @@ EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, c
     } else {
       // For real y, conj(y) / abs(y) is just its sign.
       const RealScalar signed_sine = -sign_t * sine;
-      m_s = numext::real(y) < RealScalar(0) ? -signed_sine : signed_sine;
+      m_s = Scalar(numext::real(y) < RealScalar(0) ? -signed_sine : signed_sine);
     }
     m_c = Scalar(denominator * n);
     return true;

@@ -90,8 +90,8 @@ EIGEN_NV_DIAG_SUPPRESS(code_is_unreachable)
 EIGEN_NV_DIAG_SUPPRESS(initialization_not_reachable)
 // Disable the "invalid error number" message that we get with older versions of nvcc
 EIGEN_NV_DIAG_SUPPRESS(1222)
-// Disable the "calling a __host__ function from a __host__ __device__ function is not allowed" messages (yes, there are
-// many of them and they seem to change with every version of the compiler)
+// Disable the "calling a __host__ function from a __host__ __device__ function is not allowed" messages of older
+// versions of nvcc.
 EIGEN_NV_DIAG_SUPPRESS(2527)
 EIGEN_NV_DIAG_SUPPRESS(2529)
 EIGEN_NV_DIAG_SUPPRESS(2651)
@@ -107,8 +107,13 @@ EIGEN_NV_DIAG_SUPPRESS(2885)
 EIGEN_NV_DIAG_SUPPRESS(2888)
 EIGEN_NV_DIAG_SUPPRESS(2976)
 EIGEN_NV_DIAG_SUPPRESS(2979)
+// Current versions use these two numbers. nvcc drops such a call from device code, and the warning is the only sign
+// that the kernel computes a wrong result.
+// TODO(6.0): show them by default.
+#ifndef EIGEN_SHOW_HOST_CALL_WARNINGS
 EIGEN_NV_DIAG_SUPPRESS(20011)
 EIGEN_NV_DIAG_SUPPRESS(20014)
+#endif
 // Disable the "// __device__ annotation is ignored on a function(...) that is
 //              explicitly defaulted on its first declaration" message.
 // The __device__ annotation seems to actually be needed in some cases,
