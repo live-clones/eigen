@@ -761,7 +761,7 @@ EIGEN_DEVICE_FUNC inline Index first_default_aligned(const Scalar* array, Index 
 /** \internal Returns the smallest integer multiple of \a base and greater or equal to \a size
  */
 template <typename Index>
-inline Index first_multiple(Index size, Index base) {
+EIGEN_DEVICE_FUNC inline Index first_multiple(Index size, Index base) {
   return ((size + base - 1) / base) * base;
 }
 

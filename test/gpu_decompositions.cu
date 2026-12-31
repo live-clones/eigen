@@ -49,6 +49,30 @@ struct make_householder_complex_zero_tail {
   }
 };
 
+// H_2 H_1 H_0, which adjoint() and transpose() describe but cannot build in device code.
+template <typename Vectors, typename Coeffs>
+struct reversed_householder_sequence : Eigen::HouseholderSequence<Vectors, Coeffs> {
+  EIGEN_DEVICE_FUNC reversed_householder_sequence(const Vectors& vectors, const Coeffs& coeffs)
+      : Eigen::HouseholderSequence<Vectors, Coeffs>(vectors, coeffs) {
+    this->m_reverse = true;
+  }
+};
+
+// Evaluates H_0 H_1 H_2 and H_2 H_1 H_0.
+struct evaluate_householder_sequence {
+  EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
+    using namespace Eigen;
+    const Matrix3f vectors = Map<const Matrix3f>(in + i);
+    const Vector3f coeffs = Map<const Vector3f>(in + i + 9);
+    Matrix3f result;
+    Vector3f workspace;
+    HouseholderSequence<Matrix3f, Vector3f>(vectors, coeffs).evalTo(result, workspace);
+    Map<Matrix3f>(out + 18 * i) = result;
+    reversed_householder_sequence<Matrix3f, Vector3f>(vectors, coeffs).evalTo(result, workspace);
+    Map<Matrix3f>(out + 18 * i + 9) = result;
+  }
+};
+
 // Covers each unitOrthogonal path: fixed size 2, both branches of fixed size 3, and the generic one.
 struct unit_orthogonal {
   EIGEN_DEVICE_FUNC void operator()(int i, const float* in, float* out) const {
@@ -116,6 +140,7 @@ EIGEN_DECLARE_TEST(gpu_decompositions) {
   init_gpu_buffers(nthreads, cfin, cfout);
 
   CALL_SUBTEST(run_and_compare_to_gpu(make_householder_small_tail(), nthreads, in, out));
+  CALL_SUBTEST(run_and_compare_to_gpu(evaluate_householder_sequence(), nthreads, in, out));
   CALL_SUBTEST(run_and_compare_to_gpu(make_householder_complex_zero_tail(), nthreads, cfin, cfout));
 
   CALL_SUBTEST(run_and_compare_to_gpu(matrix_inverse<Matrix2f>(), nthreads, in, out));

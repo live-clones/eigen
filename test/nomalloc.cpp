@@ -375,10 +375,12 @@ void householder_sequence_fixed_size_no_malloc() {
   Dest c = b;
   c.applyOnTheLeft(qr.householderQ());
   c.applyOnTheLeft(qr.householderQ().adjoint());
-  Square q;
+  Square q, qAdjoint;
   q = qr.householderQ();
+  qAdjoint = qr.householderQ().adjoint();
   Eigen::internal::set_is_malloc_allowed(true);
   VERIFY_IS_APPROX(c, b);
+  VERIFY_IS_APPROX(qAdjoint, Square(q.adjoint()));
   VERIFY_IS_APPROX((q.adjoint() * a).template bottomRows<54>().norm() + a.norm(), a.norm());
   Eigen::internal::set_is_malloc_allowed(false);
 }
@@ -395,6 +397,24 @@ void householder_sequence_preallocated_no_malloc() {
   qr.householderQ().evalTo(q, workspace);
   internal::set_is_malloc_allowed(true);
   VERIFY_IS_APPROX(q.leftCols(a.cols()) * qr.matrixQR().topRows(a.cols()).template triangularView<Upper>(), a);
+  internal::set_is_malloc_allowed(false);
+}
+
+// Reflectors are applied on the right one at a time when the blocks could not allocate: to form the adjoint of a square
+// Q, and to a dense matrix.
+template <typename MatrixType>
+void householder_sequence_right_preallocated_no_malloc() {
+  internal::set_is_malloc_allowed(true);
+  const HouseholderQR<MatrixType> qr(MatrixType::Random(200, 200).eval());
+  const MatrixType a = MatrixType::Random(200, 200);
+  MatrixType q(200, 200), product = a;
+  typename MatrixType::ColXpr::PlainObject workspace(200);
+  internal::set_is_malloc_allowed(false);
+  qr.householderQ().adjoint().evalTo(q, workspace);
+  qr.householderQ().applyThisOnTheRight(product, workspace);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(q.adjoint(), MatrixType(qr.householderQ()));
+  VERIFY_IS_APPROX(product, a * q.adjoint());
   internal::set_is_malloc_allowed(false);
 }
 
@@ -518,6 +538,7 @@ EIGEN_DECLARE_TEST(nomalloc) {
   CALL_SUBTEST_15((ldlt_rank_update_no_malloc<double, Lower>()));
   CALL_SUBTEST_15((ldlt_rank_update_no_malloc<std::complex<float>, Upper>()));
   CALL_SUBTEST_16(householder_sequence_preallocated_no_malloc<MatrixXd>());
+  CALL_SUBTEST_16(householder_sequence_right_preallocated_no_malloc<MatrixXd>());
   CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<double>());
   CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<std::complex<float>>());
 

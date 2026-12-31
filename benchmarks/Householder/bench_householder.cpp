@@ -207,6 +207,58 @@ static void BM_HouseholderSequence_AdjointApplyLeft(benchmark::State& state) {
 }
 
 // =============================================================================
+// Products that keep the zeros above the diagonal of their left operand: Q^* as
+// a dense matrix and L * Q^* for a lower triangular L. D * Q^* is Q^* scaled.
+// =============================================================================
+
+template <typename Scalar>
+static void BM_HouseholderSequence_AdjointEvalTo(benchmark::State& state) {
+  const Index rows = state.range(0);
+  const Index cols = state.range(1);
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+
+  HouseholderQR<Mat> qr(Mat::Random(rows, cols).eval());
+  Mat Q(rows, rows);
+  for (auto _ : state) {
+    Q = qr.householderQ().adjoint();
+    benchmark::DoNotOptimize(Q.data());
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
+template <typename Scalar>
+static void BM_LowerTriangular_TimesAdjoint(benchmark::State& state) {
+  const Index rows = state.range(0);
+  const Index cols = state.range(1);
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+
+  HouseholderQR<Mat> qr(Mat::Random(rows, cols).eval());
+  const Mat L = Mat::Random(rows, rows);
+  Mat C(rows, rows);
+  for (auto _ : state) {
+    C = L.template triangularView<Lower>() * qr.householderQ().adjoint();
+    benchmark::DoNotOptimize(C.data());
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
+template <typename Scalar>
+static void BM_Diagonal_TimesAdjoint(benchmark::State& state) {
+  const Index rows = state.range(0);
+  const Index cols = state.range(1);
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+
+  HouseholderQR<Mat> qr(Mat::Random(rows, cols).eval());
+  const DiagonalMatrix<Scalar, Dynamic> D(Matrix<Scalar, Dynamic, 1>::Random(rows));
+  Mat C(rows, rows);
+  for (auto _ : state) {
+    C = D * qr.householderQ().adjoint();
+    benchmark::DoNotOptimize(C.data());
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
+// =============================================================================
 // Block Householder: make_block_householder_triangular_factor.
 // =============================================================================
 
@@ -334,6 +386,14 @@ static void BM_HouseholderSequence_AdjointApplyLeftMulti(benchmark::State& state
 #define TALL_FULL_Q_SIZES \
   ->Args({300, 8})->Args({1000, 8})->Args({200, 20})->Args({1000, 20})->Args({1000, 40})->Args({1000, 100})
 
+// Full Q^* from rows / 4 up to rows reflectors, on both sides of the length at which the evaluation changes sides.
+#define FULL_Q_ADJOINT_SIZES \
+  ->Args({32, 32})->Args({48, 48})->Args({64, 16})->Args({64, 24})->Args({64, 64})->Args({80, 80}) \
+  ->Args({96, 24})->Args({96, 32})->Args({96, 48})->Args({96, 96}) \
+  ->Args({128, 32})->Args({128, 43})->Args({128, 64})->Args({128, 128})->Args({192, 192}) \
+  ->Args({256, 64})->Args({256, 86})->Args({256, 128})->Args({256, 256}) \
+  ->Args({512, 171})->Args({512, 256})->Args({512, 512})->Args({1024, 342})->Args({1024, 1024})
+
 // rows, cols, nrhs.
 #define MULTI_RHS_SIZES \
   ->ArgsProduct({{256}, {256}, {2, 4, 8, 16, 32}}) \
@@ -373,6 +433,12 @@ BENCHMARK(BM_HouseholderSequence_ApplyRight<float>)
 RECT_APPLY_RIGHT_SIZES->Name("HouseholderSequence_ApplyRight_float");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeft<float>)
 RECT_SIZES->Name("HouseholderSequence_AdjointApplyLeft_float");
+BENCHMARK(BM_HouseholderSequence_AdjointEvalTo<float>)
+FULL_Q_ADJOINT_SIZES->Name("HouseholderSequence_AdjointEvalTo_float");
+BENCHMARK(BM_LowerTriangular_TimesAdjoint<float>)
+FULL_Q_ADJOINT_SIZES->Name("LowerTriangular_TimesAdjoint_float");
+BENCHMARK(BM_Diagonal_TimesAdjoint<float>)
+SQUARE_SIZES_FINE->Name("Diagonal_TimesAdjoint_float");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeftMulti<float>)
 MULTI_RHS_SIZES->Name("HouseholderSequence_AdjointApplyLeftMulti_float");
 BENCHMARK(BM_BlockHouseholder_TriangularFactor<float>) VECTOR_SIZES->Name("BlockHouseholder_TriangularFactor_float");
@@ -393,6 +459,12 @@ BENCHMARK(BM_HouseholderSequence_ApplyRight<double>)
 RECT_APPLY_RIGHT_SIZES->Name("HouseholderSequence_ApplyRight_double");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeft<double>)
 RECT_SIZES->Name("HouseholderSequence_AdjointApplyLeft_double");
+BENCHMARK(BM_HouseholderSequence_AdjointEvalTo<double>)
+FULL_Q_ADJOINT_SIZES->Name("HouseholderSequence_AdjointEvalTo_double");
+BENCHMARK(BM_LowerTriangular_TimesAdjoint<double>)
+FULL_Q_ADJOINT_SIZES->Name("LowerTriangular_TimesAdjoint_double");
+BENCHMARK(BM_Diagonal_TimesAdjoint<double>)
+SQUARE_SIZES_FINE->Name("Diagonal_TimesAdjoint_double");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeftMulti<double>)
 MULTI_RHS_SIZES->Name("HouseholderSequence_AdjointApplyLeftMulti_double");
 BENCHMARK(BM_BlockHouseholder_TriangularFactor<double>) VECTOR_SIZES->Name("BlockHouseholder_TriangularFactor_double");
@@ -409,5 +481,11 @@ BENCHMARK(BM_HouseholderSequence_EvalTo<std::complex<double>>)
 SQUARE_SIZES TALL_FULL_Q_SIZES->Name("HouseholderSequence_EvalTo_complexdouble");
 BENCHMARK(BM_HouseholderSequence_ApplyLeft<std::complex<double>>)
 SQUARE_SIZES TALL_THIN_Q_SIZES->Name("HouseholderSequence_ApplyLeft_complexdouble");
+BENCHMARK(BM_HouseholderSequence_AdjointEvalTo<std::complex<double>>)
+FULL_Q_ADJOINT_SIZES->Name("HouseholderSequence_AdjointEvalTo_complexdouble");
+BENCHMARK(BM_LowerTriangular_TimesAdjoint<std::complex<double>>)
+FULL_Q_ADJOINT_SIZES->Name("LowerTriangular_TimesAdjoint_complexdouble");
+BENCHMARK(BM_Diagonal_TimesAdjoint<std::complex<double>>)
+SQUARE_SIZES_FINE->Name("Diagonal_TimesAdjoint_complexdouble");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeftMulti<std::complex<double>>)
 MULTI_RHS_SIZES->Name("HouseholderSequence_AdjointApplyLeftMulti_complexdouble");

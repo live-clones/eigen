@@ -263,44 +263,79 @@ EIGEN_DONT_INLINE void apply_block_householder_on_the_left(MatrixType& mat, cons
   }
 }
 
+// Whether add_matrix_times_triangular() can call the matrix kernel directly.
+template <typename Dest, typename Lhs, typename Rhs>
+struct has_matrix_times_triangular_kernel
+    : bool_constant<Dest::RowsAtCompileTime != 1 && !needs_ordered_structured_product<Lhs, Rhs, Dest>::value> {};
+
+// dst += alpha * lhs * rhs for a triangular rhs. A product expression would also compile the vector kernels, for a dst
+// that turns out to have one row at run time; HouseholderSequence uses no blocks for such a dst.
+template <typename Dest, typename Lhs, typename Rhs,
+          std::enable_if_t<has_matrix_times_triangular_kernel<Dest, Lhs, Rhs>::value, bool> = true>
+void add_matrix_times_triangular(Dest& dst, const Lhs& lhs, const Rhs& rhs, const typename Dest::Scalar& alpha) {
+  triangular_product_impl<Rhs::Mode, false, Lhs, false, typename Rhs::MatrixType, false>::run(
+      dst, lhs, rhs.nestedExpression(), alpha);
+}
+template <typename Dest, typename Lhs, typename Rhs,
+          std::enable_if_t<!has_matrix_times_triangular_kernel<Dest, Lhs, Rhs>::value, bool> = true>
+void add_matrix_times_triangular(Dest& dst, const Lhs& lhs, const Rhs& rhs, const typename Dest::Scalar& alpha) {
+  dst.noalias() += alpha * (lhs * rhs);
+}
+
 /** \internal
  * if forward then perform   mat = mat * H0 * H1 * H2
  * otherwise perform         mat = mat * H2 * H1 * H0
  */
+// Out of line, so that the stack buffer is released when each block is done.
 template <typename MatrixType, typename VectorsType, typename CoeffsType>
-void apply_block_householder_on_the_right(MatrixType& mat, const VectorsType& vectors, const CoeffsType& hCoeffs,
-                                          bool forward) {
-  enum { TFactorSize = VectorsType::ColsAtCompileTime };
+EIGEN_DONT_INLINE void apply_block_householder_on_the_right(MatrixType& mat, const VectorsType& vectors,
+                                                            const CoeffsType& hCoeffs, bool forward) {
+  using Scalar = typename MatrixType::Scalar;
+  using TFactorType = Matrix<Scalar, VectorsType::ColsAtCompileTime, VectorsType::ColsAtCompileTime, RowMajor>;
+  using ProductType =
+      Matrix<Scalar, MatrixType::RowsAtCompileTime, VectorsType::ColsAtCompileTime,
+             (VectorsType::MaxColsAtCompileTime == 1 && MatrixType::MaxRowsAtCompileTime != 1) ? ColMajor : RowMajor,
+             MatrixType::MaxRowsAtCompileTime, VectorsType::MaxColsAtCompileTime>;
   const Index nbVecs = vectors.cols();
   const Index nbBelow = vectors.rows() - nbVecs;
-  Matrix<typename MatrixType::Scalar, TFactorSize, TFactorSize, RowMajor> T(nbVecs, nbVecs);
+  eigen_assert(mat.cols() == vectors.rows());
+
+  // buffer = [T, row workspace | mat V | mat V T], each part starting on a multiple of kAlign scalars. It is on the
+  // stack up to EIGEN_STACK_ALLOCATION_LIMIT.
+  constexpr Index kAlign = 16;
+  const Index factorSize = first_multiple<Index>(nbVecs * (nbVecs + 1), kAlign);
+  const Index productSize = first_multiple<Index>(mat.rows() * nbVecs, kAlign);
+  ei_declare_aligned_stack_constructed_variable(Scalar, buffer, factorSize + 2 * productSize, nullptr);
+  Map<TFactorType> T(buffer, nbVecs, nbVecs);
+  Scalar* const rowWorkspace = buffer + nbVecs * nbVecs;
 
   if (forward)
-    make_block_householder_triangular_factor(T, vectors, hCoeffs);
+    make_block_householder_triangular_factor(T, vectors, hCoeffs, rowWorkspace);
   else
-    make_block_householder_triangular_factor(T, vectors, hCoeffs.conjugate());
+    make_block_householder_triangular_factor(T, vectors, hCoeffs.conjugate(), rowWorkspace);
 
   const auto V_top = vectors.topRows(nbVecs);
 
   // tmp = mat * V, split along V's top/bottom partition (see the left-apply for context).
-  Matrix<typename MatrixType::Scalar, MatrixType::RowsAtCompileTime, VectorsType::ColsAtCompileTime,
-         (VectorsType::MaxColsAtCompileTime == 1 && MatrixType::MaxRowsAtCompileTime != 1) ? ColMajor : RowMajor,
-         MatrixType::MaxRowsAtCompileTime, VectorsType::MaxColsAtCompileTime>
-      tmp(mat.rows(), nbVecs);
-  tmp.noalias() = mat.leftCols(nbVecs) * V_top.template triangularView<UnitLower>();
+  Map<ProductType> tmp(buffer + factorSize, mat.rows(), nbVecs);
+  auto matLeft = mat.leftCols(nbVecs);
+  tmp.setZero();
+  add_matrix_times_triangular(tmp, matLeft, V_top.template triangularView<UnitLower>(), Scalar(1));
   if (nbBelow > 0) {
     tmp.noalias() += mat.rightCols(nbBelow) * vectors.bottomRows(nbBelow);
   }
 
+  Map<ProductType> scaled(buffer + factorSize + productSize, mat.rows(), nbVecs);
+  scaled.setZero();
   if (forward)
-    tmp = (tmp * T.template triangularView<Upper>()).eval();
+    add_matrix_times_triangular(scaled, tmp, T.template triangularView<Upper>(), Scalar(1));
   else
-    tmp = (tmp * T.template triangularView<Upper>().adjoint()).eval();
+    add_matrix_times_triangular(scaled, tmp, T.template triangularView<Upper>().adjoint(), Scalar(1));
 
-  // mat -= tmp * V^*, split along the same partition.
-  mat.leftCols(nbVecs).noalias() -= tmp * V_top.template triangularView<UnitLower>().adjoint();
+  // mat -= scaled * V^*, split along the same partition.
+  add_matrix_times_triangular(matLeft, scaled, V_top.template triangularView<UnitLower>().adjoint(), Scalar(-1));
   if (nbBelow > 0) {
-    mat.rightCols(nbBelow).noalias() -= tmp * vectors.bottomRows(nbBelow).adjoint();
+    mat.rightCols(nbBelow).noalias() -= scaled * vectors.bottomRows(nbBelow).adjoint();
   }
 }
 
