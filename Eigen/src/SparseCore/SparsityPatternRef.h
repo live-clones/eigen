@@ -428,7 +428,7 @@ void materialize_selfadjoint_pattern(const SparsityPatternRef<StorageIndex>& A,
       const bool keep = IsLower ? (Index(r) >= j) : (Index(r) <= j);
       if (!keep) continue;
       out_i[head(j)++] = r;
-      if (Index(r) != j) out_i[head(r)++] = convert_index<StorageIndex>(j);
+      if (Index(r) != j) out_i[head(Index(r))++] = convert_index<StorageIndex>(j);
     }
   }
   std::fill_n(out.valuePtr(), total, static_cast<signed char>(1));
