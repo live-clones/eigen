@@ -92,7 +92,9 @@ Supported headers compile as C++14, which rules out forms that review suggestion
 Code added to a hot inner loop makes the enclosing function bigger. The bigger function can fall out of the instruction
 cache even when an `EIGEN_PREDICT_FALSE` guard keeps the new code from running. Watch for this when you add a check or
 a fallback to such a loop. If a benchmark shows the cost, one way to recover it is to move the cold path into an
-`EIGEN_DONT_INLINE` helper.
+`EIGEN_DONT_INLINE` helper. Then check the code generated for the enclosing loop, not for the helper alone. A call
+clobbers every vector register under the x86-64 System V ABI, so the compiler can spill loop-invariant vectors and
+reload them on every fast-path iteration.
 
 ## Comments
 

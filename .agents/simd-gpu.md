@@ -21,6 +21,15 @@ interface used by evaluators.
 - Keep capability flags (`Has*`), packet and half-packet types, alignment, masked access, casts, and cost metadata
   consistent with the implementation. A capability flag must not advertise an unavailable or semantically different
   operation.
+- Check for the property a fast path uses, not for a related one. A packet that names an `integer_packet` need not
+  have integer comparisons: the AVX512-FP16 packets name one that has no `pcmp_eq`. An architecture-wide FMA macro
+  does not prove that a packet's `pmadd` is fused; `is_fused_madd<Packet>` states it.
+- Plain `pmin` and `pmax` are implementation-defined when an operand is NaN. When the code needs a NaN policy, request
+  it with `pmin<PropagateNaN>` or `pmin<PropagateNumbers>`, and likewise for `pmax`.
+- Guard special-input work with a `predux_any` early exit only when the special input is certain to be rare: NaN,
+  infinity, subnormals, magnitudes near overflow or underflow, huge trigonometric arguments. Do not branch on a
+  value-range split, or on zero where zero is an ordinary input. The branch pays only when the predictor is almost
+  always right. In a measurement here, one special input in eight made such a kernel up to 21% slower.
 - Preserve scalar-remainder behavior and unaligned paths. Packet-sized inputs alone do not cover an evaluator.
 - For a packet math function, follow [`numerics.md`](numerics.md#packet-accuracy): special values match the scalar
   contract, and finite-input error is measured in ULPs.
@@ -95,6 +104,9 @@ GPU work in this module runs asynchronously, so refactors that would be harmless
 
 - Packet API or math changes: run the relevant parts of `packetmath`, the generic packet tests, and
   `special_packetmath`; exercise every locally available affected backend.
+- In [`test/packetmath_test_shared.h`](../test/packetmath_test_shared.h), `areEqual` accepts `+0` for `-0` and any NaN
+  for any NaN. For a bit-exact or signed-zero contract, use `areEqualBits`. `test_cast` in `test/packetmath.cpp`
+  compares with `areApprox`, so test an exact cast or rounding contract bit-exactly elsewhere.
 - Core device-callability changes: build and run the relevant `gpu_*` target of `test/CMakeLists.txt` with the available
   CUDA/HIP compiler.
 - Tensor device changes: run the operation's CPU Tensor test plus the matching CUDA/HIP/SYCL test where available.
