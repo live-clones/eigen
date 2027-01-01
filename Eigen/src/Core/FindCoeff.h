@@ -239,7 +239,7 @@ struct find_coeff_loop<Evaluator, Func, /*Linear*/ true, /*Vectorize*/ true> {
     if (size <= PacketSize) {
       // Selects, because a branch is hard to predict while better coefficients are frequent. If GCC unrolls this loop,
       // it can turn them into branches.
-#if EIGEN_GNUC_STRICT_AT_LEAST(8, 0, 0)
+#if EIGEN_GNUC_STRICT_AT_LEAST(8, 0, 0) && !defined(EIGEN_GPUCC)
 #pragma GCC unroll 1
 #endif
       for (Index i = 1; i < size; i++) {
