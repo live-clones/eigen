@@ -775,6 +775,84 @@ void checkFindCoeffWithoutPacketCmp() {
   VERIFY(v.template minCoeff<PropagateNaN>(&index) == v.minCoeff());
 }
 
+// The position and value must be those of a loop over the coefficients.
+template <bool Max, int NaNPropagation, typename Derived>
+void checkVectorSearch(const DenseBase<Derived>& xpr) {
+  using Scalar = typename Derived::Scalar;
+  const Derived& v = xpr.derived();
+  auto better = [](const Scalar& incumbent, const Scalar& candidate) {
+    bool incumbent_nan = (numext::isnan)(incumbent), candidate_nan = (numext::isnan)(candidate);
+    if (incumbent_nan || candidate_nan)
+      return NaNPropagation == PropagateNaN ? candidate_nan && !incumbent_nan : incumbent_nan && !candidate_nan;
+    return Max ? candidate > incumbent : candidate < incumbent;
+  };
+  Index expected = 0;
+  for (Index k = 1; k < v.size(); ++k)
+    if (better(v.coeff(expected), v.coeff(k))) expected = k;
+  Index index = -1;
+  Scalar found = Max ? v.template maxCoeff<NaNPropagation>(&index) : v.template minCoeff<NaNPropagation>(&index);
+  VERIFY_IS_EQUAL(index, expected);
+  VERIFY(numext::equal_strict(found, v.coeff(expected)) || (numext::isnan)(v.coeff(expected)));
+  VERIFY((numext::isnan)(found) == (numext::isnan)(v.coeff(expected)));
+}
+
+template <typename Derived>
+void checkVectorSearches(const DenseBase<Derived>& v) {
+  checkVectorSearch<true, PropagateFast>(v);
+  checkVectorSearch<false, PropagateFast>(v);
+  checkVectorSearch<true, PropagateNaN>(v);
+  checkVectorSearch<false, PropagateNaN>(v);
+  checkVectorSearch<true, PropagateNumbers>(v);
+  checkVectorSearch<false, PropagateNumbers>(v);
+}
+
+template <typename Scalar, std::enable_if_t<NumTraits<Scalar>::IsInteger, bool> = true>
+void vectorSearchNaN(Index) {}
+
+template <typename Scalar, std::enable_if_t<!NumTraits<Scalar>::IsInteger, bool> = true>
+void vectorSearchNaN(Index size) {
+#if !defined(__FINITE_MATH_ONLY__) || !__FINITE_MATH_ONLY__
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  const Scalar nan = NumTraits<Scalar>::quiet_NaN();
+  for (Index k = 0; k < size; ++k) {
+    VectorType one_nan = VectorType::Random(size);
+    one_nan(k) = nan;
+    VectorType one_number = VectorType::Constant(size, nan);
+    one_number(k) = internal::random<Scalar>();
+    for (const VectorType& v : {one_nan, one_number}) {
+      checkVectorSearch<true, PropagateNaN>(v);
+      checkVectorSearch<false, PropagateNaN>(v);
+      checkVectorSearch<true, PropagateNumbers>(v);
+      checkVectorSearch<false, PropagateNumbers>(v);
+    }
+  }
+#else
+  EIGEN_UNUSED_VARIABLE(size);
+#endif
+}
+
+template <typename Scalar>
+void vectorSearch() {
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  const Index max_size = 5 * internal::packet_traits<Scalar>::size + 3;
+  for (Index size = 1; size <= max_size; ++size) {
+    for (Index k = 0; k < size; ++k) {
+      // The first of two equal extrema wins, in every position.
+      VectorType v = VectorType::Constant(size + 1, Scalar(1));
+      Index tie = internal::random<Index>(k, size - 1);
+      v(k) = v(tie) = Scalar(2);
+      checkVectorSearches(v.head(size));
+      v(k) = v(tie) = Scalar(0);
+      checkVectorSearches(v.head(size));
+      // Not aligned, and the coefficient before the vector is the best.
+      v = VectorType::Random(size + 1);
+      v(0) = NumTraits<Scalar>::highest();
+      checkVectorSearches(v.tail(size));
+    }
+    vectorSearchNaN<Scalar>(size);
+  }
+}
+
 EIGEN_DECLARE_TEST(visitor) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(matrixVisitor(Matrix<float, 1, 1>()));
@@ -829,4 +907,12 @@ EIGEN_DECLARE_TEST(visitor) {
   CALL_SUBTEST_17(checkPartialPackets<Eigen::half>());
   CALL_SUBTEST_17(checkPartialPackets<std::complex<float>>());
   CALL_SUBTEST_17(checkPartialPackets<std::complex<double>>());
+
+  CALL_SUBTEST_18(vectorSearch<float>());
+  CALL_SUBTEST_18(vectorSearch<double>());
+  CALL_SUBTEST_18(vectorSearch<int>());
+  CALL_SUBTEST_18(vectorSearch<int64_t>());
+  CALL_SUBTEST_18(vectorSearch<Eigen::half>());
+  CALL_SUBTEST_18(vectorSearch<Eigen::bfloat16>());
+  CALL_SUBTEST_18(vectorSearch<long double>());  // no packets
 }

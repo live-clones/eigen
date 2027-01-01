@@ -155,7 +155,7 @@ struct find_coeff_loop<Evaluator, Func, /*Linear*/ true, /*Vectorize*/ false> {
     /* result = eval.coeff(0); */
     /* index = 0; */
 
-    for (Index k = 0; k < size; k++) {
+    for (Index k = 1; k < size; k++) {
       Scalar xprCoeff = eval.coeff(k);
       if (func.compareCoeff(res, xprCoeff)) {
         index = k;
@@ -226,57 +226,69 @@ struct find_coeff_loop<Evaluator, Func, /*Linear*/ false, /*Vectorize*/ true> {
 };
 template <typename Evaluator, typename Func>
 struct find_coeff_loop<Evaluator, Func, /*Linear*/ true, /*Vectorize*/ true> {
-  using ScalarImpl = find_coeff_loop<Evaluator, Func, true, false>;
   using Scalar = typename Evaluator::Scalar;
   using Packet = typename Evaluator::Packet;
   static constexpr int PacketSize = unpacket_traits<Packet>::size;
   static constexpr int Alignment = Evaluator::Alignment;
 
   static EIGEN_DEVICE_FUNC inline void run(const Evaluator& eval, Func& func, Scalar& result, Index& index) {
+    // Copies, because compilers keep results whose addresses escape in memory if this is not inlined.
+    Scalar best = result;
+    Index bestIndex = index;
     Index size = eval.size();
-    if (size < PacketSize) {
-      ScalarImpl::run(eval, func, result, index);
-      return;
-    }
-    Index packetEnd = numext::round_down(size, PacketSize);
-
-    /* initialization performed in calling function */
-    /* result = eval.coeff(0); */
-    /* index = 0; */
-
-    Packet resultPacket = pset1<Packet>(result);
-    bool checkPacket = false;
-
-    for (Index k = 0; k < packetEnd; k += PacketSize) {
-      Packet xprPacket = eval.template packet<Alignment, Packet>(k);
-      if (predux_any(func.comparePacket(resultPacket, xprPacket))) {
-        index = k;
-        result = func.predux(xprPacket);
-        resultPacket = pset1<Packet>(result);
-        checkPacket = true;
+    if (size <= PacketSize) {
+      // Selects, because a branch is hard to predict while better coefficients are frequent. If GCC unrolls this loop,
+      // it can turn them into branches.
+#if EIGEN_GNUC_STRICT_AT_LEAST(8, 0, 0)
+#pragma GCC unroll 1
+#endif
+      for (Index i = 1; i < size; i++) {
+        Scalar xprCoeff = eval.coeff(i);
+        bool better = func.compareCoeff(best, xprCoeff);
+        bestIndex = better ? i : bestIndex;
+        best = better ? xprCoeff : best;
       }
-    }
+    } else {
+      Index lastPacket = size - PacketSize;
 
-    for (Index k = packetEnd; k < size; k++) {
-      Scalar xprCoeff = eval.coeff(k);
-      if (func.compareCoeff(result, xprCoeff)) {
-        index = k;
-        result = xprCoeff;
-        checkPacket = false;
-      }
-    }
+      /* initialization performed in calling function */
+      /* best = eval.coeff(0); */
+      /* bestIndex = 0; */
 
-    if (checkPacket) {
-      result = eval.coeff(index);
-      Index k_end = index + PacketSize;
-      for (Index k = index; k < k_end; k++) {
-        Scalar xprCoeff = eval.coeff(k);
-        if (func.compareCoeff(result, xprCoeff)) {
-          index = k;
-          result = xprCoeff;
+      // Start with the first packet, because a branch on whether it holds a better coefficient is hard to predict.
+      best = func.predux(eval.template packet<Alignment, Packet>(0));
+      Packet resultPacket = pset1<Packet>(best);
+
+      for (Index k = PacketSize; k < lastPacket; k += PacketSize) {
+        Packet xprPacket = eval.template packet<Alignment, Packet>(k);
+        if (predux_any(func.comparePacket(resultPacket, xprPacket))) {
+          bestIndex = k;
+          best = func.predux(xprPacket);
+          resultPacket = pset1<Packet>(best);
         }
       }
+
+      // The last packet can overlap the previous one, whose coefficients cannot be better than the best.
+      Packet xprPacket = eval.template packet<Unaligned, Packet>(lastPacket);
+      if (predux_any(func.comparePacket(resultPacket, xprPacket))) bestIndex = lastPacket;
+
+      // Coefficient 0 is the best one, as in the pivot search of a diagonally dominant matrix.
+      bool firstWins = (bestIndex == 0) & !func.compareCoeff(result, best);
+      if (firstWins) return;
+
+      // Find the coefficient in the winning packet.
+      Index begin = bestIndex;
+      best = eval.coeff(begin);
+      for (Index i = 1; i < PacketSize; i++) {
+        Scalar xprCoeff = eval.coeff(begin + i);
+        bool better = func.compareCoeff(best, xprCoeff);
+        bestIndex = better ? begin + i : bestIndex;
+        best = better ? xprCoeff : best;
+      }
     }
+
+    result = best;
+    index = bestIndex;
   }
 };
 
