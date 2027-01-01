@@ -366,7 +366,7 @@ inline void verify_impl(bool condition, const char* testname, const char* file, 
 #define VERIFY_GE(a, b) ::verify_impl(a >= b, g_test_stack.back().c_str(), __FILE__, __LINE__, EIGEN_MAKESTRING(a >= b))
 #define VERIFY_LE(a, b) ::verify_impl(a <= b, g_test_stack.back().c_str(), __FILE__, __LINE__, EIGEN_MAKESTRING(a <= b))
 
-#define STATIC_CHECK(COND) EIGEN_STATIC_ASSERT((COND), EIGEN_INTERNAL_ERROR_PLEASE_FILE_A_BUG_REPORT)
+#define STATIC_CHECK(COND) static_assert((COND), #COND)
 
 #define CALL_SUBTEST(FUNC)                          \
   do {                                              \

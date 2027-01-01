@@ -20,12 +20,12 @@ bool is_same_symb(const T1& a, const T2& b, Index size) {
 
 template <typename T>
 void check_is_symbolic(const T&) {
-  STATIC_CHECK((symbolic::is_symbolic<T>::value))
+  STATIC_CHECK((symbolic::is_symbolic<T>::value));
 }
 
 template <typename T>
 void check_isnot_symbolic(const T&) {
-  STATIC_CHECK((!symbolic::is_symbolic<T>::value))
+  STATIC_CHECK((!symbolic::is_symbolic<T>::value));
 }
 
 #define VERIFY_EQ_INT(A, B) VERIFY_IS_APPROX(int(A), int(B))
