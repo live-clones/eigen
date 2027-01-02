@@ -120,7 +120,7 @@ void sparse_product_with_storage_order_traits() {
 }
 
 // sparse ?= sparse * sparse on random operands, with the destination as an addend of the product. Kept out of
-// sparse_product(), whose parts compile together (see EigenTestPartGroups.cmake).
+// sparse_product(), so that only parts 3 and 7 compile it.
 template <typename SparseMatrixType>
 void sparse_product_add_assign_random() {
   Index n = 100;

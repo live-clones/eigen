@@ -435,11 +435,11 @@ EIGEN_DECLARE_TEST(eigensolver_complex) {
   CALL_SUBTEST_7(eigensolver_overflowing_eigenvector<float>(8));
 
   CALL_SUBTEST_8(complex_eigensolver_subnormal_scale<float>());
-  CALL_SUBTEST_8(complex_eigensolver_subnormal_scale<double>());
+  CALL_SUBTEST_9(complex_eigensolver_subnormal_scale<double>());
   CALL_SUBTEST_8(complex_eigensolver_1x1<float>());
-  CALL_SUBTEST_8(complex_eigensolver_1x1<double>());
+  CALL_SUBTEST_9(complex_eigensolver_1x1<double>());
   // numeric_limits<long double>::epsilon() is denorm_min on POWER, so that eps |T| underflows for |T| < 1/2.
-  CALL_SUBTEST_8(complex_eigensolver_jordan_block<long double>(2, -4));
+  CALL_SUBTEST_10(complex_eigensolver_jordan_block<long double>(2, -4));
 
   CALL_SUBTEST_5(complex_eigensolver_jordan_block<float>(7));
   CALL_SUBTEST_5(complex_eigensolver_jordan_block<float>(8));

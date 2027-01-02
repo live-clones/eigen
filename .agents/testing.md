@@ -90,11 +90,12 @@ different compile error from the intended one. Keep the failing construct narrow
 - An explicit `EIGEN_TEST_PART_N` marker forces splitting even when the option is off. If any such marker is present,
   all suffixes discovered in that source are emitted.
 - [`cmake/EigenTestPartGroups.cmake`](../cmake/EigenTestPartGroups.cmake) lists ranges of parts that compile together as
-  one executable. The executable takes the name of the range's first part, e.g. `array_cwise_1` for `1-4`, and
+  one executable. The executable takes the name of the range's first part, e.g. `array_cwise_1` for `1-2`, and
   `ctest -R '<name>'` still selects it. Every part in a range must differ from the others only in its `CALL_SUBTEST_N`
-  calls, and the smoke list must not name it individually. The range's compile must stay under the 4 GiB peak RSS
-  recorded in the file header. After adding or renumbering subtests inside a listed range, re-measure that compile,
-  because the change makes it bigger.
+  calls, and the smoke list must not name it individually. The range's compile must stay within the limits that the
+  file header records. It should also not cost more, in peak RSS × CPU time, than compiling its parts one at a time.
+  After adding or renumbering subtests inside a listed range, re-measure that compile, because the change makes it
+  bigger.
 
 `ctest -R '^<name>$'` does not match split parts. Use `ctest -R '<name>'` to run every part, or anchor a single
 generated name such as `'^<name>_3$'`.
