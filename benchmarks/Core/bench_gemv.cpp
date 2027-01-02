@@ -210,11 +210,14 @@ BENCHMARK(BM_GemvTrans<float>) GEMV_SIZES ->Name("GemvTrans_float");
 BENCHMARK(BM_GemvTrans<double>) GEMV_SIZES ->Name("GemvTrans_double");
 
 // Complex types: all four variants exercise distinct kernel code paths.
-// Only cfloat is benchmarked since cdouble exercises the same paths but slower.
 BENCHMARK(BM_Gemv<std::complex<float>>) GEMV_SIZES ->Name("Gemv_cfloat");
 BENCHMARK(BM_GemvTrans<std::complex<float>>) GEMV_SIZES ->Name("GemvTrans_cfloat");
 BENCHMARK(BM_GemvConj<std::complex<float>>) GEMV_SIZES ->Name("GemvConj_cfloat");
 BENCHMARK(BM_GemvAdj<std::complex<float>>) GEMV_SIZES ->Name("GemvAdj_cfloat");
+BENCHMARK(BM_Gemv<std::complex<double>>) GEMV_SIZES ->Name("Gemv_cdouble");
+BENCHMARK(BM_GemvTrans<std::complex<double>>) GEMV_SIZES ->Name("GemvTrans_cdouble");
+BENCHMARK(BM_GemvConj<std::complex<double>>) GEMV_SIZES ->Name("GemvConj_cdouble");
+BENCHMARK(BM_GemvAdj<std::complex<double>>) GEMV_SIZES ->Name("GemvAdj_cdouble");
 
 BENCHMARK_TEMPLATE(BM_GemvDynamicUnitStride, float, ColMajor)
     ->Args({2000, 64})->Args({40000, 8})->Args({1024, 1024})->Name("GemvDynUnitStride_CM_float");

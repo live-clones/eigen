@@ -469,6 +469,10 @@ template <>
 EIGEN_STRONG_INLINE Packet2cf pnmsub(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
   return pmsub(a, pnegate(b), c);
 }
+template <>
+EIGEN_STRONG_INLINE Packet2cf pconj_madd(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
+  return Packet2cf(_mm_fmsubadd_ps(pdupreal(a).v, b.v, _mm_fmsubadd_ps(pdupimag(a).v, pcplxflip(b).v, c.v)));
+}
 // std::complex<double>
 template <>
 EIGEN_STRONG_INLINE Packet1cd pmadd(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
@@ -493,6 +497,10 @@ EIGEN_STRONG_INLINE Packet1cd pnmadd(const Packet1cd& a, const Packet1cd& b, con
 template <>
 EIGEN_STRONG_INLINE Packet1cd pnmsub(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
   return pmsub(a, pnegate(b), c);
+}
+template <>
+EIGEN_STRONG_INLINE Packet1cd pconj_madd(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
+  return Packet1cd(_mm_fmsubadd_pd(pdupreal(a).v, b.v, _mm_fmsubadd_pd(pdupimag(a).v, pcplxflip(b).v, c.v)));
 }
 #endif
 

@@ -1779,8 +1779,10 @@ struct pmadd_impl<Scalar, std::enable_if_t<is_scalar<Scalar>::value && NumTraits
 // bit, including the sign of a zero, with a * b unrounded where is_fused_madd holds. Negating the result instead,
 // -(a * b - c) or -(a * b + c) (Power and LoongArch nmsub and nmadd), returns the other zero on an exact cancellation.
 // Without fusion the identity holds for pmsub and pnmsub in every rounding mode, but for pnmadd only to nearest:
-// the generic c - round(a * b) differs from round(-a * b) + c under a directed mode. For complex packets the sign of a
-// zero also depends on the order in which the backend sums the partial products.
+// the generic c - round(a * b) differs from round(-a * b) + c under a directed mode.
+// Complex packets with the generic pnmadd break the identity: where the partial products of a * b cancel, it returns
+// c = -0, and pmadd(-a, b, c) returns +0. Only AVX512, NEON, and SSE and AVX with FMA have their own pnmadd. On LSX and
+// RVV10, where pmadd fuses, the generic pnmadd also rounds differently, as does pmsub on LSX.
 /** \internal \returns a * b + c (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pmadd(const Packet& a, const Packet& b, const Packet& c) {
@@ -1803,6 +1805,13 @@ EIGEN_DEVICE_FUNC inline Packet pnmadd(const Packet& a, const Packet& b, const P
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet pnmsub(const Packet& a, const Packet& b, const Packet& c) {
   return pmadd_impl<Packet>::pnmsub(a, b, c);
+}
+
+/** \internal \returns conj(a) * b + c (coeff-wise). In round-to-nearest, these are the bits of pmadd(pconj(a), b, c) up
+ * to the sign of a zero. */
+template <typename Packet>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pconj_madd(const Packet& a, const Packet& b, const Packet& c) {
+  return pmadd(pconj(a), b, c);
 }
 
 /** \internal copy a packet with constant coefficient \a a (e.g., [a,a,a,a]) to \a *to. \a to must be 16 bytes aligned
@@ -1893,14 +1902,21 @@ EIGEN_ALWAYS_INLINE std::complex<long double> pmul(const std::complex<long doubl
   return complex_multiply(a, b);
 }
 
-// a * b + c by the same formula. The fused sums are in the order of the x86 complex packets.
+// a * b + c by the same formula. The fused sums are in the order of the complex packets of x86, NEON, LSX and RVV10, so
+// that scalar tails round like packets.
 template <typename RealScalar>
 struct complex_pmadd_impl {
   using Scalar = std::complex<RealScalar>;
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar pmadd(const Scalar& a, const Scalar& b, const Scalar& c) {
     EIGEN_IF_CONSTEXPR (scalar_madd_uses_fma<RealScalar>::value) {
+#if defined(EIGEN_VECTORIZE_NEON) || defined(EIGEN_VECTORIZE_SME) || defined(EIGEN_VECTORIZE_LSX) || \
+    defined(EIGEN_VECTORIZE_RVV10)
+      return Scalar(numext::fma(RealScalar(-a.imag()), b.imag(), numext::fma(a.real(), b.real(), c.real())),
+                    numext::fma(a.imag(), b.real(), numext::fma(a.real(), b.imag(), c.imag())));
+#else
       return Scalar(numext::fma(a.real(), b.real(), numext::fma(RealScalar(-a.imag()), b.imag(), c.real())),
                     numext::fma(a.real(), b.imag(), numext::fma(a.imag(), b.real(), c.imag())));
+#endif
     }
     return pmul(a, b) + c;
   }

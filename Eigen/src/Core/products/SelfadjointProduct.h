@@ -37,7 +37,6 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
 
     internal::conj_if<ConjRhs> cjy;
     internal::conj_if<ConjLhs> cjx;
-    internal::conj_helper<Packet, Packet, ConjLhs, false> pcj;
 
     // Process 2 columns at a time to share vecX loads and reduce loop overhead.
     Index j = 0;
@@ -65,12 +64,12 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
         Index k = 0;
         Index vectorizedEnd = (len / PacketSize) * PacketSize;
         for (; k < vectorizedEnd; k += PacketSize) {
-          Packet xi = internal::ploadu<Packet>(xp + k);
+          Packet xi = cjx.pconj(internal::ploadu<Packet>(xp + k));
           Packet m0 = internal::ploadu<Packet>(d0 + k);
-          m0 = pcj.pmadd(xi, ps0, m0);
+          m0 = internal::pmadd(xi, ps0, m0);
           internal::pstoreu(d0 + k, m0);
           Packet m1 = internal::ploadu<Packet>(d1 + k);
-          m1 = pcj.pmadd(xi, ps1, m1);
+          m1 = internal::pmadd(xi, ps1, m1);
           internal::pstoreu(d1 + k, m1);
         }
         for (; k < len; ++k) {
@@ -89,11 +88,11 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
         Index k = 0;
         Index vectorizedEnd = (len / PacketSize) * PacketSize;
         for (; k < vectorizedEnd; k += PacketSize) {
-          Packet xi = internal::ploadu<Packet>(xp + k);
+          Packet xi = cjx.pconj(internal::ploadu<Packet>(xp + k));
           Packet m0 = internal::ploadu<Packet>(col0 + k);
           Packet m1 = internal::ploadu<Packet>(col1 + k);
-          m0 = pcj.pmadd(xi, ps0, m0);
-          m1 = pcj.pmadd(xi, ps1, m1);
+          m0 = internal::pmadd(xi, ps0, m0);
+          m1 = internal::pmadd(xi, ps1, m1);
           internal::pstoreu(col0 + k, m0);
           internal::pstoreu(col1 + k, m1);
         }
@@ -122,9 +121,9 @@ struct selfadjoint_rank1_update<Scalar, Index, ColMajor, UpLo, ConjLhs, ConjRhs>
       Index k = 0;
       Index vectorizedEnd = (len / PacketSize) * PacketSize;
       for (; k < vectorizedEnd; k += PacketSize) {
-        Packet xi = internal::ploadu<Packet>(xp + k);
+        Packet xi = cjx.pconj(internal::ploadu<Packet>(xp + k));
         Packet di = internal::ploadu<Packet>(dst + k);
-        di = pcj.pmadd(xi, ps, di);
+        di = internal::pmadd(xi, ps, di);
         internal::pstoreu(dst + k, di);
       }
       for (; k < len; ++k) {

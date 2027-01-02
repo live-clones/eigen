@@ -3897,6 +3897,108 @@ void packetmath_dup_components() {
   }
 }
 
+// c nearly cancels the product in every case, so that a difference in rounding shows. Signs of zeros are not compared.
+template <typename Scalar, typename Packet>
+void packetmath_complex_madd() {
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+  const auto equal = [](const Packet& x, const Packet& y) {
+    // Declared in the lambda: MSVC rejects a constexpr local of the enclosing template as an array bound here.
+    constexpr int Size = internal::unpacket_traits<Packet>::size;
+    Scalar expected[static_cast<std::size_t>(Size)], actual[static_cast<std::size_t>(Size)];
+    internal::pstoreu(actual, x);
+    internal::pstoreu(expected, y);
+    return test::areEqual(expected, actual, Size);
+  };
+
+  for (int k = 0; k < 10; ++k) {
+    Scalar a[static_cast<std::size_t>(PacketSize)], b[static_cast<std::size_t>(PacketSize)];
+    for (int i = 0; i < PacketSize; ++i) {
+      a[i] = internal::random<Scalar>();
+      b[i] = internal::random<Scalar>();
+    }
+    const Packet pa = internal::ploadu<Packet>(a), pb = internal::ploadu<Packet>(b);
+    const Packet a_conj = internal::pconj(pa);
+    const Packet c = internal::pnegate(internal::pmul(a_conj, pb));
+    const Packet expected = internal::pmadd(a_conj, pb, c);
+    const internal::conj_helper<Packet, Packet, true, false> conj_lhs{};
+    VERIFY(equal(internal::pconj_madd(pa, pb, c), expected) && "pconj_madd");
+    VERIFY(equal(conj_lhs.pmadd(pa, pb, c), expected) && "conj_helper pmadd, conjugated lhs");
+// LSX and RVV10 fuse pmadd but not pnmadd, LSX not pmsub either.
+#if !defined(EIGEN_VECTORIZE_LSX) && !defined(EIGEN_VECTORIZE_RVV10)
+    const Packet ab = internal::pmul(pa, pb);
+    VERIFY(equal(internal::pmsub(pa, pb, ab), internal::pmadd(pa, pb, internal::pnegate(ab))) && "complex pmsub");
+    VERIFY(equal(internal::pnmadd(pa, pb, ab), internal::pmadd(internal::pnegate(pa), pb, ab)) && "complex pnmadd");
+    VERIFY(equal(internal::pnmsub(pa, pb, internal::pnegate(ab)), internal::pmadd(internal::pnegate(pa), pb, ab)) &&
+           "complex pnmsub");
+#endif
+  }
+}
+
+// (1 + d)(1 - d) = 1 - d^2 rounds to 1. With a = (1 + d) u, b = (1 - d) v and c = -u v for u, v in {1, i}, each of the
+// four partial products of a * b in turn leaves -d^2 u v if it is fused into the sum, and 0 if it is rounded first.
+template <typename Scalar, typename Packet, std::enable_if_t<std::is_same<Packet, Scalar>::value, int> = 0>
+void packetmath_complex_fused_madd() {}
+template <typename Scalar, typename Packet, std::enable_if_t<!std::is_same<Packet, Scalar>::value, int> = 0>
+void packetmath_complex_fused_madd() {
+#if defined(EIGEN_VECTORIZE_SSE2) || defined(EIGEN_VECTORIZE_NEON) || defined(EIGEN_VECTORIZE_SME)
+  using RealScalar = typename Scalar::value_type;
+  if (!internal::is_fused_madd<typename internal::unpacket_traits<Packet>::as_real>::value) return;
+  const RealScalar d = std::ldexp(RealScalar(1), -(NumTraits<RealScalar>::digits() / 2 + 2));
+  const Scalar units[] = {Scalar(1, 0), Scalar(0, 1)};
+  const auto all_are = [](const Packet& x, const Scalar& expected) {
+    constexpr int Size = internal::unpacket_traits<Packet>::size;
+    Scalar actual[static_cast<std::size_t>(Size)];
+    internal::pstoreu(actual, x);
+    return std::count(actual, actual + Size, expected) == Size;
+  };
+  for (const Scalar& u : units) {
+    for (const Scalar& v : units) {
+      const Packet a = internal::pset1<Packet>((RealScalar(1) + d) * u);
+      const Packet b = internal::pset1<Packet>((RealScalar(1) - d) * v);
+      const Scalar uv = u * v, conj_uv = numext::conj(u) * v;
+      const Packet c = internal::pset1<Packet>(uv);
+      VERIFY(all_are(internal::pmadd(a, b, internal::pnegate(c)), -d * d * uv) && "fused complex pmadd");
+      VERIFY(all_are(internal::pmsub(a, b, c), -d * d * uv) && "fused complex pmsub");
+      VERIFY(all_are(internal::pnmadd(a, b, c), d * d * uv) && "fused complex pnmadd");
+      VERIFY(all_are(internal::pconj_madd(a, b, internal::pset1<Packet>(-conj_uv)), -d * d * conj_uv) &&
+             "fused pconj_madd");
+    }
+  }
+#endif
+}
+
+// Scalar tails round like packets: both fuse the products in the same order, or, on NEON without FMA, neither fuses.
+// c nearly cancels the product.
+template <typename Scalar, typename Packet, std::enable_if_t<std::is_same<Packet, Scalar>::value, int> = 0>
+void packetmath_complex_scalar_madd() {}
+template <typename Scalar, typename Packet, std::enable_if_t<!std::is_same<Packet, Scalar>::value, int> = 0>
+void packetmath_complex_scalar_madd() {
+#if defined(EIGEN_VECTORIZE_SSE2) || defined(EIGEN_VECTORIZE_NEON) || defined(EIGEN_VECTORIZE_SME) || \
+    defined(EIGEN_VECTORIZE_LSX) || defined(EIGEN_VECTORIZE_RVV10)
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+#if defined(EIGEN_VECTORIZE_FMA) || !defined(EIGEN_VECTORIZE_NEON)
+  using RealScalar = typename Scalar::value_type;
+  if (!internal::is_fused_madd<typename internal::unpacket_traits<Packet>::as_real>::value ||
+      !internal::scalar_madd_uses_fma<RealScalar>::value)
+    return;
+#endif
+  for (int k = 0; k < 10; ++k) {
+    Scalar a[static_cast<std::size_t>(PacketSize)], b[static_cast<std::size_t>(PacketSize)];
+    Scalar c[static_cast<std::size_t>(PacketSize)], expected[static_cast<std::size_t>(PacketSize)];
+    Scalar actual[static_cast<std::size_t>(PacketSize)];
+    for (int i = 0; i < PacketSize; ++i) {
+      a[i] = internal::random<Scalar>();
+      b[i] = internal::random<Scalar>();
+      c[i] = -(a[i] * b[i]);
+      expected[i] = internal::pmadd(a[i], b[i], c[i]);
+    }
+    internal::pstoreu(
+        actual, internal::pmadd(internal::ploadu<Packet>(a), internal::ploadu<Packet>(b), internal::ploadu<Packet>(c)));
+    VERIFY(test::areEqual(expected, actual, PacketSize) && "complex pmadd of packets and scalars");
+  }
+#endif
+}
+
 template <typename Scalar, typename Packet>
 void packetmath_complex() {
   using PacketTraits = internal::packet_traits<Scalar>;
@@ -3932,6 +4034,9 @@ void packetmath_complex() {
   }
 
   packetmath_dup_components<Scalar, Packet>();
+  packetmath_complex_madd<Scalar, Packet>();
+  packetmath_complex_fused_madd<Scalar, Packet>();
+  packetmath_complex_scalar_madd<Scalar, Packet>();
 
   // pcmp_eq is true for a complex element only where both components are equal: data2[i] - data1[i] is (0, 0), (1, 0)
   // or (0, 1) as (i + shift) % 3 is 0, 1 or 2.
@@ -5085,6 +5190,10 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_11((packetmath_dup_components<std::complex<float>, internal::Packet4Xcf>()));
   CALL_SUBTEST_12((packetmath_dup_components<std::complex<double>, internal::Packet2Xcd>()));
   CALL_SUBTEST_12((packetmath_dup_components<std::complex<double>, internal::Packet4Xcd>()));
+  CALL_SUBTEST_11((packetmath_complex_madd<std::complex<float>, internal::Packet2Xcf>()));
+  CALL_SUBTEST_11((packetmath_complex_madd<std::complex<float>, internal::Packet4Xcf>()));
+  CALL_SUBTEST_12((packetmath_complex_madd<std::complex<double>, internal::Packet2Xcd>()));
+  CALL_SUBTEST_12((packetmath_complex_madd<std::complex<double>, internal::Packet4Xcd>()));
   CALL_SUBTEST_11((packetmath_rvv_predux_half<std::complex<float>, internal::Packet2Xcf>()));
   CALL_SUBTEST_11((packetmath_rvv_predux_half<std::complex<float>, internal::Packet4Xcf>()));
   CALL_SUBTEST_12((packetmath_rvv_predux_half<std::complex<double>, internal::Packet2Xcd>()));

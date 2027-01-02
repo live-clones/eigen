@@ -232,6 +232,10 @@ void mixingtypes_product_f(int size = SizeAtCompileType) {
   VERIFY_IS_APPROX(sf * mf.adjoint() * mcf.adjoint(), (sf * mf).template cast<CF>().eval().adjoint() * mcf.adjoint());
   VERIFY_IS_APPROX(sf * mcf.adjoint() * mf.adjoint(), sf * mcf.adjoint() * mf.template cast<CF>().adjoint());
 
+  // A complex factor stays outside, so that the kernel conjugates the left operand.
+  VERIFY_IS_APPROX(scf * mcf.adjoint() * mf, scf * mcf.adjoint() * mf.template cast<CF>());
+  VERIFY_IS_APPROX(scf * mcf.adjoint() * mf.adjoint(), scf * mcf.adjoint() * mf.template cast<CF>().adjoint());
+
   VERIFY_IS_APPROX(sf * mf * mcf.adjoint(), (sf * mf).template cast<CF>().eval() * mcf.adjoint());
   VERIFY_IS_APPROX(sf * mcf * mf.adjoint(), sf * mcf * mf.template cast<CF>().adjoint());
 
@@ -299,6 +303,8 @@ void mixingtypes_product_d(int size = SizeAtCompileType) {
   VERIFY_IS_APPROX(sd * mcd.adjoint() * md, sd * mcd.adjoint() * md.template cast<CD>());
   VERIFY_IS_APPROX(sd * md.adjoint() * mcd.adjoint(), (sd * md).template cast<CD>().eval().adjoint() * mcd.adjoint());
   VERIFY_IS_APPROX(sd * mcd.adjoint() * md.adjoint(), sd * mcd.adjoint() * md.template cast<CD>().adjoint());
+  VERIFY_IS_APPROX(scd * mcd.adjoint() * md, scd * mcd.adjoint() * md.template cast<CD>());
+  VERIFY_IS_APPROX(scd * mcd.adjoint() * md.adjoint(), scd * mcd.adjoint() * md.template cast<CD>().adjoint());
   VERIFY_IS_APPROX(sd * md * mcd.adjoint(), (sd * md).template cast<CD>().eval() * mcd.adjoint());
   VERIFY_IS_APPROX(sd * mcd * md.adjoint(), sd * mcd * md.template cast<CD>().adjoint());
 
@@ -456,6 +462,43 @@ void mixingtypes_repeated_complex_product() {
   repeated_complex_product<Real, 4, 3, 1>::run();
 }
 
+// Real matrices stored as complex ones have imaginary parts +0. If a product returned -0 there, sqrt, log and arg of
+// its negative coefficients would come from the other side of the branch cut.
+template <typename RealScalar>
+void mixingtypes_zero_imaginary_parts(Index n) {
+  using Scalar = std::complex<RealScalar>;
+  using RealMatrix = Matrix<RealScalar, Dynamic, Dynamic>;
+  using ColMatrix = Matrix<Scalar, Dynamic, Dynamic>;
+  using RowMatrix = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  const auto verify = [](const auto& x) {
+    for (Index j = 0; j < x.cols(); ++j)
+      for (Index i = 0; i < x.rows(); ++i) {
+        const RealScalar im = numext::imag(x(i, j));
+        VERIFY(im == RealScalar(0) && !(std::signbit)(im));
+      }
+  };
+  const RealMatrix b_real = RealMatrix::Random(n, n);
+  const ColMatrix a = RealMatrix::Random(n, n).template cast<Scalar>(), b = b_real.template cast<Scalar>();
+  const RowMatrix a_row = a;
+  const Vector v = b.col(0);
+
+  verify(ColMatrix(a.adjoint() * b_real));
+  verify(ColMatrix(a_row.adjoint() * b_real));
+  verify(ColMatrix(a.adjoint() * b));
+  verify(Vector(a.adjoint() * v));
+  verify(Vector(a_row.adjoint() * v));
+
+  ColMatrix c = ColMatrix::Zero(n, n);
+  c.template selfadjointView<Lower>().rankUpdate(v.conjugate());
+  c.template selfadjointView<Upper>().rankUpdate(v.conjugate());
+  verify(c);
+  RowMatrix r = RowMatrix::Zero(n, n);
+  r.template selfadjointView<Lower>().rankUpdate(v);
+  r.template selfadjointView<Upper>().rankUpdate(v);
+  verify(r);
+}
+
 template <int SizeAtCompileType>
 void mixingtypes(int size = SizeAtCompileType) {
   mixingtypes_scalar<SizeAtCompileType>(size);
@@ -488,5 +531,9 @@ EIGEN_DECLARE_TEST(mixingtypes) {
     CALL_SUBTEST_6(mixingtypes_scalar<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
     CALL_SUBTEST_10(mixingtypes_product_f<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
     CALL_SUBTEST_11(mixingtypes_product_d<Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE)));
+    CALL_SUBTEST_10(mixingtypes_zero_imaginary_parts<float>(40));
+    CALL_SUBTEST_10(mixingtypes_zero_imaginary_parts<float>(41));
+    CALL_SUBTEST_11(mixingtypes_zero_imaginary_parts<double>(40));
+    CALL_SUBTEST_11(mixingtypes_zero_imaginary_parts<double>(41));
   }
 }

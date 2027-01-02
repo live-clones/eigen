@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: The Eigen Authors
 // SPDX-License-Identifier: MPL-2.0
 
-// pmadd, pmsub, pnmadd and pnmsub on the default packet of float, double and their complex types, over arrays that
-// stay in L1.
-// Throughput: out[i] = op(a[i], b[i], c[i]), independent iterations.
+// pmadd, pmsub, pnmadd and pnmsub on the default packet of float, double and their complex types, and conj(a) * b + c
+// on the complex ones, over arrays that stay in L1. Throughput: out[i] = op(a[i], b[i], c[i]), independent iterations.
 // Chain: acc = op(a[i], b[i], acc), each result feeds the next operation, so the latency of op bounds it.
 
 #include <benchmark/benchmark.h>
@@ -15,18 +14,20 @@ namespace {
 
 using namespace Eigen::internal;
 
-enum Op { kMadd, kMsub, kNmadd, kNmsub };
+enum Op { kMadd, kMsub, kNmadd, kNmsub, kConjMadd };
 
 template <int Variant, typename Packet>
 EIGEN_STRONG_INLINE Packet apply(const Packet& a, const Packet& b, const Packet& c) {
   EIGEN_IF_CONSTEXPR (Variant == kMadd) return pmadd(a, b, c);
   EIGEN_IF_CONSTEXPR (Variant == kMsub) return pmsub(a, b, c);
   EIGEN_IF_CONSTEXPR (Variant == kNmadd) return pnmadd(a, b, c);
+  EIGEN_IF_CONSTEXPR (Variant == kConjMadd) return conj_helper<Packet, Packet, true, false>().pmadd(a, b, c);
   return pnmsub(a, b, c);
 }
 
 template <int Variant, typename Scalar>
 Scalar reference(Scalar a, Scalar b, Scalar c) {
+  EIGEN_IF_CONSTEXPR (Variant == kConjMadd) a = Eigen::numext::conj(a);
   const Scalar ab = (Variant == kNmadd || Variant == kNmsub) ? -(a * b) : a * b;
   return (Variant == kMsub || Variant == kNmsub) ? ab - c : ab + c;
 }
@@ -116,3 +117,8 @@ BENCH_MADD_VARIANTS(float);
 BENCH_MADD_VARIANTS(double);
 BENCH_MADD_VARIANTS(std::complex<float>);
 BENCH_MADD_VARIANTS(std::complex<double>);
+
+BENCHMARK_TEMPLATE(BM_Throughput, std::complex<float>, kConjMadd);
+BENCHMARK_TEMPLATE(BM_Throughput, std::complex<double>, kConjMadd);
+BENCHMARK_TEMPLATE(BM_Chain, std::complex<float>, kConjMadd);
+BENCHMARK_TEMPLATE(BM_Chain, std::complex<double>, kConjMadd);

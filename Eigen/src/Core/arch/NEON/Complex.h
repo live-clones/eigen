@@ -15,6 +15,12 @@
 // IWYU pragma: private
 #include "../../InternalHeaderCheck.h"
 
+// With FMA but without FCMA, the complex pmadd(a, b, c) reads two registers for b: b itself and its flipped conjugate.
+// Without FMA, the generic pmadd rounds the product first, as the scalar one does.
+#if defined(EIGEN_VECTORIZE_FMA) && !defined(__ARM_FEATURE_COMPLEX)
+#define EIGEN_NEON_COMPLEX_PMADD_FLIPS_RHS
+#endif
+
 namespace Eigen {
 
 namespace internal {
@@ -411,6 +417,53 @@ EIGEN_STRONG_INLINE Packet2cf pcplxflip<Packet2cf>(const Packet2cf& a) {
   return Packet2cf(vrev64q_f32(a.v));
 }
 
+#ifdef __ARM_FEATURE_COMPLEX
+template <>
+EIGEN_STRONG_INLINE Packet1cf pconj_madd<Packet1cf>(const Packet1cf& a, const Packet1cf& b, const Packet1cf& c) {
+  return Packet1cf(vcmla_rot270_f32(vcmla_f32(c.v, a.v, b.v), a.v, b.v));
+}
+template <>
+EIGEN_STRONG_INLINE Packet2cf pconj_madd<Packet2cf>(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
+  return Packet2cf(vcmlaq_rot270_f32(vcmlaq_f32(c.v, a.v, b.v), a.v, b.v));
+}
+#elif defined(EIGEN_VECTORIZE_FMA)
+template <>
+EIGEN_STRONG_INLINE Packet1cf pmadd<Packet1cf>(const Packet1cf& a, const Packet1cf& b, const Packet1cf& c) {
+  return Packet1cf(pmadd(pdupimag(a).v, pcplxflip(pconj(b)).v, pmadd(pdupreal(a).v, b.v, c.v)));
+}
+template <>
+EIGEN_STRONG_INLINE Packet2cf pmadd<Packet2cf>(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
+  return Packet2cf(pmadd(pdupimag(a).v, pcplxflip(pconj(b)).v, pmadd(pdupreal(a).v, b.v, c.v)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cf pconj_madd<Packet1cf>(const Packet1cf& a, const Packet1cf& b, const Packet1cf& c) {
+  return Packet1cf(pmadd(pdupimag(a).v, pconj(pcplxflip(b)).v, pmadd(pdupreal(a).v, b.v, c.v)));
+}
+template <>
+EIGEN_STRONG_INLINE Packet2cf pconj_madd<Packet2cf>(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
+  return Packet2cf(pmadd(pdupimag(a).v, pconj(pcplxflip(b)).v, pmadd(pdupreal(a).v, b.v, c.v)));
+}
+#endif
+
+template <>
+EIGEN_STRONG_INLINE Packet1cf pmsub<Packet1cf>(const Packet1cf& a, const Packet1cf& b, const Packet1cf& c) {
+  return pmadd(a, b, pnegate(c));
+}
+template <>
+EIGEN_STRONG_INLINE Packet2cf pmsub<Packet2cf>(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
+  return pmadd(a, b, pnegate(c));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cf pnmadd<Packet1cf>(const Packet1cf& a, const Packet1cf& b, const Packet1cf& c) {
+  return pmadd(a, pnegate(b), c);
+}
+template <>
+EIGEN_STRONG_INLINE Packet2cf pnmadd<Packet2cf>(const Packet2cf& a, const Packet2cf& b, const Packet2cf& c) {
+  return pmadd(a, pnegate(b), c);
+}
+
 template <>
 EIGEN_STRONG_INLINE std::complex<float> predux<Packet2cf>(const Packet2cf& a) {
   std::complex<float> s;
@@ -677,6 +730,33 @@ EIGEN_STRONG_INLINE Packet1cd pdiv<Packet1cd>(const Packet1cd& a, const Packet1c
 
 EIGEN_STRONG_INLINE Packet1cd pcplxflip /*<Packet1cd>*/ (const Packet1cd& x) {
   return Packet1cd(preverse(Packet2d(x.v)));
+}
+
+#ifdef __ARM_FEATURE_COMPLEX
+template <>
+EIGEN_STRONG_INLINE Packet1cd pconj_madd<Packet1cd>(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
+  return Packet1cd(vcmlaq_rot270_f64(vcmlaq_f64(c.v, a.v, b.v), a.v, b.v));
+}
+#elif defined(EIGEN_VECTORIZE_FMA)
+template <>
+EIGEN_STRONG_INLINE Packet1cd pmadd<Packet1cd>(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
+  return Packet1cd(pmadd(pdupimag(a).v, pcplxflip(pconj(b)).v, pmadd(pdupreal(a).v, b.v, c.v)));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pconj_madd<Packet1cd>(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
+  return Packet1cd(pmadd(pdupimag(a).v, pconj(pcplxflip(b)).v, pmadd(pdupreal(a).v, b.v, c.v)));
+}
+#endif
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pmsub<Packet1cd>(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
+  return pmadd(a, b, pnegate(c));
+}
+
+template <>
+EIGEN_STRONG_INLINE Packet1cd pnmadd<Packet1cd>(const Packet1cd& a, const Packet1cd& b, const Packet1cd& c) {
+  return pmadd(a, pnegate(b), c);
 }
 
 EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet1cd, 2>& kernel) {

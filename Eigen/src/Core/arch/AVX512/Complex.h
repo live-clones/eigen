@@ -537,6 +537,12 @@ EIGEN_STRONG_INLINE Packet8cf pnmsub(const Packet8cf& a, const Packet8cf& b, con
   return pmsub(a, pnegate(b), c);
 }
 template <>
+EIGEN_STRONG_INLINE Packet8cf pconj_madd(const Packet8cf& a, const Packet8cf& b, const Packet8cf& c) {
+  // Not pcplxflip: GCC folds its shuffle into a pset1 of b and builds the flipped vector from scalars again.
+  const __m512 b_swap = _mm512_permute_ps(b.v, _MM_SHUFFLE(2, 3, 0, 1));
+  return Packet8cf(_mm512_fmsubadd_ps(pdupreal(a).v, b.v, _mm512_fmsubadd_ps(pdupimag(a).v, b_swap, c.v)));
+}
+template <>
 EIGEN_STRONG_INLINE Packet4cd pmadd(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
   __m512d a_odd = _mm512_permute_pd(a.v, 0xFF);
   __m512d a_even = _mm512_movedup_pd(a.v);
@@ -557,6 +563,10 @@ EIGEN_STRONG_INLINE Packet4cd pnmadd(const Packet4cd& a, const Packet4cd& b, con
 template <>
 EIGEN_STRONG_INLINE Packet4cd pnmsub(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
   return pmsub(a, pnegate(b), c);
+}
+template <>
+EIGEN_STRONG_INLINE Packet4cd pconj_madd(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
+  return Packet4cd(_mm512_fmsubadd_pd(pdupreal(a).v, b.v, _mm512_fmsubadd_pd(pdupimag(a).v, pcplxflip(b).v, c.v)));
 }
 
 #ifdef EIGEN_VECTORIZE_AVX512VL

@@ -831,8 +831,14 @@ class gebp_traits<std::complex<RealScalar>, RealScalar, ConjLhs_, false, Arch, P
 
   template <typename ResPacketType, typename AccPacketType>
   EIGEN_STRONG_INLINE void acc(const AccPacketType& c, const ResPacketType& alpha, ResPacketType& r) const {
-    conj_helper<ResPacketType, ResPacketType, ConjLhs, false> cj;
-    r = cj.pmadd(c, alpha, r);
+    const ResPacketType conj_c = conj_if<ConjLhs>().pconj(c);
+#ifdef EIGEN_NEON_COMPLEX_PMADD_FLIPS_RHS
+    // pmadd would keep both forms of alpha in registers across the depth loop, which leaves GCC too few for the
+    // accumulators.
+    r = padd(r, pmul(conj_c, alpha));
+#else
+    r = pmadd(conj_c, alpha, r);
+#endif
   }
 };
 
@@ -1039,7 +1045,17 @@ class gebp_traits<std::complex<RealScalar>, std::complex<RealScalar>, ConjLhs_, 
       tmp = psub(pconj(ResPacketType(c.first)), tmp);
     }
 
-    r = pmadd(tmp, alpha, r);
+#ifdef EIGEN_NEON_COMPLEX_PMADD_FLIPS_RHS
+    // As in gebp_traits<std::complex<RealScalar>, RealScalar>, but only complex<float> runs out of registers.
+    constexpr bool FuseAlpha = !std::is_same<RealScalar, float>::value;
+#else
+    constexpr bool FuseAlpha = true;
+#endif
+    EIGEN_IF_CONSTEXPR (FuseAlpha) {
+      r = pmadd(tmp, alpha, r);
+    } else {
+      r = padd(r, pmul(tmp, alpha));
+    }
   }
 
  protected:

@@ -123,6 +123,8 @@ struct conj_helper<Packet, Packet, ConjLhs, ConjRhs> {
   using ResultType = Packet;
   EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pmadd(const Packet& x, const Packet& y, const Packet& c) const {
     EIGEN_IF_CONSTEXPR (!ConjLhs && !ConjRhs) return Eigen::internal::pmadd(x, y, c);
+    // For accumulators: the result can be -0 where pmadd(pconj(x), y, c) is +0.
+    EIGEN_IF_CONSTEXPR (ConjLhs && !ConjRhs) return Eigen::internal::pconj_madd(x, y, c);
     return Eigen::internal::pmadd(conj_if<ConjLhs>().pconj(x), conj_if<ConjRhs>().pconj(y), c);
   }
 
