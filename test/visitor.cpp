@@ -853,6 +853,410 @@ void vectorSearch() {
   }
 }
 
+// The position and value of the largest score must be those of a loop over the coefficients,
+// also where the search first compares the squares of complex moduli.
+template <typename Scoring, typename Derived>
+void checkPivotSearch(const DenseBase<Derived>& xpr) {
+  using RealScalar = typename NumTraits<typename Derived::Scalar>::Real;
+  const Derived& m = xpr.derived();
+  Scoring scoring;
+  RealScalar largest = scoring(m.coeff(0, 0));
+  Index row = 0, col = 0;
+  for (Index outer = 0; outer < m.outerSize(); ++outer) {
+    for (Index inner = 0; inner < m.innerSize(); ++inner) {
+      Index i = Derived::IsRowMajor ? outer : inner;
+      Index j = Derived::IsRowMajor ? inner : outer;
+      RealScalar score = scoring(m.coeff(i, j));
+      if (score > largest) {
+        largest = score;
+        row = i;
+        col = j;
+      }
+    }
+  }
+  Index found_row = -1, found_col = -1;
+  VERIFY_IS_EQUAL(m.unaryExpr(scoring).maxCoeff(&found_row, &found_col), largest);
+  VERIFY_IS_EQUAL(found_row, row);
+  VERIFY_IS_EQUAL(found_col, col);
+}
+
+template <typename Scalar, int Options>
+void pivotSearch() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic, Options>;
+  using Limits = std::numeric_limits<RealScalar>;
+  const RealScalar smallest = (Limits::min)(), highest = (Limits::max)();
+  const RealScalar scales[] = {RealScalar(1),
+                               smallest,
+                               smallest * RealScalar(8),
+                               smallest / RealScalar(8),
+                               highest,
+                               highest / RealScalar(8),
+                               numext::sqrt(smallest),
+                               numext::sqrt(highest)};
+  const Index max_size = 5 * internal::packet_traits<RealScalar>::size + 3;
+  const bool flushes_subnormals = packet_path_flushes_subnormals<RealScalar>();
+  for (RealScalar scale : scales) {
+    // The packets of real scalars then compare subnormals as zeros.
+    if (!NumTraits<Scalar>::IsComplex && flushes_subnormals && scale <= smallest * RealScalar(8)) continue;
+    for (int kind = 0; kind < 6; ++kind) {
+      Index rows = internal::random<Index>(1, max_size), cols = internal::random<Index>(1, max_size);
+      MatrixType m = MatrixType::Random(rows + 1, cols + 1);
+      for (Index k = 0; k < m.size(); ++k) {
+        Scalar& x = m.data()[k];
+        if (kind == 1) x = Scalar(numext::round(RealScalar(2) * numext::real(x)));  // ties
+        if (kind == 2 && !numext::is_exactly_zero(x)) x /= numext::abs(x);          // equal moduli
+        if (kind == 3) x *= RealScalar(k + 1) / RealScalar(m.size());               // growing
+        if (kind == 5) {
+          // Almost equal moduli
+          if (!numext::is_exactly_zero(x)) x /= numext::abs(x);
+          x *= RealScalar(1) + RealScalar(internal::random<int>(-3, 3)) * NumTraits<RealScalar>::epsilon();
+        }
+        if (kind == 4 && internal::random<int>(0, 3) != 0) x = Scalar(0);  // sparse
+      }
+      m *= scale;
+      checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(m);
+      checkPivotSearch<internal::scalar_partial_pivot_score_op<Scalar>>(m);
+      checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(m.block(1, 1, rows, cols));
+      checkPivotSearch<internal::scalar_partial_pivot_score_op<Scalar>>(m.block(1, 1, rows, cols));
+      checkPivotSearch<internal::scalar_partial_pivot_score_op<Scalar>>(m.col(0));
+    }
+  }
+}
+
+// Without unaligned packets, the alignment decides which expressions have packets.
+template <typename Xpr>
+constexpr bool has_packet_access() {
+  return EIGEN_UNALIGNED_VECTORIZE || bool(internal::evaluator<Xpr>::Flags & PacketAccessBit);
+}
+
+// The results are those of the scalar loop, so check which searches use packets.
+template <typename RealScalar>
+void checkSquaredModulusSearchSelection() {
+  using Scalar = std::complex<RealScalar>;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  using Fixed = Matrix<Scalar, 32, 32>;
+  using TwoRows = Matrix<Scalar, 2, 32, ColMajor>;
+  using Score = internal::scalar_score_coeff_op<Scalar>;
+  using PartialPivotScore = internal::scalar_partial_pivot_score_op<Scalar>;
+  constexpr bool has_packets =
+      internal::packet_traits<Scalar>::Vectorizable && internal::packet_traits<RealScalar>::HasCmp;
+  constexpr int packet_size = internal::packet_traits<Scalar>::size;
+  STATIC_CHECK((internal::use_squared_modulus_search<Score, MatrixType>::value ==
+                (has_packets && has_packet_access<MatrixType>())));
+  STATIC_CHECK((internal::use_squared_modulus_search<Score, Block<MatrixType>>::value ==
+                (has_packets && has_packet_access<Block<MatrixType>>())));
+  STATIC_CHECK(
+      (internal::use_squared_modulus_search<Score, Fixed>::value == (has_packets && has_packet_access<Fixed>())));
+  STATIC_CHECK((!internal::use_squared_modulus_search<Score, Matrix<Scalar, 3, 5>>::value));
+  STATIC_CHECK((internal::use_squared_modulus_search<Score, TwoRows>::value ==
+                (has_packets && packet_size <= 2 && has_packet_access<TwoRows>())));
+  STATIC_CHECK((!internal::use_squared_modulus_search<Score, Matrix<Scalar, Dynamic, 1>>::value));
+  STATIC_CHECK((!internal::use_squared_modulus_search<PartialPivotScore, Block<MatrixType>>::value));
+}
+
+// The search with packets must also accept an ordinary matrix at run time.
+template <typename MatrixType>
+void checkSquaredModulusSearchRuns(std::true_type) {
+  using RealScalar = typename MatrixType::RealScalar;
+  using Xpr = CwiseUnaryOp<internal::scalar_score_coeff_op<typename MatrixType::Scalar>, const MatrixType>;
+  using MaxFunctor = internal::max_coeff_functor<RealScalar, PropagateFast>;
+  const MatrixType m = MatrixType::Random(32, 32);
+  MaxFunctor functor;
+  RealScalar result = numext::abs(m(0, 0));
+  Index outer = 0, inner = 0;
+  VERIFY((internal::find_coeff_impl<Xpr, MaxFunctor>::runPackets(Xpr(m), functor, result, outer, inner)));
+  VERIFY_IS_EQUAL(result, m.cwiseAbs().maxCoeff());
+}
+template <typename MatrixType>
+void checkSquaredModulusSearchRuns(std::false_type) {}
+
+// Almost equal moduli in every pair of positions, also if their squares are near the limits of the range.
+template <typename RealScalar>
+void squaredModulusSearchTies() {
+  using Scalar = std::complex<RealScalar>;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  using Limits = std::numeric_limits<RealScalar>;
+  const RealScalar eps = NumTraits<RealScalar>::epsilon();
+  const RealScalar low = numext::sqrt((Limits::min)() / eps), high = numext::sqrt((Limits::max)() / RealScalar(2));
+  const Index rows = 2 * internal::packet_traits<Scalar>::size + 1, cols = 6;
+  // With the second scale, the squares are subnormal and too inexact to compare.
+  for (RealScalar scale : {RealScalar(1), RealScalar(4.0625) * numext::sqrt(Limits::denorm_min()),
+                           RealScalar(8) * numext::sqrt((Limits::min)()), low, RealScalar(2) * low, RealScalar(4) * low,
+                           high / RealScalar(2), high}) {
+    for (Index first = 0; first < rows * cols; ++first) {
+      for (Index second = first + 1; second < rows * cols; ++second) {
+        MatrixType m = MatrixType::Constant(rows + 1, cols + 1, Scalar(scale / RealScalar(2)));
+        for (Index k : {first, second}) {
+          Scalar x = internal::random<Scalar>() + Scalar(2);
+          RealScalar modulus = scale * (RealScalar(1) + RealScalar(internal::random<int>(-2, 2)) * eps);
+          m(1 + k % rows, 1 + k / rows) = x / numext::abs(x) * modulus;
+        }
+        checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(m.block(1, 1, rows, cols));
+      }
+    }
+  }
+}
+
+// Coefficients that packets treat differently from scalars.
+template <typename RealScalar>
+void complexPivotSearchSpecialValues() {
+  using Scalar = std::complex<RealScalar>;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const RealScalar smallest = (std::numeric_limits<RealScalar>::min)();
+  // Components that packets can flush to zero
+  for (RealScalar scale : {RealScalar(1), RealScalar(1000)}) {
+    MatrixType m = MatrixType::Zero(8, 8);
+    m(0, 0) = Scalar(scale * smallest, 0);
+    m(5, 3) = Scalar(scale * smallest, smallest * RealScalar(0.875));
+    checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(m);
+    checkPivotSearch<internal::scalar_partial_pivot_score_op<Scalar>>(m);
+    // |x| > smallest, but both components are subnormal.
+    m(0, 0) = Scalar(smallest, 0);
+    m(5, 3) = Scalar(smallest * RealScalar(0.875), smallest * RealScalar(0.875));
+    checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(m);
+  }
+  // The best coefficient is the largest only with its subnormal imaginary part.
+  MatrixType n = MatrixType::Zero(8, 8);
+  n(0, 0) = Scalar(RealScalar(64) * smallest, 0);
+  n(5, 3) = Scalar(RealScalar(64) * smallest * (RealScalar(1) - numext::ldexp(RealScalar(1), -14)),
+                   smallest * RealScalar(0.875));
+  checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(n);
+#if !defined(__FINITE_MATH_ONLY__) || !__FINITE_MATH_ONLY__
+  MatrixType m = MatrixType::Constant(8, 8, Scalar(RealScalar(0.5)));
+  m(0, 0) = Scalar(1);
+  m(5, 3) = Scalar(0, NumTraits<RealScalar>::infinity());
+  checkPivotSearch<internal::scalar_score_coeff_op<Scalar>>(m);
+  checkPivotSearch<internal::scalar_partial_pivot_score_op<Scalar>>(m);
+#endif
+}
+
+template <bool Max, int NaNPropagation, typename Derived>
+void checkBlockSearch(const DenseBase<Derived>& xpr) {
+  using Scalar = typename Derived::Scalar;
+  const Derived& m = xpr.derived();
+  auto better = [](const Scalar& incumbent, const Scalar& candidate) {
+    bool incumbent_nan = (numext::isnan)(incumbent), candidate_nan = (numext::isnan)(candidate);
+    if (incumbent_nan || candidate_nan)
+      return NaNPropagation == PropagateNaN ? candidate_nan && !incumbent_nan : incumbent_nan && !candidate_nan;
+    return Max ? candidate > incumbent : candidate < incumbent;
+  };
+  Scalar best = m.coeff(0, 0);
+  Index row = 0, col = 0;
+  for (Index outer = 0; outer < m.outerSize(); ++outer) {
+    for (Index inner = 0; inner < m.innerSize(); ++inner) {
+      Index i = Derived::IsRowMajor ? outer : inner;
+      Index j = Derived::IsRowMajor ? inner : outer;
+      if (better(best, m.coeff(i, j))) {
+        best = m.coeff(i, j);
+        row = i;
+        col = j;
+      }
+    }
+  }
+  Index found_row = -1, found_col = -1;
+  Scalar found = Max ? m.template maxCoeff<NaNPropagation>(&found_row, &found_col)
+                     : m.template minCoeff<NaNPropagation>(&found_row, &found_col);
+  VERIFY_IS_EQUAL(found_row, row);
+  VERIFY_IS_EQUAL(found_col, col);
+  VERIFY(numext::equal_strict(found, best) || ((numext::isnan)(found) && (numext::isnan)(best)));
+}
+
+template <int NaNPropagation, typename Derived>
+void checkBlockSearches(const DenseBase<Derived>& m) {
+  checkBlockSearch<true, NaNPropagation>(m);
+  checkBlockSearch<false, NaNPropagation>(m);
+}
+
+template <typename MatrixType>
+void blockSearchNaN(MatrixType& m, std::true_type) {
+#if !defined(__FINITE_MATH_ONLY__) || !__FINITE_MATH_ONLY__
+  auto block = m.block(1, 1, m.rows() - 1, m.cols() - 1);
+  for (int count : {1, 3}) {
+    for (int k = 0; k < count; ++k)
+      block(internal::random<Index>(0, block.rows() - 1), internal::random<Index>(0, block.cols() - 1)) =
+          NumTraits<typename MatrixType::Scalar>::quiet_NaN();
+    checkBlockSearches<PropagateNaN>(block);
+    checkBlockSearches<PropagateNumbers>(block);
+  }
+  block(0, 0) = NumTraits<typename MatrixType::Scalar>::quiet_NaN();
+  checkBlockSearches<PropagateNaN>(block);
+  checkBlockSearches<PropagateNumbers>(block);
+  block.setConstant(NumTraits<typename MatrixType::Scalar>::quiet_NaN());
+  checkBlockSearches<PropagateNaN>(block);
+  checkBlockSearches<PropagateNumbers>(block);
+#else
+  EIGEN_UNUSED_VARIABLE(m);
+#endif
+}
+template <typename MatrixType>
+void blockSearchNaN(MatrixType&, std::false_type) {}
+
+// The result is undefined, but a NaN must not hide the best coefficient, wherever they are: a pivot search that returns
+// 0 makes a matrix with a NaN look singular.
+template <typename Scalar>
+void blockSearchNaNAndBest() {
+#if !defined(__FINITE_MATH_ONLY__) || !__FINITE_MATH_ONLY__
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index rows = 9 * internal::packet_traits<Scalar>::size + 1, cols = 2;
+  MatrixType m = MatrixType::Zero(rows + 1, cols + 1);
+  auto block = m.block(1, 1, rows, cols);
+  for (Index nan = 0; nan < rows * cols; ++nan) {
+    for (Index best = 0; best < rows * cols; ++best) {
+      if (nan == best) continue;
+      Scalar &nan_coeff = block(nan % rows, nan / rows), &best_coeff = block(best % rows, best / rows);
+      Index row = -1, col = -1;
+      nan_coeff = NumTraits<Scalar>::quiet_NaN();
+      best_coeff = Scalar(10);
+      Scalar found = block.maxCoeff(&row, &col);
+      VERIFY((numext::isnan)(found) || found == Scalar(10));
+      best_coeff = Scalar(-10);
+      found = block.minCoeff(&row, &col);
+      VERIFY((numext::isnan)(found) || found == Scalar(-10));
+      nan_coeff = best_coeff = Scalar(0);
+    }
+  }
+#endif
+}
+
+template <typename Impl, bool Vectorize = Impl::Vectorize>
+struct unrolls_inner_loop : std::false_type {};
+template <typename Impl>
+struct unrolls_inner_loop<Impl, true> : internal::bool_constant<Impl::Loop::Unroll> {};
+
+// Blocks are searched with packets, and the loop is unrolled only for cheap expressions.
+template <typename Scalar>
+void checkBlockSearchSelection() {
+  using MaxFunctor = internal::max_coeff_functor<Scalar, PropagateFast>;
+  using Traits = internal::packet_traits<Scalar>;
+  using BlockType = Block<Matrix<Scalar, Dynamic, Dynamic>>;
+  using Abs = CwiseUnaryOp<internal::scalar_abs_op<Scalar>, const BlockType>;
+  using Exp = CwiseUnaryOp<internal::scalar_exp_op<Scalar>, const BlockType>;
+  constexpr bool has_packets = Traits::Vectorizable && Traits::HasCmp && has_packet_access<BlockType>();
+  constexpr bool has_abs = has_packets && Traits::HasAbs, has_exp = has_packets && Traits::HasExp;
+  STATIC_CHECK((internal::find_coeff_impl<BlockType, MaxFunctor>::Vectorize == has_packets));
+  STATIC_CHECK((internal::find_coeff_impl<Exp, MaxFunctor>::Vectorize == has_exp));
+  STATIC_CHECK((unrolls_inner_loop<internal::find_coeff_impl<BlockType, MaxFunctor>>::value == has_packets));
+  STATIC_CHECK((unrolls_inner_loop<internal::find_coeff_impl<Abs, MaxFunctor>>::value == has_abs));
+  STATIC_CHECK((!unrolls_inner_loop<internal::find_coeff_impl<Exp, MaxFunctor>>::value));
+}
+
+// Blocks have no linear access. Their inner sizes are above and below four packets, with and without a remainder.
+template <typename Scalar, int Options>
+void blockSearch() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic, Options>;
+  const Index packet_size = internal::packet_traits<Scalar>::size;
+  for (Index packets : {1, 3, 4, 5, 8, 9, 15}) {
+    for (Index remainder : {Index(0), packet_size / 2, packet_size - 1}) {
+      Index inner = packets * packet_size + remainder, outer = internal::random<Index>(1, 9);
+      Index rows = MatrixType::IsRowMajor ? outer : inner, cols = MatrixType::IsRowMajor ? inner : outer;
+      MatrixType m = MatrixType::Random(rows + 1, cols + 1);
+      auto block = m.block(1, 1, rows, cols);
+      checkBlockSearches<PropagateFast>(block);
+      checkBlockSearches<PropagateNaN>(block);
+      checkBlockSearches<PropagateNumbers>(block);
+      // Equal coefficients, of which the first one counts
+      MatrixType ties = m.unaryExpr([](const Scalar& x) { return x > Scalar(0) ? Scalar(1) : Scalar(0); });
+      checkBlockSearches<PropagateFast>(ties.block(1, 1, rows, cols));
+      // The best coefficient after the packets
+      MatrixType last = MatrixType::Constant(rows + 1, cols + 1, Scalar(1));
+      last(rows, cols) = Scalar(2);
+      last(MatrixType::IsRowMajor ? 1 : rows, MatrixType::IsRowMajor ? cols : 1) = Scalar(0);
+      checkBlockSearches<PropagateFast>(last.block(1, 1, rows, cols));
+      blockSearchNaN(m, internal::bool_constant<!NumTraits<Scalar>::IsInteger>());
+    }
+  }
+}
+
+// Packets that flush subnormals to zero find a largest coefficient that no scalar is equal to.
+template <typename Scalar>
+void blockSearchSubnormal() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar subnormal = (std::numeric_limits<Scalar>::min)() / Scalar(8);
+  for (Index row = 0; row < 2 * internal::packet_traits<Scalar>::size; ++row) {
+    MatrixType m = MatrixType::Constant(2 * internal::packet_traits<Scalar>::size + 1, 4, Scalar(-1));
+    m(row + 1, 2) = subnormal;
+    checkBlockSearch<true, PropagateFast>(m.block(1, 1, m.rows() - 1, 3));
+    m = -m;
+    checkBlockSearch<false, PropagateFast>(m.block(1, 1, m.rows() - 1, 3));
+  }
+}
+
+// If packets find a subnormal equal to zero, the first one of them counts.
+template <typename Scalar>
+void blockSearchSubnormalAndZeros() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar subnormal = (std::numeric_limits<Scalar>::min)() / Scalar(8);
+  MatrixType m = MatrixType::Zero(2 * internal::packet_traits<Scalar>::size + 1, 4);
+  m(1, 1) = subnormal;
+  checkBlockSearch<true, PropagateFast>(m.block(1, 1, m.rows() - 1, 3));
+  m = -m;
+  checkBlockSearch<false, PropagateFast>(m.block(1, 1, m.rows() - 1, 3));
+}
+
+// Packets and scalars can round exp differently. The value must still be the coefficient at the returned position, and
+// the largest one up to that rounding.
+template <typename Scalar>
+void blockSearchInexact() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index packet_size = internal::packet_traits<Scalar>::size;
+  for (int k = 0; k < 50; ++k) {
+    Index rows = internal::random<Index>(packet_size, 20 * packet_size), cols = internal::random<Index>(1, 9);
+    MatrixType m = MatrixType::Random(rows + 1, cols + 1);
+    auto expr = m.block(1, 1, rows, cols).array().exp();
+    Index row = -1, col = -1;
+    Scalar found = expr.maxCoeff(&row, &col);
+    VERIFY(row >= 0 && row < rows && col >= 0 && col < cols);
+    VERIFY_IS_APPROX(found, numext::exp(m(row + 1, col + 1)));
+    VERIFY_IS_APPROX(found, numext::exp(m.block(1, 1, rows, cols).maxCoeff()));
+    found = expr.minCoeff(&row, &col);
+    VERIFY(row >= 0 && row < rows && col >= 0 && col < cols);
+    VERIFY_IS_APPROX(found, numext::exp(m(row + 1, col + 1)));
+    VERIFY_IS_APPROX(found, numext::exp(m.block(1, 1, rows, cols).minCoeff()));
+  }
+}
+
+// Packets return x, and scalars a larger value, as if they rounded up.
+template <typename Scalar>
+struct scalar_rounds_up_op {
+  EIGEN_DEVICE_FUNC Scalar operator()(const Scalar& x) const { return x + Scalar(0.5); }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC Packet packetOp(const Packet& x) const {
+    return x;
+  }
+};
+
+namespace Eigen {
+namespace internal {
+template <typename Scalar>
+struct functor_traits<scalar_rounds_up_op<Scalar>> {
+  static constexpr int Cost = 1;
+  static constexpr bool PacketAccess = packet_traits<Scalar>::Vectorizable;
+};
+}  // namespace internal
+}  // namespace Eigen
+
+// A coefficient that is larger than coefficient 0 in packets and in scalars is found, even if its packet value is less
+// than the scalar value of coefficient 0.
+template <typename Scalar>
+void blockSearchRounding() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index packet_size = internal::packet_traits<Scalar>::size;
+  for (Index rows : {packet_size, 3 * packet_size, 4 * packet_size, 9 * packet_size + packet_size / 2}) {
+    for (Index col : {0, 2}) {
+      for (Index row = col == 0 ? 1 : 0; row < rows; ++row) {
+        MatrixType m = MatrixType::Constant(rows + 1, 4, Scalar(-1));
+        m(1, 1) = Scalar(1);
+        m(row + 1, col + 1) = Scalar(1.25);
+        Index found_row = -1, found_col = -1;
+        m.block(1, 1, rows, 3).unaryExpr(scalar_rounds_up_op<Scalar>()).maxCoeff(&found_row, &found_col);
+        VERIFY_IS_EQUAL(found_row, row);
+        VERIFY_IS_EQUAL(found_col, col);
+      }
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(visitor) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(matrixVisitor(Matrix<float, 1, 1>()));
@@ -915,4 +1319,52 @@ EIGEN_DECLARE_TEST(visitor) {
   CALL_SUBTEST_18(vectorSearch<Eigen::half>());
   CALL_SUBTEST_18(vectorSearch<Eigen::bfloat16>());
   CALL_SUBTEST_18(vectorSearch<long double>());  // no packets
+
+  for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_19((pivotSearch<float, ColMajor>()));
+    CALL_SUBTEST_19((pivotSearch<double, RowMajor>()));
+    CALL_SUBTEST_19((pivotSearch<std::complex<float>, ColMajor>()));
+    CALL_SUBTEST_19((pivotSearch<std::complex<float>, RowMajor>()));
+    CALL_SUBTEST_19((pivotSearch<std::complex<double>, ColMajor>()));
+    CALL_SUBTEST_19((pivotSearch<std::complex<double>, RowMajor>()));
+  }
+  CALL_SUBTEST_19(checkSquaredModulusSearchSelection<float>());
+  CALL_SUBTEST_19(checkSquaredModulusSearchSelection<double>());
+  CALL_SUBTEST_19(complexPivotSearchSpecialValues<float>());
+  CALL_SUBTEST_19(complexPivotSearchSpecialValues<double>());
+  CALL_SUBTEST_19(checkSquaredModulusSearchRuns<MatrixXcf>(
+      internal::use_squared_modulus_search<internal::scalar_score_coeff_op<std::complex<float>>, MatrixXcf>()));
+  CALL_SUBTEST_19(checkSquaredModulusSearchRuns<MatrixXcd>(
+      internal::use_squared_modulus_search<internal::scalar_score_coeff_op<std::complex<double>>, MatrixXcd>()));
+  CALL_SUBTEST_19(squaredModulusSearchTies<float>());
+  CALL_SUBTEST_19(squaredModulusSearchTies<double>());
+  CALL_SUBTEST_20(checkBlockSearchSelection<float>());
+  CALL_SUBTEST_20(checkBlockSearchSelection<double>());
+  CALL_SUBTEST_20(checkBlockSearchSelection<bool>());
+  CALL_SUBTEST_20(blockSearchNaNAndBest<float>());
+  CALL_SUBTEST_20(blockSearchNaNAndBest<double>());
+  CALL_SUBTEST_20(blockSearchSubnormal<float>());
+  CALL_SUBTEST_20(blockSearchSubnormal<double>());
+  CALL_SUBTEST_20(blockSearchSubnormal<bfloat16>());
+  CALL_SUBTEST_20(blockSearchSubnormalAndZeros<float>());
+  CALL_SUBTEST_20(blockSearchSubnormalAndZeros<double>());
+  CALL_SUBTEST_20(blockSearchRounding<float>());
+  CALL_SUBTEST_20(blockSearchRounding<double>());
+  for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_20((blockSearch<float, ColMajor>()));
+    CALL_SUBTEST_20((blockSearch<double, RowMajor>()));
+    CALL_SUBTEST_20((blockSearch<Eigen::half, ColMajor>()));
+    CALL_SUBTEST_20((blockSearch<bfloat16, ColMajor>()));
+    CALL_SUBTEST_20(blockSearchInexact<float>());
+    CALL_SUBTEST_20(blockSearchInexact<double>());
+    CALL_SUBTEST_21((blockSearch<bool, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<int8_t, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<uint8_t, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<int16_t, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<uint16_t, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<int32_t, RowMajor>()));
+    CALL_SUBTEST_21((blockSearch<uint32_t, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<int64_t, ColMajor>()));
+    CALL_SUBTEST_21((blockSearch<uint64_t, ColMajor>()));
+  }
 }

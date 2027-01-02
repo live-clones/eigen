@@ -422,21 +422,21 @@ void FullPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
     Index row_of_biggest_in_corner, col_of_biggest_in_corner;
     using Scoring = internal::scalar_score_coeff_op<Scalar>;
     using Score = typename Scoring::result_type;
-    const auto find_biggest_in_corner = [&]() {
+    RealScalar biggest_in_corner;
+    bool search_again = false;
+    // A loop, because compilers do not inline a search that is called twice.
+    do {
       Score score = m_qr.bottomRightCorner(rows - k, cols - k)
                         .unaryExpr(Scoring())
                         .maxCoeff(&row_of_biggest_in_corner, &col_of_biggest_in_corner);
       row_of_biggest_in_corner += k;
       col_of_biggest_in_corner += k;
-      return internal::abs_knowing_score<Scalar>()(m_qr(row_of_biggest_in_corner, col_of_biggest_in_corner), score);
-    };
-
-    RealScalar biggest_in_corner = find_biggest_in_corner();
-    if (k == 0) {
+      biggest_in_corner =
+          internal::abs_knowing_score<Scalar>()(m_qr(row_of_biggest_in_corner, col_of_biggest_in_corner), score);
       // Under flush-to-zero, a subnormal matrix can read as zero, so search again after scaling.
-      if (scaling.apply(m_qr, biggest_in_corner * m_precision)) biggest_in_corner = find_biggest_in_corner();
-      biggest = biggest_in_corner;
-    }
+      search_again = k == 0 && !search_again && scaling.apply(m_qr, biggest_in_corner * m_precision);
+    } while (search_again);
+    if (k == 0) biggest = biggest_in_corner;
 
     // if the corner is negligible, then we have less than full rank, and we can finish early
     if (internal::isMuchSmallerThan(biggest_in_corner, biggest, m_precision)) {

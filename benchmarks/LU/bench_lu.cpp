@@ -6,6 +6,11 @@
 
 #include <benchmark/benchmark.h>
 #include <Eigen/LU>
+#include <algorithm>
+#include <complex>
+#include <numeric>
+#include <random>
+#include <vector>
 
 using namespace Eigen;
 
@@ -99,6 +104,28 @@ static void BM_PartialPivLU_Determinant(benchmark::State& state) {
 
 // --- FullPivLU ---
 
+// Calls compute(j) for each of `count` inputs, in a new order on every pass. Otherwise the branch predictor memorizes
+// the pivots of the inputs.
+template <typename Compute>
+static void run_shuffled(benchmark::State& state, Index count, Compute compute) {
+  std::vector<Index> order(static_cast<std::size_t>(count));
+  std::iota(order.begin(), order.end(), Index(0));
+  std::mt19937 generator(1);
+  for (auto _ : state) {
+    state.PauseTiming();
+    std::shuffle(order.begin(), order.end(), generator);
+    state.ResumeTiming();
+    for (Index j : order) compute(j);
+  }
+  state.SetItemsProcessed(state.iterations() * count);
+}
+
+// As many inputs as fit into 4 MiB, at least 1 and at most 512.
+template <typename Scalar>
+static Index input_count(Index size) {
+  return std::max<Index>(1, std::min<Index>(512, (Index(1) << 22) / (size * Index(sizeof(Scalar)))));
+}
+
 template <typename Scalar>
 EIGEN_DONT_INLINE void do_compute(FullPivLU<Matrix<Scalar, Dynamic, Dynamic>>& lu,
                                   const Matrix<Scalar, Dynamic, Dynamic>& A) {
@@ -109,13 +136,13 @@ template <typename Scalar>
 static void BM_FullPivLU_Compute(benchmark::State& state) {
   const Index n = state.range(0);
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
-  Mat A = Mat::Random(n, n);
+  std::vector<Mat> inputs(static_cast<std::size_t>(input_count<Scalar>(n * n)));
+  for (Mat& A : inputs) A = Mat::Random(n, n);
   FullPivLU<Mat> lu(n, n);
-  for (auto _ : state) {
-    do_compute(lu, A);
+  run_shuffled(state, static_cast<Index>(inputs.size()), [&](Index j) {
+    do_compute(lu, inputs[static_cast<std::size_t>(j)]);
     benchmark::DoNotOptimize(lu.matrixLU().data());
-  }
-  state.SetItemsProcessed(state.iterations());
+  });
 }
 
 template <typename Scalar>
@@ -156,8 +183,10 @@ BENCHMARK(BM_PartialPivLU_Inverse<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->A
 BENCHMARK(BM_PartialPivLU_Inverse<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Inverse_double");
 BENCHMARK(BM_PartialPivLU_Determinant<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Determinant_float");
 BENCHMARK(BM_PartialPivLU_Determinant<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Determinant_double");
-BENCHMARK(BM_FullPivLU_Compute<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("FullPivLU_Compute_float");
-BENCHMARK(BM_FullPivLU_Compute<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("FullPivLU_Compute_double");
+BENCHMARK(BM_FullPivLU_Compute<float>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("FullPivLU_Compute_float");
+BENCHMARK(BM_FullPivLU_Compute<double>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("FullPivLU_Compute_double");
+BENCHMARK(BM_FullPivLU_Compute<std::complex<float>>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Name("FullPivLU_Compute_complex_float");
+BENCHMARK(BM_FullPivLU_Compute<std::complex<double>>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Name("FullPivLU_Compute_complex_double");
 BENCHMARK(BM_FullPivLU_Solve<float>)->ArgsProduct({{32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivLU_Solve_float");
 BENCHMARK(BM_FullPivLU_Solve<double>)->ArgsProduct({{32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivLU_Solve_double");
 // clang-format on
