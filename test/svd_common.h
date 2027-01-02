@@ -347,7 +347,8 @@ void svd_zero_matrix_solvers(Index rows, Index cols) {
   svd_test_solvers(m, svd);
 }
 
-template <typename MatrixType, int Options, bool Enable>
+template <typename MatrixType, int Options,
+          bool HasQrPreconditioner = (Options & internal::QRPreconditionerBits) != NoQRPreconditioner>
 struct svd_min_norm_if {
   static void run(const MatrixType& m) { svd_min_norm<MatrixType, Options>(m); }
 };
@@ -357,21 +358,20 @@ struct svd_min_norm_if<MatrixType, Options, false> {
   static void run(const MatrixType&) {}
 };
 
-template <typename MatrixType, int Options, bool CheckMinNorm, typename SVDType,
+template <typename MatrixType, int Options, typename SVDType,
           bool ComputesBothUnitaries =
               (Options & (ComputeThinU | ComputeFullU)) != 0 && (Options & (ComputeThinV | ComputeFullV)) != 0>
 struct svd_solver_checks_if {
   static void run(const MatrixType&, SVDType&) {}
 };
 
-template <typename MatrixType, int Options, bool CheckMinNorm, typename SVDType>
-struct svd_solver_checks_if<MatrixType, Options, CheckMinNorm, SVDType, true> {
+template <typename MatrixType, int Options, typename SVDType>
+struct svd_solver_checks_if<MatrixType, Options, SVDType, true> {
   static void run(const MatrixType& m, SVDType& staticSvd) {
     svd_test_solvers(m, staticSvd);
     svd_least_square(m, staticSvd);
     // svd_min_norm generates non-square matrices so it can't be used with NoQRPreconditioner.
-    constexpr bool HasQrPreconditioner = (Options & internal::QRPreconditionerBits) != NoQRPreconditioner;
-    svd_min_norm_if<MatrixType, Options, CheckMinNorm && HasQrPreconditioner>::run(m);
+    svd_min_norm_if<MatrixType, Options>::run(m);
   }
 };
 
@@ -772,9 +772,7 @@ void svd_verify_assert(const MatrixType& m) {
   svd_verify_assert_full_only<MatrixType, QRPreconditioner>(m);
 }
 
-// CheckMinNorm = false leaves out svd_min_norm, which takes much memory to compile and depends only on the scalar type
-// and the number of columns of MatrixType. Use it where another part of the test runs the check for the same two.
-template <typename MatrixType, int Options, bool CheckMinNorm = true>
+template <typename MatrixType, int Options>
 void svd_compute_checks(const MatrixType& m) {
   using SVDType = SVD_STATIC_OPTIONS(MatrixType, Options);
 
@@ -809,43 +807,43 @@ void svd_compute_checks(const MatrixType& m) {
   if (staticSvd.computeU()) VERIFY(staticSvd.matrixU().isUnitary());
   if (staticSvd.computeV()) VERIFY(staticSvd.matrixV().isUnitary());
 
-  svd_solver_checks_if<MatrixType, Options, CheckMinNorm, SVDType>::run(m, staticSvd);
+  svd_solver_checks_if<MatrixType, Options, SVDType>::run(m, staticSvd);
 }
 
-template <typename MatrixType, int QRPreconditioner = 0, bool CheckMinNorm = true>
+template <typename MatrixType, int QRPreconditioner = 0>
 void svd_full_option_checks(const MatrixType& m) {
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullU, CheckMinNorm>(m);
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullV, CheckMinNorm>(m);
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullU | ComputeFullV, CheckMinNorm>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullU>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullV>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullU | ComputeFullV>(m);
 
   SVD_STATIC_OPTIONS(MatrixType, QRPreconditioner | ComputeFullU | ComputeFullV) fullSvd(m);
   svd_check_full(m, fullSvd);
 }
 
-template <typename MatrixType, int QRPreconditioner = 0, bool CheckMinNorm = true>
+template <typename MatrixType, int QRPreconditioner = 0>
 void svd_thin_full_option_checks(const MatrixType& input) {
   MatrixType m(input.rows(), input.cols());
   svd_fill_random(m);
 
   svd_verify_assert<MatrixType, QRPreconditioner>(m);
 
-  svd_compute_checks<MatrixType, QRPreconditioner, CheckMinNorm>(m);
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinU, CheckMinNorm>(m);
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinV, CheckMinNorm>(m);
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinU | ComputeThinV, CheckMinNorm>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinU>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinV>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinU | ComputeThinV>(m);
 
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinU | ComputeFullV, CheckMinNorm>(m);
-  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullU | ComputeThinV, CheckMinNorm>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeThinU | ComputeFullV>(m);
+  svd_compute_checks<MatrixType, QRPreconditioner | ComputeFullU | ComputeThinV>(m);
 
-  svd_full_option_checks<MatrixType, QRPreconditioner, CheckMinNorm>(m);
+  svd_full_option_checks<MatrixType, QRPreconditioner>(m);
 }
 
-template <typename MatrixType, int QRPreconditioner = 0, bool CheckMinNorm = true>
+template <typename MatrixType, int QRPreconditioner = 0>
 void svd_option_checks_full_only(const MatrixType& input) {
   MatrixType m(input.rows(), input.cols());
   svd_fill_random(m);
   svd_verify_assert_full_only<MatrixType, QRPreconditioner>(m);
-  svd_full_option_checks<MatrixType, QRPreconditioner, CheckMinNorm>(m);
+  svd_full_option_checks<MatrixType, QRPreconditioner>(m);
 }
 
 template <typename MatrixType, int QRPreconditioner = 0>

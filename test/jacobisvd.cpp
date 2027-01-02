@@ -24,6 +24,13 @@
 #define SVD_STATIC_OPTIONS(M, O) JacobiSVD<M, O>
 #include "svd_common.h"
 
+// svd_min_norm takes much memory to compile and depends only on the scalar type and the number of columns. Part 19 runs
+// it for double and 7 columns, so part 33 leaves it out.
+template <int Options>
+struct svd_min_norm_if<Matrix<double, 5, 7, RowMajor>, Options, true> {
+  static void run(const Matrix<double, 5, 7, RowMajor>&) {}
+};
+
 template <typename MatrixType>
 void jacobisvd_method() {
   enum { Size = MatrixType::RowsAtCompileTime };
@@ -38,31 +45,30 @@ void jacobisvd_method() {
   VERIFY_IS_APPROX(m.template jacobiSvd<ComputeFullU | ComputeFullV>().adjoint().solve(m), m);
 }
 
-template <typename MatrixType, bool CheckMinNorm = true>
+template <typename MatrixType>
 void jacobisvd_thin_full_options_colpiv(const MatrixType& input) {
-  svd_thin_full_option_checks<MatrixType, 0, CheckMinNorm>(input);
-  svd_thin_full_option_checks<MatrixType, PreconditionSquareMatrix, CheckMinNorm>(input);
+  svd_thin_full_option_checks<MatrixType, 0>(input);
+  svd_thin_full_option_checks<MatrixType, PreconditionSquareMatrix>(input);
 }
 
-template <typename MatrixType, bool CheckMinNorm = true>
+template <typename MatrixType>
 void jacobisvd_thin_full_options_householder(const MatrixType& input) {
-  svd_thin_full_option_checks<MatrixType, HouseholderQRPreconditioner, CheckMinNorm>(input);
-  svd_thin_full_option_checks<MatrixType, HouseholderQRPreconditioner | PreconditionSquareMatrix, CheckMinNorm>(input);
+  svd_thin_full_option_checks<MatrixType, HouseholderQRPreconditioner>(input);
+  svd_thin_full_option_checks<MatrixType, HouseholderQRPreconditioner | PreconditionSquareMatrix>(input);
 }
 
-template <typename MatrixType, bool CheckMinNorm = true>
+template <typename MatrixType>
 void jacobisvd_thin_full_options_fullpiv(const MatrixType& input) {
   // FullPiv only used when computing full unitaries
-  svd_option_checks_full_only<MatrixType, FullPivHouseholderQRPreconditioner, CheckMinNorm>(input);
-  svd_option_checks_full_only<MatrixType, FullPivHouseholderQRPreconditioner | PreconditionSquareMatrix, CheckMinNorm>(
-      input);
+  svd_option_checks_full_only<MatrixType, FullPivHouseholderQRPreconditioner>(input);
+  svd_option_checks_full_only<MatrixType, FullPivHouseholderQRPreconditioner | PreconditionSquareMatrix>(input);
 }
 
-template <typename MatrixType, bool CheckMinNorm = true>
+template <typename MatrixType>
 void jacobisvd_thin_full_options(const MatrixType& input = MatrixType()) {
-  jacobisvd_thin_full_options_colpiv<MatrixType, CheckMinNorm>(input);
-  jacobisvd_thin_full_options_householder<MatrixType, CheckMinNorm>(input);
-  jacobisvd_thin_full_options_fullpiv<MatrixType, CheckMinNorm>(input);
+  jacobisvd_thin_full_options_colpiv(input);
+  jacobisvd_thin_full_options_householder(input);
+  jacobisvd_thin_full_options_fullpiv(input);
 }
 
 template <typename MatrixType>
@@ -578,8 +584,7 @@ EIGEN_DECLARE_TEST(jacobisvd) {
     CALL_SUBTEST_27((jacobisvd_thin_full_options<MatrixXf>(MatrixXf(r, c))));
     CALL_SUBTEST_29((jacobisvd_thin_full_options<MatrixXcd>(MatrixXcd(r, c))));
     CALL_SUBTEST_31((jacobisvd_thin_full_options<MatrixXd>(MatrixXd(r, c))));
-    // svd_min_norm depends only on the scalar type and the number of columns: part 19 runs it for double and 7.
-    CALL_SUBTEST_33((jacobisvd_thin_full_options<Matrix<double, 5, 7, RowMajor>, false>()));
+    CALL_SUBTEST_33((jacobisvd_thin_full_options<Matrix<double, 5, 7, RowMajor>>()));
     CALL_SUBTEST_35((jacobisvd_thin_full_options<Matrix<double, 7, 5, RowMajor>>()));
 
     CALL_SUBTEST_62((svd_precondition_square_matrix_accuracy<Matrix2f>(2)));
