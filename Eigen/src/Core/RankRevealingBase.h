@@ -214,6 +214,77 @@ class rank_pivot_test {
   bool m_scaled;
 };
 
+/** \internal The pivots of \a dec below \a num_pivots that \a is_non_negligible counts: end = 1 + the last of them, or
+ * 0 if it counts none, and leading = whether they are 0, ..., end - 1. */
+struct counted_pivot_range {
+  Index end;
+  bool leading;
+};
+
+template <typename Decomposition, typename RealScalar>
+counted_pivot_range counted_pivots(const Decomposition& dec, Index num_pivots,
+                                   const rank_pivot_test<RealScalar>& is_non_negligible) {
+  // A branch-free count, as in rank(), vectorizes; the backward scan stops at once when the last pivot is counted.
+  Index count = 0;
+  for (Index i = 0; i < num_pivots; ++i) count += is_non_negligible(dec.pivotCoeff(i));
+  Index end = num_pivots;
+  // If end == count, pivots 0, ..., end - 1 hold all count counted pivots, so pivot end - 1 is counted.
+  while (end > count && !is_non_negligible(dec.pivotCoeff(end - 1))) --end;
+  return {end, count == end};
+}
+
+/** \internal Overwrites c(0:n) with y, where n = pivots.size(), S = {i < n : is_non_negligible(pivots(i))}, and
+ *   R(S, S) y(S) = c(S),  y(i) = 0 for i not in S,  R = triu(factor(0:n, 0:n)).
+ * S is a union of runs of consecutive indices, each solved on its diagonal block of R. */
+template <typename Factor, typename Pivots, typename RealScalar, typename Rhs>
+void counted_upper_solve(const Factor& factor, const Pivots& pivots,
+                         const rank_pivot_test<RealScalar>& is_non_negligible, Rhs& c) {
+  Index run_end = pivots.size();
+  while (run_end > 0) {
+    if (!is_non_negligible(pivots.coeff(run_end - 1))) {
+      c.row(--run_end).setZero();
+      continue;
+    }
+    Index run_begin = run_end - 1;
+    while (run_begin > 0 && is_non_negligible(pivots.coeff(run_begin - 1))) --run_begin;
+    const Index run_size = run_end - run_begin;
+    factor.block(run_begin, run_begin, run_size, run_size)
+        .template triangularView<Upper>()
+        .solveInPlace(c.middleRows(run_begin, run_size));
+    if (run_begin > 0)
+      c.topRows(run_begin).noalias() -=
+          factor.block(0, run_begin, run_begin, run_size) * c.middleRows(run_begin, run_size);
+    run_end = run_begin;
+  }
+}
+
+/** \internal As counted_upper_solve(), with R(S, S)^T, or R(S, S)^* if \a Conjugate. */
+template <bool Conjugate, typename Factor, typename Pivots, typename RealScalar, typename Rhs>
+void counted_upper_solve_transposed(const Factor& factor, const Pivots& pivots,
+                                    const rank_pivot_test<RealScalar>& is_non_negligible, Rhs& c) {
+  const Index end = pivots.size();
+  Index run_begin = 0;
+  while (run_begin < end) {
+    if (!is_non_negligible(pivots.coeff(run_begin))) {
+      c.row(run_begin++).setZero();
+      continue;
+    }
+    Index run_end = run_begin + 1;
+    while (run_end < end && is_non_negligible(pivots.coeff(run_end))) ++run_end;
+    const Index run_size = run_end - run_begin;
+    factor.block(run_begin, run_begin, run_size, run_size)
+        .template triangularView<Upper>()
+        .transpose()
+        .template conjugateIf<Conjugate>()
+        .solveInPlace(c.middleRows(run_begin, run_size));
+    if (run_end < end)
+      c.middleRows(run_end, end - run_end).noalias() -=
+          factor.block(run_begin, run_end, run_size, end - run_end).transpose().template conjugateIf<Conjugate>() *
+          c.middleRows(run_begin, run_size);
+    run_begin = run_end;
+  }
+}
+
 }  // end namespace internal
 
 /** \brief CRTP mixin providing threshold management, rank computation, and rank-derived queries
@@ -296,9 +367,9 @@ class RankRevealingBase {
    */
   inline Index rank() const {
     eigen_assert(self().m_isInitialized && "Decomposition is not initialized.");
-    const internal::rank_pivot_test<RealScalar> is_nonzero(numext::abs(m_maxpivot), threshold());
+    const internal::rank_pivot_test<RealScalar> is_non_negligible(numext::abs(m_maxpivot), threshold());
     Index result = 0;
-    for (Index i = 0; i < m_nonzero_pivots; ++i) result += is_nonzero(self().pivotCoeff(i));
+    for (Index i = 0; i < m_nonzero_pivots; ++i) result += is_non_negligible(self().pivotCoeff(i));
     return result;
   }
 

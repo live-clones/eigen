@@ -161,6 +161,28 @@ static void BM_FullPivLU_Solve(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations());
 }
 
+// Fixed sizes, as BM_PartialPivLU_SolveFixed.
+template <typename Scalar, int N>
+static void BM_FullPivLU_SolveFixed(benchmark::State& state) {
+  using Mat = Matrix<Scalar, N, N>;
+  using Vec = Matrix<Scalar, N, 1>;
+  const Mat A = Mat::Random();
+  const FullPivLU<Mat> lu(A);
+  Vec b = Vec::Random();
+  Vec x;
+  benchmark::DoNotOptimize(lu.matrixLU().data());
+  benchmark::DoNotOptimize(lu.permutationP().indices().data());
+  benchmark::DoNotOptimize(lu.permutationQ().indices().data());
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(b.data());
+    x = lu.solve(b);
+    benchmark::DoNotOptimize(x.data());
+    benchmark::ClobberMemory();
+  }
+  if (!(A * x).isApprox(b, Scalar(1e-3))) state.SkipWithError("A x != b");
+  state.SetItemsProcessed(state.iterations());
+}
+
 // --- Size configurations ---
 
 // clang-format off
@@ -187,6 +209,12 @@ BENCHMARK(BM_FullPivLU_Compute<float>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)
 BENCHMARK(BM_FullPivLU_Compute<double>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("FullPivLU_Compute_double");
 BENCHMARK(BM_FullPivLU_Compute<std::complex<float>>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Name("FullPivLU_Compute_complex_float");
 BENCHMARK(BM_FullPivLU_Compute<std::complex<double>>)->Arg(2)->Arg(4)->Arg(8)->Arg(12)->Arg(16)->Arg(24)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Name("FullPivLU_Compute_complex_double");
-BENCHMARK(BM_FullPivLU_Solve<float>)->ArgsProduct({{32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivLU_Solve_float");
-BENCHMARK(BM_FullPivLU_Solve<double>)->ArgsProduct({{32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivLU_Solve_double");
+BENCHMARK(BM_FullPivLU_Solve<float>)->ArgsProduct({{2, 4, 8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivLU_Solve_float");
+BENCHMARK(BM_FullPivLU_Solve<double>)->ArgsProduct({{2, 4, 8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivLU_Solve_double");
+BENCHMARK(BM_FullPivLU_SolveFixed<float, 2>)->Name("FullPivLU_SolveFixed_float/2");
+BENCHMARK(BM_FullPivLU_SolveFixed<float, 4>)->Name("FullPivLU_SolveFixed_float/4");
+BENCHMARK(BM_FullPivLU_SolveFixed<float, 8>)->Name("FullPivLU_SolveFixed_float/8");
+BENCHMARK(BM_FullPivLU_SolveFixed<double, 2>)->Name("FullPivLU_SolveFixed_double/2");
+BENCHMARK(BM_FullPivLU_SolveFixed<double, 4>)->Name("FullPivLU_SolveFixed_double/4");
+BENCHMARK(BM_FullPivLU_SolveFixed<double, 8>)->Name("FullPivLU_SolveFixed_double/8");
 // clang-format on

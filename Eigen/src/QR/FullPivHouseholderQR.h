@@ -484,9 +484,12 @@ void FullPivHouseholderQR<MatrixType, PermutationIndex>::computeInPlace() {
 template <typename MatrixType_, typename PermutationIndex_>
 template <typename RhsType, typename DstType>
 void FullPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl(const RhsType& rhs, DstType& dst) const {
-  const Index l_rank = internal::pivoted_qr_solve_pivots(m_qr, rank());
-
-  if (l_rank == 0) {
+  // Under input flushing, solve only with the pivots before the first one stored zero or subnormal.
+  const internal::rank_pivot_test<RealScalar> is_non_negligible(numext::abs(maxPivot()), threshold());
+  const internal::counted_pivot_range counted =
+      internal::counted_pivots(*this, internal::pivoted_qr_solve_pivots(m_qr, nonzeroPivots()), is_non_negligible);
+  const Index end = counted.end;
+  if (end == 0) {
     dst.setZero();
     return;
   }
@@ -494,40 +497,52 @@ void FullPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl(const Rhs
   typename RhsType::PlainObject c(rhs);
 
   Matrix<typename RhsType::Scalar, 1, RhsType::ColsAtCompileTime> temp(rhs.cols());
-  for (Index k = 0; k < l_rank; ++k) {
+  for (Index k = 0; k < end; ++k) {
     Index remainingSize = rows() - k;
     c.row(k).swap(c.row(m_rows_transpositions.coeff(k)));
     c.bottomRightCorner(remainingSize, rhs.cols())
         .applyHouseholderOnTheLeft(m_qr.col(k).tail(remainingSize - 1), m_hCoeffs.coeff(k), temp.data());
   }
 
-  m_qr.topLeftCorner(l_rank, l_rank).template triangularView<Upper>().solveInPlace(c.topRows(l_rank));
+  // Need `.real()` because a computed pivot is a real Householder beta.
+  if (EIGEN_PREDICT_TRUE(counted.leading))
+    m_qr.topLeftCorner(end, end).template triangularView<Upper>().solveInPlace(c.topRows(end));
+  else
+    internal::counted_upper_solve(m_qr, m_qr.diagonal().head(end).real().cwiseAbs(), is_non_negligible, c);
 
-  for (Index i = 0; i < l_rank; ++i) dst.row(m_cols_permutation.indices().coeff(i)) = c.row(i);
-  for (Index i = l_rank; i < cols(); ++i) dst.row(m_cols_permutation.indices().coeff(i)).setZero();
+  for (Index i = 0; i < end; ++i) dst.row(m_cols_permutation.indices().coeff(i)) = c.row(i);
+  for (Index i = end; i < cols(); ++i) dst.row(m_cols_permutation.indices().coeff(i)).setZero();
 }
 
 template <typename MatrixType_, typename PermutationIndex_>
 template <bool Conjugate, typename RhsType, typename DstType>
 void FullPivHouseholderQR<MatrixType_, PermutationIndex_>::_solve_impl_transposed(const RhsType& rhs,
                                                                                   DstType& dst) const {
-  const Index l_rank = internal::pivoted_qr_solve_pivots(m_qr, rank());
-
-  if (l_rank == 0) {
+  // Under input flushing, solve only with the pivots before the first one stored zero or subnormal.
+  const internal::rank_pivot_test<RealScalar> is_non_negligible(numext::abs(maxPivot()), threshold());
+  const internal::counted_pivot_range counted =
+      internal::counted_pivots(*this, internal::pivoted_qr_solve_pivots(m_qr, nonzeroPivots()), is_non_negligible);
+  const Index end = counted.end;
+  if (end == 0) {
     dst.setZero();
     return;
   }
 
   typename RhsType::PlainObject c(m_cols_permutation.transpose() * rhs);
 
-  m_qr.topLeftCorner(l_rank, l_rank)
-      .template triangularView<Upper>()
-      .transpose()
-      .template conjugateIf<Conjugate>()
-      .solveInPlace(c.topRows(l_rank));
+  // As in pivotCoeff(), a computed pivot is a real Householder beta.
+  if (EIGEN_PREDICT_TRUE(counted.leading))
+    m_qr.topLeftCorner(end, end)
+        .template triangularView<Upper>()
+        .transpose()
+        .template conjugateIf<Conjugate>()
+        .solveInPlace(c.topRows(end));
+  else
+    internal::counted_upper_solve_transposed<Conjugate>(m_qr, m_qr.diagonal().head(end).real().cwiseAbs(),
+                                                        is_non_negligible, c);
 
-  dst.topRows(l_rank) = c.topRows(l_rank);
-  dst.bottomRows(rows() - l_rank).setZero();
+  dst.topRows(end) = c.topRows(end);
+  dst.bottomRows(rows() - end).setZero();
 
   Matrix<Scalar, 1, DstType::ColsAtCompileTime> temp(dst.cols());
   const Index size = (std::min)(rows(), cols());

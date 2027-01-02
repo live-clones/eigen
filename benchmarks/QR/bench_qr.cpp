@@ -159,6 +159,45 @@ static void BM_HouseholderQR_Solve(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations());
 }
 
+template <typename Scalar>
+static void BM_FullPivHouseholderQR_Solve(benchmark::State& state) {
+  const Index n = state.range(0);
+  const Index nrhs = state.range(1);
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  Mat A = Mat::Random(n, n);
+  Mat B = Mat::Random(n, nrhs);
+  FullPivHouseholderQR<Mat> qr(A);
+  Mat X(n, nrhs);
+  for (auto _ : state) {
+    X = qr.solve(B);
+    benchmark::DoNotOptimize(X.data());
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
+// Fixed sizes, as BM_FullPivLU_SolveFixed.
+template <typename Scalar, int N>
+static void BM_FullPivHouseholderQR_SolveFixed(benchmark::State& state) {
+  using Mat = Matrix<Scalar, N, N>;
+  using Vec = Matrix<Scalar, N, 1>;
+  const Mat A = Mat::Random();
+  const FullPivHouseholderQR<Mat> qr(A);
+  Vec b = Vec::Random();
+  Vec x;
+  benchmark::DoNotOptimize(qr.matrixQR().data());
+  benchmark::DoNotOptimize(qr.hCoeffs().data());
+  benchmark::DoNotOptimize(qr.colsPermutation().indices().data());
+  benchmark::DoNotOptimize(qr.rowsTranspositions().data());
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(b.data());
+    x = qr.solve(b);
+    benchmark::DoNotOptimize(x.data());
+    benchmark::ClobberMemory();
+  }
+  if (!(A * x).isApprox(b, Scalar(1e-3))) state.SkipWithError("A x != b");
+  state.SetItemsProcessed(state.iterations());
+}
+
 // --- Size configurations ---
 
 // clang-format off
@@ -179,6 +218,10 @@ BENCHMARK(BM_FullPivHouseholderQR<float>) SMALL_QR_SIZES QR_SIZES ->Name("FullPi
 BENCHMARK(BM_COD<float>) QR_SIZES ->Name("COD_float");
 BENCHMARK(BM_RandCOD<float>) QR_SIZES ->Name("RandCOD_float");
 BENCHMARK(BM_HouseholderQR_Solve<float>) QR_SIZES ->Name("HouseholderQR_Solve_float");
+BENCHMARK(BM_FullPivHouseholderQR_Solve<float>)->ArgsProduct({{2, 4, 8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivHouseholderQR_Solve_float");
+BENCHMARK(BM_FullPivHouseholderQR_SolveFixed<float, 2>)->Name("FullPivHouseholderQR_SolveFixed_float/2");
+BENCHMARK(BM_FullPivHouseholderQR_SolveFixed<float, 4>)->Name("FullPivHouseholderQR_SolveFixed_float/4");
+BENCHMARK(BM_FullPivHouseholderQR_SolveFixed<float, 8>)->Name("FullPivHouseholderQR_SolveFixed_float/8");
 
 // Register: double
 BENCHMARK(BM_HouseholderQR<double>) QR_SIZES ->Name("HouseholderQR_double");
@@ -188,6 +231,10 @@ BENCHMARK(BM_FullPivHouseholderQR<double>) SMALL_QR_SIZES QR_SIZES ->Name("FullP
 BENCHMARK(BM_COD<double>) QR_SIZES ->Name("COD_double");
 BENCHMARK(BM_RandCOD<double>) QR_SIZES ->Name("RandCOD_double");
 BENCHMARK(BM_HouseholderQR_Solve<double>) QR_SIZES ->Name("HouseholderQR_Solve_double");
+BENCHMARK(BM_FullPivHouseholderQR_Solve<double>)->ArgsProduct({{2, 4, 8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("FullPivHouseholderQR_Solve_double");
+BENCHMARK(BM_FullPivHouseholderQR_SolveFixed<double, 2>)->Name("FullPivHouseholderQR_SolveFixed_double/2");
+BENCHMARK(BM_FullPivHouseholderQR_SolveFixed<double, 4>)->Name("FullPivHouseholderQR_SolveFixed_double/4");
+BENCHMARK(BM_FullPivHouseholderQR_SolveFixed<double, 8>)->Name("FullPivHouseholderQR_SolveFixed_double/8");
 
 // Register: complex
 BENCHMARK(BM_FullPivHouseholderQR<std::complex<float>>) SMALL_QR_SIZES QR_SIZES ->Name("FullPivHouseholderQR_complex_float");
